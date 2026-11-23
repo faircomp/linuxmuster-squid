@@ -80,6 +80,11 @@ def msgids() -> set[str]:
         " ".join(m.group(2).split())
         for m in re.finditer(r"<(\w+)[^>]*\stranslate(?:\s[^>]*)?>(.*?)</\1>", html, re.S)
     }
+    # expressions: title="{{'Edit instance' | translate}}"
+    ids |= {
+        m.group(1).replace("\\'", "'")
+        for m in re.finditer(r"'((?:\\.|[^'\\])*)'\s*\|\s*translate", html)
+    }
     for es in (PLUGIN / "resources/js").rglob("*.es"):
         ids |= {
             m.group(1).replace("\\'", "'")
