@@ -112,3 +112,13 @@ def test_controller_logic_in_node(tmp_path: Path) -> None:
         text=True,
     )
     assert out.returncode == 0, out.stderr + out.stdout
+
+
+def test_no_assignment_in_template_event_handlers() -> None:
+    """`ng:click="detail = null"` inside a <dialog> sets a property of the dialog's own scope,
+    and the dialog never closed (webui7 7.3.44). Handlers call controller functions instead."""
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    handlers = re.findall(r'ng[:-](?:click|submit|change|dblclick)="([^"]*)"', html)
+    assert handlers
+    bad = [h for h in handlers if re.search(r"(?<![=!<>])=(?!=)", h)]
+    assert not bad, bad

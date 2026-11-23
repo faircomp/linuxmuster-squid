@@ -46,6 +46,14 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         rebuildGroups();
     };
 
+    // Dialogs close through these functions only: the <dialog> directive has its own scope,
+    // where an inline `ng:click="detail = null"` would set a shadow property and the dialog
+    // of the controller's scope stayed open (seen in webui7 7.3.44).
+    $scope.closeConnForm = function () { $scope.connForm = null; };
+    $scope.closeInstForm = function () { $scope.instForm = null; };
+    $scope.closeDelete = function () { $scope.deleteDialog = null; };
+    $scope.closeDetail = function () { $scope.detail = null; };
+
     function enc(value) {
         return encodeURIComponent(value);
     }
@@ -273,6 +281,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     // unhealthy, red stopped, grey unknown or no container.
     $scope.stateClass = function (inst) {
         var s = inst && inst.state;
+        if (s && s.problem) {
+            return 'danger';
+        }
         if (!s || !s.exists) {
             return 'default';
         }
@@ -289,6 +300,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var s = inst.state;
         if (!s) {
             return gettext('unknown');
+        }
+        if (s.problem === 'keytab') {
+            return gettext('keytab missing');
         }
         if (!s.exists) {
             return gettext('no container');
@@ -538,7 +552,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             var name = body.school + '-' + body.role;
             return $scope.loadServer(form.conn).then(function (instances) {
                 var found = (instances || []).some(function (i) { return i.name === name; });
-                return found ? gettext('Instance created, but the container is not healthy:') + ' ' + reason : null;
+                return found ? gettext('Instance saved, but its container is not running:') + ' ' + reason : null;
             });
         }
         var url = API + '/' + enc(form.conn) + '/instances/' + enc(form.data.name);
@@ -548,7 +562,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
                 return String(stored[k] === null || stored[k] === undefined ? '' : stored[k]) ===
                     String(body[k] === null || body[k] === undefined ? '' : body[k]);
             });
-            return same ? gettext('Change saved, but the container is not healthy:') + ' ' + reason : null;
+            return same ? gettext('Change saved, but the container is not running:') + ' ' + reason : null;
         }, function () {
             return null;
         });

@@ -151,4 +151,19 @@ assert.strictEqual(s.stateClass({state: {exists: true, running: false}}), 'dange
 assert.strictEqual(s.stateClass({state: {exists: true, running: true, health: 'starting'}}), 'warning');
 assert.strictEqual(s.stateClass({state: {exists: false}}), 'default');
 
+// --- every dialog closes through a controller function (the <dialog> scope trap) -----------
+const c = s.connections[0];
+const row = s.servers.a.instances[0];
+s.addConnection(); s.closeConnForm(); assert.strictEqual(s.connForm, null);
+s.editInstance(c, row); assert.ok(s.instForm); s.closeInstForm(); assert.strictEqual(s.instForm, null);
+s.deleteInstance(c, row); s.closeDelete(); assert.strictEqual(s.deleteDialog, null);
+s.openDetail(c, row, 'logs'); assert.ok(s.detail); s.closeDetail(); assert.strictEqual(s.detail, null);
+// and the success paths close too
+s.deleteInstance(c, row); s.confirmDelete(); assert.strictEqual(s.deleteDialog, null);
+
+// --- a stored instance whose keytab is missing shows that, not "no container" ---------------
+const missing = {state: {exists: false, running: false, problem: 'keytab', problem_detail: 'x'}};
+assert.strictEqual(s.stateClass(missing), 'danger');
+assert.strictEqual(s.stateText(missing), 'keytab missing');
+
 console.log('controller checks: ok');

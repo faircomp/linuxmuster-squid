@@ -83,11 +83,11 @@ msgstr "Fehlerhafte Anfrage."
 msgid "Blocklist"
 msgstr "Sperrliste"
 
-msgid "by proxy server"
-msgstr "nach Proxy-Server"
-
 msgid "by school"
 msgstr "nach Schule"
+
+msgid "by server"
+msgstr "nach Server"
 
 msgid "Cache size (MB)"
 msgstr "Cache-Größe (MB)"
@@ -98,8 +98,8 @@ msgstr "Abbrechen"
 msgid "Certificate fingerprint (SHA-256)"
 msgstr "Zertifikats-Fingerprint (SHA-256)"
 
-msgid "Change saved, but the container is not healthy:"
-msgstr "Änderung gespeichert, aber der Container ist nicht gesund:"
+msgid "Change saved, but the container is not running:"
+msgstr "Änderung gespeichert, aber der Container läuft nicht:"
 
 msgid "Changed: reload to apply"
 msgstr "Geändert: zum Anwenden neu laden"
@@ -236,6 +236,9 @@ msgstr "Von 300 bis 7200 Sekunden."
 msgid "Group names separated by a colon, e.g. internet:one-internet."
 msgstr "Gruppennamen durch Doppelpunkt getrennt, z. B. internet:one-internet."
 
+msgid "Group the page by proxy server or by school"
+msgstr "Seite nach Proxy-Server oder nach Schule gliedern"
+
 msgid "Health check"
 msgstr "Health-Check"
 
@@ -245,11 +248,11 @@ msgstr "https:// mit Adresse und Port des TLS-Listeners (tls_bind_host, tls_bind
 msgid "Instance"
 msgstr "Instanz"
 
-msgid "Instance created, but the container is not healthy:"
-msgstr "Instanz angelegt, aber der Container ist nicht gesund:"
-
 msgid "Instance deleted."
 msgstr "Instanz gelöscht."
+
+msgid "Instance saved, but its container is not running:"
+msgstr "Instanz gespeichert, aber ihr Container läuft nicht:"
 
 msgid "Instance saved."
 msgstr "Instanz gespeichert."
@@ -277,6 +280,9 @@ msgstr "Kerberos-Realm"
 
 msgid "Keytab file name"
 msgstr "Keytab-Dateiname"
+
+msgid "keytab missing"
+msgstr "Keytab fehlt"
 
 msgid "Letters, digits and hyphens, at most 31 characters."
 msgstr "Buchstaben, Ziffern und Bindestriche, höchstens 31 Zeichen."
@@ -346,6 +352,9 @@ msgstr "Bitte die markierten Felder korrigieren."
 
 msgid "Port"
 msgstr "Port"
+
+msgid "Problem"
+msgstr "Problem"
 
 msgid "Proxy host name (FQDN of the SPN)"
 msgstr "Proxy-Hostname (FQDN des SPN)"

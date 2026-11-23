@@ -13,28 +13,31 @@ German ("Bundesland").
 <div class="alert alert-danger" ng:show="loadError">{{loadError}}</div>
 
 <div ng:show="loaded">
-    <form class="form-inline" style="margin-bottom: 15px;">
+    <!-- one row at 1366 px: filters and view on the left, actions on the right -->
+    <form class="form-inline clearfix" style="margin-bottom: 15px;">
         <div class="form-group">
             <label translate>Proxy server</label>
-            <select class="form-control" ng:model="filter.server">
+            <select class="form-control" style="width: 150px;" ng:model="filter.server">
                 <option value="" translate>all proxy servers</option>
                 <option ng:repeat="c in connections" value="{{c.name}}">{{c.display_name}}</option>
             </select>
         </div>
         <div class="form-group">
             <label translate>School</label>
-            <select class="form-control" ng:model="filter.school">
+            <select class="form-control" style="width: 150px;" ng:model="filter.school">
                 <option value="" translate>all schools</option>
                 <option ng:repeat="s in schools()" value="{{s}}">{{s}}</option>
             </select>
         </div>
-        <div class="btn-group">
-            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'server'}" ng:click="setView('server')"><i class="fas fa-server"></i> <span translate>by proxy server</span></button>
+        <div class="btn-group" title="{{'Group the page by proxy server or by school' | translate}}">
+            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'server'}" ng:click="setView('server')"><i class="fas fa-server"></i> <span translate>by server</span></button>
             <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'school'}" ng:click="setView('school')"><i class="fas fa-school"></i> <span translate>by school</span></button>
         </div>
-        <button type="button" class="btn btn-default" ng:click="load()"><i class="fas fa-sync"></i> <span translate>Reload page data</span></button>
-        <button type="button" class="btn btn-lmn" ng:click="addConnection()"><i class="fas fa-plus"></i> <span translate>Add proxy server</span></button>
-        <button type="button" class="btn btn-lmn" ng:show="connections.length" ng:click="createInstance(filter.server)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+        <div class="pull-right">
+            <button type="button" class="btn btn-default" title="{{'Reload page data' | translate}}" ng:click="load()"><i class="fas fa-sync"></i></button>
+            <button type="button" class="btn btn-lmn" ng:click="addConnection()"><i class="fas fa-plus"></i> <span translate>Add proxy server</span></button>
+            <button type="button" class="btn btn-lmn" ng:show="connections.length" ng:click="createInstance(filter.server)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+        </div>
     </form>
 
     <div class="alert alert-info" ng:show="!connections.length" translate>No proxy server connected yet. Enable the TLS listener on the proxy host (docs/install.md), then add it here with its URL, token and certificate fingerprint.</div>
@@ -244,7 +247,7 @@ German ("Bundesland").
     <div class="modal-footer">
         <i class="fas fa-spinner fa-spin" ng:show="connForm.busy"></i>
         <button type="button" class="btn btn-lmn" ng:disabled="connForm.busy" ng:click="saveConnection()" translate>Save</button>
-        <button type="button" class="btn btn-default btn-flat" ng:click="connForm = null" translate>Cancel</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeConnForm()" translate>Cancel</button>
     </div>
 </dialog>
 
@@ -346,7 +349,7 @@ German ("Bundesland").
         <i class="fas fa-spinner fa-spin" ng:show="instForm.busy"></i>
         <button type="button" class="btn btn-lmn" ng:show="instForm.mode == 'edit'" ng:disabled="instForm.busy" ng:click="saveInstance()" translate>Save</button>
         <button type="button" class="btn btn-success" ng:show="instForm.mode == 'create'" ng:disabled="instForm.busy || !instForm.conn" ng:click="saveInstance()"><i class="fas fa-plus"></i> <span translate>Create instance</span></button>
-        <button type="button" class="btn btn-default btn-flat" ng:click="instForm = null" translate>Cancel</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeInstForm()" translate>Cancel</button>
     </div>
 </dialog>
 
@@ -361,7 +364,7 @@ German ("Bundesland").
     </div>
     <div class="modal-footer">
         <button type="button" class="btn btn-danger" ng:click="confirmDelete()"><i class="fas fa-trash"></i> <span translate>Delete instance</span></button>
-        <button type="button" class="btn btn-default btn-flat" ng:click="deleteDialog = null" translate>Cancel</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDelete()" translate>Cancel</button>
     </div>
 </dialog>
 
@@ -383,6 +386,7 @@ German ("Bundesland").
 
         <table class="table" ng:show="detail.tab == 'status' && detail.data">
             <tr><th style="width: 30%;" translate>Container exists</th><td>{{yesNo(detail.data.exists)}}</td></tr>
+            <tr ng:show="detail.data.problem"><th translate>Problem</th><td class="text-danger">{{detail.data.problem_detail}}</td></tr>
             <tr><th translate>Container running</th><td>{{yesNo(detail.data.running)}}</td></tr>
             <tr><th translate>Health check</th><td><span class="label label-{{stateClass({state: detail.data})}}">{{detail.data.health || '–'}}</span></td></tr>
             <tr><th translate>Running image</th><td><code style="word-break: break-all;">{{detail.data.image || '–'}}</code></td></tr>
@@ -450,6 +454,6 @@ German ("Bundesland").
         </div>
     </div>
     <div class="modal-footer">
-        <button type="button" class="btn btn-default btn-flat" ng:click="detail = null" translate>Close</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDetail()" translate>Close</button>
     </div>
 </dialog>
