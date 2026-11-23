@@ -277,8 +277,29 @@ def time_script(serverip: str) -> str:
         "chronyc reload sources >/dev/null; "
         "else mkdir -p /etc/systemd/timesyncd.conf.d; "
         f"printf '[Time]\\nNTP=%s\\n' {ip} > /etc/systemd/timesyncd.conf.d/50-linuxmuster-squid.conf; "
-        "timedatectl set-ntp true; systemctl restart systemd-timesyncd; fi; date +%s"
+        "timedatectl set-ntp true; systemctl restart systemd-timesyncd; fi; "
+        # wait up to 20 s for the first sync, then report readable key=value lines
+        "for i in $(seq 1 20); do "
+        '[ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && break; sleep 1; done; '
+        f"echo server={ip}; "
+        'echo "synced=$(timedatectl show -p NTPSynchronized --value)"; '
+        "if systemctl is-active -q chrony; then "
+        "echo \"offset=$(chronyc tracking | awk -F': ' '/^System time/ {print $2}')\"; "
+        'else echo "offset=$(timedatectl timesync-status 2>/dev/null '
+        "| awk -F': ' '/Offset/ {print $2}')\"; fi"
     )
+
+
+def time_summary(out: str) -> tuple[str, str]:
+    """(status, German text) of the time step from its key=value lines."""
+    facts = parse_preflight(out)
+    synced = facts.get("synced", "").strip() == "yes"
+    text = f"NTP-Server {facts.get('server', '?')}, synchronisiert: {'ja' if synced else 'nein'}"
+    if facts.get("offset", "").strip():
+        text += f", Abweichung {facts['offset'].strip()}"
+    if not synced:
+        text += " (noch nicht; Kerberos verträgt höchstens 5 Minuten Abweichung)"
+    return ("ok" if synced else "warning"), text
 
 
 def dns_script(serverip: str, domain: str, server_fqdn: str) -> str:
@@ -356,8 +377,11 @@ def run_setup(
             raise StepFailed(current, "; ".join(errors))
         rep.set(current, "warning" if warnings else "ok", "; ".join(warnings) or str(facts))
 
+        current = "time"
+        rep.set(current, "running")
+        rep.set(current, *time_summary(remote.must(current, time_script(s.serverip), timeout=90.0)))
+
         for current, script, timeout in (
-            ("time", time_script(s.serverip), 60.0),
             ("dns", dns_script(s.serverip, s.domain, s.server_fqdn), 60.0),
             ("hosts", hosts_script(s.ip, s.fqdn, s.short), 60.0),
             ("docker", f"set -e; {APT} update && {APT} install -y docker.io", 1500.0),

@@ -225,6 +225,8 @@ class FakeHost:
             return 1, "sudo: wrong password"
         if "os-release" in command:
             return 0, f"os={self.os_line}\narch=amd64\nmem=4000\ndisk=20000\ntime=1700000000\n"
+        if "NTPSynchronized" in command:
+            return 0, "server=10.0.0.1\nsynced=yes\noffset=+1.2ms\n"
         if "mktemp -d" in command:
             return 0, "/tmp/lmn-squid-setup.AbCdEf12\n"
         if "dpkg-query" in command:
@@ -485,6 +487,19 @@ def test_connect_pins_the_confirmed_key(monkeypatch: pytest.MonkeyPatch) -> None
 def test_fingerprint_format() -> None:
     # ssh-keygen -lf prints SHA256 of the key blob, base64 without padding
     assert sshsetup.fingerprint(b"abc") == "SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0"
+
+
+def test_time_summary_is_readable() -> None:
+    status, text = sshsetup.time_summary("server=10.250.0.10\nsynced=yes\noffset=+1.234ms\n")
+    assert (status, text) == (
+        "ok",
+        "NTP-Server 10.250.0.10, synchronisiert: ja, Abweichung +1.234ms",
+    )
+    status, text = sshsetup.time_summary("server=10.250.0.10\nsynced=no\noffset=\n")
+    assert status == "warning" and "synchronisiert: nein" in text
+    assert "server=" in sshsetup.time_script(
+        "10.250.0.10"
+    ) and "date +%s" not in sshsetup.time_script("x")
 
 
 def test_preflight_findings() -> None:
