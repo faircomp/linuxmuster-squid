@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Entry point of a background job (jobs.spawn): ``python3 -I setup_runner.py <job dir> <id>``.
+"""Entry point of a background job (jobs.spawn): ``python3 -I setup_runner.py <job dir> <id>``,
+and of the host key scan: ``python3 -I setup_runner.py --scan <ip>`` (JSON on stdout).
 
 Reads the job's input from stdin (the only way secrets reach it), holds the target's lock for
 its lifetime and runs the fixed steps of sshsetup. The plugin's modules are loaded as a
@@ -26,6 +27,12 @@ def _package() -> str:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "--scan":
+        # The host key scan of step 1 in its own process too: paramiko's Transport is a
+        # thread, which the WebUI worker (gevent monkey patch) should not have to host.
+        sshsetup = importlib.import_module(f"{_package()}.sshsetup")
+        print(json.dumps(sshsetup.scan_host_key(argv[2])))
+        return 0
     if len(argv) != 3:
         print("usage: setup_runner.py <job dir> <job id>", file=sys.stderr)
         return 2

@@ -158,6 +158,21 @@ def spawn(
     return job_id
 
 
+def scan_host_key(ip: str, python: str = sys.executable, runner: str = RUNNER) -> dict[str, str]:
+    """Step 1 of the setup in a separate process (see setup_runner.py); raises on failure."""
+    proc = subprocess.run(
+        [python, "-I", runner, "--scan", ip],
+        capture_output=True,
+        text=True,
+        timeout=40,
+    )
+    if proc.returncode != 0:
+        last = (proc.stderr.strip().splitlines() or ["no output"])[-1]
+        raise JobError(last[-300:])
+    data: dict[str, str] = json.loads(proc.stdout)
+    return data
+
+
 class Reporter:
     """Progress of one job, written to its state file after every change.
 

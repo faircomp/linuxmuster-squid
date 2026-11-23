@@ -193,7 +193,7 @@ class Handler(HttpPlugin):
         """Step 1 of the setup: fetch and show the host key; nothing authenticated yet."""
         ip = self._ipv4(_body(http_context).get("ip"))
         try:
-            scanned = sshsetup.scan_host_key(ip)
+            scanned = jobs.scan_host_key(ip)
         except Exception as exc:  # noqa: BLE001 - socket and paramiko errors alike
             raise EndpointReturn(
                 502, {"error": "unreachable", "message": f"{ip}:22 – {type(exc).__name__}: {exc}"}

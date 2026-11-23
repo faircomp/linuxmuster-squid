@@ -25,7 +25,7 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     result.add("devices", "ok", "fine")
     seen["precheck"] = result
     monkeypatch.setattr(views.precheck, "run", lambda *a, **k: seen["precheck"])
-    monkeypatch.setattr(views.sshsetup, "scan_host_key", lambda ip: dict(SCAN))
+    monkeypatch.setattr(views.jobs, "scan_host_key", lambda ip: dict(SCAN))
     monkeypatch.setattr(
         views.site_mod,
         "read_site",
@@ -104,7 +104,7 @@ def test_hostkey_input_and_unreachable(webui: WebUI, monkeypatch: pytest.MonkeyP
     def down(ip: str) -> dict[str, str]:
         raise ConnectionRefusedError(111, "Connection refused")
 
-    monkeypatch.setattr(views.sshsetup, "scan_host_key", down)
+    monkeypatch.setattr(views.jobs, "scan_host_key", down)
     status, body = webui.call("POST", "/api/lmn/squid/setup/hostkey", {"ip": "10.0.0.5"})
     assert (status, body["error"]) == (502, "unreachable")
 

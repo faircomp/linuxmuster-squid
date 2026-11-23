@@ -139,6 +139,24 @@ def test_reporter_scrubs_secrets(tmp_path: Path) -> None:
     assert PASSWORD not in text and "********" in text
 
 
+def test_scan_runs_in_its_own_process(tmp_path: Path) -> None:
+    """--scan of a closed port fails cleanly in the subprocess (no paramiko in the worker)."""
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port_free = s.getsockname()[1]
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import sys, json\n"
+        "if sys.argv[1:2] == ['--scan']: print(json.dumps({'keytype': 'k', 'key': 'b', "
+        "'fingerprint': 'SHA256:x', 'ip': sys.argv[2]}))\n"
+    )
+    assert jobs.scan_host_key("10.0.0.5", runner=str(runner))["ip"] == "10.0.0.5"
+    with pytest.raises(jobs.JobError):
+        jobs.scan_host_key(f"127.0.0.1:{port_free}")  # the real runner: refused, reported
+
+
 def test_runner_bootstraps_without_the_webui(tmp_path: Path) -> None:
     """setup_runner.py loads the plugin modules without aj/jadi and reports to the job file."""
     job = jobs.create("nothing", "10.0.0.9", [("a", "A")], str(tmp_path))
