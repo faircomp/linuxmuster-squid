@@ -14,6 +14,8 @@ DEST := /opt/$(PKG)/venv
 ROOT := $(CURDIR)/debian/$(PKG)
 # The WebUI plugin package (Architecture: all): files assembled by webui/build_plugin.py.
 WEBUI_PLUGIN := $(CURDIR)/debian/$(PKG)-webui/usr/lib/linuxmuster-webui/plugins/lmn_squid
+WEBUI_SHARE  := $(CURDIR)/debian/$(PKG)-webui/usr/share/$(PKG)-webui
+BUNDLED      := $(PKG)_$(DEB_VERSION)_amd64.deb
 
 # make splits paths at whitespace, and build-venv.sh starts with `rm -rf` on the venv path: a
 # build directory containing a space (a TMPDIR like "/work/odd dir") would turn part of it into
@@ -59,3 +61,14 @@ override_dh_fixperms:
 
 execute_before_dh_builddeb-arch:
 	debian/venv-relocate --verify "$(ROOT)" "$(DEST)"
+
+# The setup of a new proxy host from the WebUI (ADR-021) installs exactly this build's control
+# plane: its .deb, made from the finished arch tree of this same run, goes into the plugin
+# package with its sha256, so it works without any download (the lab has no release).
+execute_before_dh_builddeb-indep:
+	@test -f "$(ROOT)/DEBIAN/control" || { echo "linuxmuster-squid-webui needs linuxmuster-squid from the same run (build both)" >&2; exit 1; }
+	mkdir -p "$(WEBUI_SHARE)"
+	dpkg-deb --root-owner-group --build "$(ROOT)" "$(WEBUI_SHARE)/$(BUNDLED)"
+	cd "$(WEBUI_SHARE)" && sha256sum "$(BUNDLED)" > "$(BUNDLED).sha256"
+	chmod 0644 "$(WEBUI_SHARE)/$(BUNDLED)" "$(WEBUI_SHARE)/$(BUNDLED).sha256"
+	dh_md5sums -p$(PKG)-webui

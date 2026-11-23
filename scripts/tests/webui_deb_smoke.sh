@@ -36,10 +36,17 @@ for f in __init__.py main.py views.py client.py connections.py plugin.yml permis
          resources/partial/index.html locale/de/LC_MESSAGES/app.js locale/de/LC_MESSAGES/app.po; do
     grep -qx -- "-rw-r--r-- root/root .$PLUGIN/$f" <<< "$listing" || fail "missing or wrong mode: $f"
 done
-if grep -v ' \./usr/share/doc/' <<< "$listing" | grep -Ev '^(-rw-r--r--|drwxr-xr-x) root/root ' ; then
+SHARE=./usr/share/linuxmuster-squid-webui
+grep -qx -- "-rwxr-xr-x root/root $SHARE/provision-keytab.sh" <<< "$listing" \
+    || fail "provision-keytab.sh missing or not 0755"
+bundled="$(awk '{print $3}' <<< "$listing" | grep -E "^$SHARE/linuxmuster-squid_[^/]+_amd64\.deb$" || true)"
+[ "$(wc -l <<< "$bundled")" = 1 ] && [ -n "$bundled" ] || fail "no single bundled control-plane .deb"
+grep -qx -- "-rw-r--r-- root/root $bundled.sha256" <<< "$listing" || fail "bundled .deb without .sha256"
+if grep -v ' \./usr/share/doc/' <<< "$listing" | grep -v " $SHARE/provision-keytab.sh\$" \
+        | grep -Ev '^(-rw-r--r--|drwxr-xr-x) root/root ' ; then
     fail "file with another mode or owner (above)"
 fi
-ok "file tree: plugin files 0644 root:root"
+ok "file tree: plugin files 0644 root:root, provision-keytab.sh 0755, bundled .deb with sha256"
 
 # --- permissions.yml: global administrators only ------------------------------------------
 tmp="$(mktemp -d)"
@@ -58,6 +65,10 @@ awk '
         for (i in want) if (n[want[i]] != 3) { print "role " want[i] ": " n[want[i]] " entries"; bad = 1 }
         exit bad
     }' "$tmp/x$PLUGIN/permissions.yml" || fail "permissions.yml"
+( cd "$tmp/x/${SHARE#./}" && sha256sum -c --status ./*.deb.sha256 ) || fail "bundled .deb does not match its sha256"
+[ "$(dpkg-deb -f "$tmp/x/${bundled#./}" Package Version)" = "$(printf 'Package: linuxmuster-squid\nVersion: %s' "$(dpkg-deb -f "$DEB" Version)")" ] \
+    || fail "bundled .deb is not linuxmuster-squid of the same version"
+ok "bundled control plane: same version, sha256 matches"
 ok "permissions.yml: lm:squid:list, lm:squid:change and the sidebar only for globaladministrator"
 
 # --- configure without any WebUI piece ----------------------------------------------------

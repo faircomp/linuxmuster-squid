@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The keytab logic the plugin runs on the DC (ADR-020); the plugin files themselves are
+# assembled by webui/build_plugin.py (debian/rules), the bundled control-plane .deb by
+# execute_before_dh_builddeb-indep.
+scripts/provision-keytab.sh	usr/share/linuxmuster-squid-webui/
