@@ -12,7 +12,7 @@ from typing import Any
 from docker.errors import DockerException
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from .blocklist import Blocklist, noauth_list
@@ -27,6 +27,7 @@ from .models import (
     UpdateRequest,
 )
 from .reconciler import Reconciler
+from .secrets import SecretError, describe_secret, write_secret
 from .security import make_verify_token
 from .store import Store
 from .updater import Updater
@@ -174,6 +175,34 @@ def create_app(
             "instance": Instance.model_json_schema(),
             "instance_patch": InstancePatch.model_json_schema(),
         }
+
+    # ---------------------------------------------------- write-only secrets (ADR-020)
+    @app.put(
+        "/v1/secrets/{name}",
+        dependencies=auth,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def put_secret(name: str, request: Request) -> Response:
+        """Write the keytab ``name`` into secrets_dir (raw body, 0600). Never readable back.
+
+        Instances using it pick it up on their next (re)start: the container entrypoint
+        copies the mounted file at start.
+        """
+        body = await request.body()
+        try:
+            write_secret(settings.secrets_dir, name, body)
+        except SecretError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        audit.info("secret written name=%s bytes=%d", name, len(body))
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/v1/secrets/{name}", dependencies=auth)
+    async def get_secret(name: str) -> dict[str, Any]:
+        """Only whether the secret exists and its mtime, never the content."""
+        try:
+            return describe_secret(settings.secrets_dir, name)
+        except SecretError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
     # --------------------------------------------------------------- instances
     @app.post(

@@ -26,6 +26,11 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     keytab there and run "lmnsquid start <name>".
   * "lmnsquid start" and "restart" of an instance without a container now
     create it from its definition (health-gated) instead of doing nothing.
+  * New write-only API endpoint PUT /v1/secrets/<name> for keytabs (0600,
+    replaced atomically, never readable; GET only says whether it exists),
+    used by the WebUI plugin to deliver keytabs. "lmnsquid tls enable
+    --bind-host <ip> --allow <school server>" turns the TLS listener on in
+    config.yml without hand editing.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
