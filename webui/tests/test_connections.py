@@ -39,6 +39,7 @@ def test_add_list_update_remove(webui: WebUI, tmp_path: Path) -> None:
         "url": "https://10.0.0.5:8443",
         "fingerprint": "ab" * 31 + "cd",
         "schools": ["default-school", "one"],
+        "fqdn": "",
         "token_set": True,
     }
     path = tmp_path / "etc" / "config.yml"

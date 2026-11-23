@@ -26,7 +26,19 @@ from typing import Any
 
 import yaml
 
-PY_FILES = ("__init__.py", "main.py", "views.py", "client.py", "connections.py")
+PY_FILES = (
+    "__init__.py",
+    "main.py",
+    "views.py",
+    "client.py",
+    "connections.py",
+    "sitefacts.py",
+    "precheck.py",
+    "keytab.py",
+    "jobs.py",
+    "sshsetup.py",
+    "setup_runner.py",
+)
 META_FILES = ("plugin.yml", "permissions.yml")
 SKIP_LOCALES = ("en",)  # English is the source language (msgid), as upstream
 

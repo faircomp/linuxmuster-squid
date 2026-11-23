@@ -26,11 +26,14 @@ CONFIG_PATH = "/etc/linuxmuster-squid-webui/config.yml"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 # Route words of the plugin that a connection name must not shadow.
-RESERVED_NAMES = frozenset({"connections"})
+RESERVED_NAMES = frozenset({"connections", "setup", "jobs", "site"})
 # School names as the control plane accepts them for `school` (models._NAME_RE).
 SCHOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,30}$")
 TOKEN_RE = re.compile(r"^[\x21-\x7e]{16,512}$")
 FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+FQDN_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 DISPLAY_MAX = 64
 
 
@@ -95,6 +98,7 @@ class Connection:
     display_name: str = ""
     fingerprint: str = ""
     schools: list[str] = field(default_factory=list)
+    fqdn: str = ""  # the proxy host's name (SPN host), set by the setup or by hand
 
     def public(self) -> dict[str, Any]:
         """What the browser may see: everything but the token."""
@@ -104,6 +108,7 @@ class Connection:
             "url": self.url,
             "fingerprint": self.fingerprint,
             "schools": list(self.schools),
+            "fqdn": self.fqdn,
             "token_set": bool(self.token),
         }
 
@@ -115,6 +120,7 @@ class Connection:
             "token": self.token,
             "fingerprint": self.fingerprint,
             "schools": list(self.schools),
+            "fqdn": self.fqdn,
         }
 
 
@@ -131,7 +137,7 @@ def validate(data: dict[str, Any], existing: Connection | None = None) -> Connec
         raise ConnectionConfigError(
             "name",
             "name: lower-case letters, digits and hyphens, at most 32 characters, "
-            "not 'connections'",
+            "not connections/setup/jobs/site",
         )
     display = str(data.get("display_name") or "").strip()
     if len(display) > DISPLAY_MAX or any(ord(c) < 32 for c in display):
@@ -159,7 +165,10 @@ def validate(data: dict[str, Any], existing: Connection | None = None) -> Connec
             raise ConnectionConfigError("schools", f"invalid school name {school!r}")
         if school not in schools:
             schools.append(school)
-    return Connection(name, url, token, display, fingerprint, schools)
+    fqdn = str(data.get("fqdn") or "").strip().lower().rstrip(".")
+    if fqdn and not FQDN_RE.match(fqdn):
+        raise ConnectionConfigError("fqdn", "fqdn must be a fully qualified host name")
+    return Connection(name, url, token, display, fingerprint, schools, fqdn)
 
 
 class ConnectionStore:

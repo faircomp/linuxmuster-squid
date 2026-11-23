@@ -18,8 +18,8 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-# Provided by linuxmuster-webui7 at run time; tests stub them (tests/conftest.py).
-module = ["aj", "aj.*", "jadi"]
+# Provided by linuxmuster-webui7 (and its venv: paramiko) at run time; tests stub them.
+module = ["aj", "aj.*", "jadi", "paramiko"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

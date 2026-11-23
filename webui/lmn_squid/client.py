@@ -164,15 +164,22 @@ class ControlPlaneClient:
         query: dict[str, Any] | None = None,
         timeouts: tuple[float, float] = SHORT,
         auth: bool = True,
+        raw: bytes | None = None,
     ) -> Any:
-        """Send one request; return the decoded JSON body (``None`` for an empty one)."""
+        """Send one request; return the decoded JSON body (``None`` for an empty one).
+
+        ``raw`` is sent as ``application/octet-stream`` (a keytab for ``PUT /v1/secrets``).
+        """
         if query:
             path = f"{path}?{urlencode({k: v for k, v in query.items() if v is not None})}"
         headers = {"Accept": "application/json"}
         if auth:
             headers["Authorization"] = f"Bearer {self.conn.token}"
         payload = None
-        if body is not None:
+        if raw is not None:
+            payload = raw
+            headers["Content-Type"] = "application/octet-stream"
+        elif body is not None:
             payload = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         conn = self._connect(timeouts)

@@ -68,6 +68,12 @@ ENDPOINTS = [
     ("POST", "/api/lmn/squid/a/instances/s-teachers/blocklist", {"domain": "x.org"}),
     ("DELETE", "/api/lmn/squid/a/instances/s-teachers/blocklist/.x.org", None),
     ("POST", "/api/lmn/squid/a/instances/s-teachers/blocklist/reload", None),
+    ("GET", "/api/lmn/squid/site", None),
+    ("POST", "/api/lmn/squid/setup/precheck", {}),
+    ("POST", "/api/lmn/squid/setup/hostkey", {"ip": "10.0.0.5"}),
+    ("POST", "/api/lmn/squid/setup/start", {"password": "x"}),
+    ("GET", "/api/lmn/squid/jobs/0123456789abcdef", None),
+    ("POST", "/api/lmn/squid/a/keytab", {}),
 ]
 
 

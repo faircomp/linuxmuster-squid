@@ -11,9 +11,12 @@ Every endpoint of a proxy server names its connection in the path; an unknown co
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import time
 from functools import wraps
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from aj.api.endpoint import EndpointReturn, endpoint
 from aj.api.http import HttpPlugin, delete, get, patch, post, put
@@ -28,7 +31,16 @@ from .client import (
     domain_segment,
     instance_path,
 )
-from .connections import CONFIG_PATH, ConnectionConfigError, ConnectionStore
+from . import jobs, precheck, sshsetup
+from . import keytab as keytab_mod
+from . import sitefacts as site_mod
+from .connections import (
+    CONFIG_PATH,
+    NAME_RE,
+    RESERVED_NAMES,
+    ConnectionConfigError,
+    ConnectionStore,
+)
 
 audit = logging.getLogger("lmn_squid.audit")
 
@@ -38,6 +50,11 @@ PREFIX = r"/api/lmn/squid"
 CONN = r"(?P<conn>[^/]+)"
 NAME = r"(?P<name>[^/]+)"
 LIST_KINDS = ("blocklist", "noauth")
+HOSTKEY_TTL = 900.0
+
+# Host keys fetched in step 1 of the setup, per target IP, kept in this worker only: the
+# browser confirms a fingerprint, the key itself never comes back from the browser.
+_HOSTKEYS: dict[str, tuple[float, dict[str, str]]] = {}
 
 
 def require_global_admin(context: Any) -> None:
@@ -112,6 +129,180 @@ class Handler(HttpPlugin):
         # Never the token: fields are connection/instance names, domains and flags only.
         details = " ".join(f"{k}={v}" for k, v in fields.items())
         audit.info("user=%s %s %s", getattr(self.context, "identity", None), what, details)
+
+    def _ipv4(self, value: Any) -> str:
+        try:
+            return str(ipaddress.IPv4Address(str(value).strip()))
+        except ValueError:
+            raise EndpointReturn(
+                422, {"error": "invalid", "field": "ip", "message": "IPv4 address expected"}
+            ) from None
+
+    def _precheck(self, body: dict[str, Any]) -> precheck.Result:
+        fqdn = str(body.get("fqdn") or "").strip().lower()
+        name = str(body.get("name") or "")
+        # a setup started again for the same connection may find it already created
+        hosts = [
+            urlsplit(c.url).hostname or "" for c in self.store.load().values() if c.name != name
+        ] + [c.fqdn for c in self.store.load().values() if c.name != name and c.fqdn]
+        return precheck.run(
+            str(body.get("school") or ""),
+            fqdn,
+            str(body.get("ip") or ""),
+            keytab_mod.account_name(fqdn or "x"),
+            known_hosts=hosts,
+        )
+
+    # ------------------------------------------------- setup of a new host (D0-D2)
+    @get(PREFIX + r"/site")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_site(self, http_context: Any) -> Any:
+        """Facts for forms: realm, domain, server, schools, the bundled package version."""
+        try:
+            site = site_mod.read_site()
+        except site_mod.SiteError as exc:
+            raise EndpointReturn(500, {"error": "site", "message": str(exc)}) from None
+        try:
+            version: str | None = sshsetup.packaged_deb()[1]
+        except Exception:  # noqa: BLE001 - only reported as "not available"
+            version = None
+        return {
+            "realm": site.realm,
+            "domain": site.domain,
+            "serverip": site.serverip,
+            "server_fqdn": site.server_fqdn,
+            "schools": site_mod.schools(),
+            "package_version": version,
+        }
+
+    @post(PREFIX + r"/setup/precheck")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_setup_precheck(self, http_context: Any) -> Any:
+        """D0, read-only: devices.csv, role, DNS, computer account, SPN conflicts."""
+        return self._precheck(_body(http_context)).as_dict()
+
+    @post(PREFIX + r"/setup/hostkey")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_setup_hostkey(self, http_context: Any) -> Any:
+        """Step 1 of the setup: fetch and show the host key; nothing authenticated yet."""
+        ip = self._ipv4(_body(http_context).get("ip"))
+        try:
+            scanned = sshsetup.scan_host_key(ip)
+        except Exception as exc:  # noqa: BLE001 - socket and paramiko errors alike
+            raise EndpointReturn(
+                502, {"error": "unreachable", "message": f"{ip}:22 – {type(exc).__name__}: {exc}"}
+            ) from None
+        _HOSTKEYS[ip] = (time.monotonic(), scanned)
+        self._audit("setup hostkey", ip=ip, fingerprint=scanned["fingerprint"])
+        return {"ip": ip, "keytype": scanned["keytype"], "fingerprint": scanned["fingerprint"]}
+
+    @post(PREFIX + r"/setup/start")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_setup_start(self, http_context: Any) -> Any:
+        """Step 2: the setup job, against exactly the host key the admin confirmed."""
+        body = _body(http_context)
+        try:
+            ip = self._ipv4(body.get("ip"))
+            name = str(body.get("name") or "")
+            if not NAME_RE.match(name) or name in RESERVED_NAMES:
+                raise EndpointReturn(
+                    422, {"error": "invalid", "field": "name", "message": "invalid name"}
+                )
+            result = self._precheck(body)
+            if not result.ok:
+                raise EndpointReturn(409, {"error": "precheck", "precheck": result.as_dict()})
+            scanned_at, scanned = _HOSTKEYS.get(ip, (0.0, {}))
+            if (
+                not scanned
+                or time.monotonic() - scanned_at > HOSTKEY_TTL
+                or str(body.get("fingerprint") or "") != scanned["fingerprint"]
+            ):
+                raise EndpointReturn(
+                    409,
+                    {
+                        "error": "hostkey",
+                        "message": "Host-Key nicht (mehr) bestätigt: erneut holen und bestätigen.",
+                    },
+                )
+            site = site_mod.read_site()
+            payload: dict[str, Any] = {
+                "ip": ip,
+                "fqdn": str(body.get("fqdn") or "").strip().lower(),
+                "user": str(body.get("user") or ""),
+                "password": str(body.get("password") or ""),
+                "sudo_password": str(body.get("sudo_password") or ""),
+                "keytype": scanned["keytype"],
+                "key": scanned["key"],
+                "serverip": site.serverip,
+                "domain": site.domain,
+                "server_fqdn": site.server_fqdn,
+                "name": name,
+                "display_name": str(body.get("display_name") or ""),
+                "schools": [str(body.get("school"))],
+                "keytab": bool(body.get("keytab", True)),
+            }
+            if not sshsetup.USER_RE.match(str(payload["user"])) or not payload["password"]:
+                raise EndpointReturn(
+                    422,
+                    {
+                        "error": "invalid",
+                        "field": "user",
+                        "message": "SSH user and password needed",
+                    },
+                )
+            try:
+                job = jobs.spawn("setup", ip, sshsetup.STEPS, payload)
+            except jobs.JobError as exc:
+                raise EndpointReturn(409, {"error": "busy", "message": str(exc)}) from None
+            finally:
+                payload.clear()
+            _HOSTKEYS.pop(ip, None)
+            self._audit(
+                "setup start", ip=ip, fqdn=body.get("fqdn"), ssh_user=body.get("user"), job=job
+            )
+            return {"job": job}
+        finally:
+            body.pop("password", None)
+            body.pop("sudo_password", None)
+
+    @get(PREFIX + r"/jobs/(?P<job>[0-9a-f]{16})")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_job(self, http_context: Any, job: str = "") -> Any:
+        state = jobs.load(job)
+        if state is None:
+            raise EndpointReturn(404, {"error": "unknown_job", "message": job})
+        return state
+
+    @post(PREFIX + "/" + CONN + r"/keytab")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_keytab(self, http_context: Any, conn: str = "") -> Any:
+        """D2: (re)create the host's keytab on this DC and send it; restarts the instances."""
+        found = self.store.get(conn)
+        if found is None:
+            raise EndpointReturn(404, {"error": "unknown_connection", "message": conn})
+        fqdn = str(_body(http_context).get("fqdn") or found.fqdn).strip().lower()
+        if not precheck.FQDN_RE.match(fqdn):
+            raise EndpointReturn(422, {"error": "invalid", "field": "fqdn", "message": "FQDN"})
+        try:
+            job = jobs.spawn(
+                "keytab", conn, sshsetup.KEYTAB_STEPS, {"connection": conn, "fqdn": fqdn}
+            )
+        except jobs.JobError as exc:
+            raise EndpointReturn(409, {"error": "busy", "message": str(exc)}) from None
+        self._audit("keytab", conn=conn, fqdn=fqdn, job=job)
+        return {"job": job}
 
     # -------------------------------------------------------------- connections
     @get(PREFIX + r"/connections")
