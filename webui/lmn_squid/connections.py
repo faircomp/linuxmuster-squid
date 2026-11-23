@@ -129,7 +129,9 @@ def validate(data: dict[str, Any], existing: Connection | None = None) -> Connec
     name = existing.name if existing else str(data.get("name") or "")
     if not NAME_RE.match(name) or name in RESERVED_NAMES:
         raise ConnectionConfigError(
-            "name", "name must match ^[a-z0-9][a-z0-9-]{0,31}$ and not be 'connections'"
+            "name",
+            "name: lower-case letters, digits and hyphens, at most 32 characters, "
+            "not 'connections'",
         )
     display = str(data.get("display_name") or "").strip()
     if len(display) > DISPLAY_MAX or any(ord(c) < 32 for c in display):
