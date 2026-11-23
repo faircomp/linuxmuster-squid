@@ -133,6 +133,22 @@ def create_app(
         audit.info("update-all to default image=%s", DEFAULT_IMAGE)
         return {"results": updater.update_all(DEFAULT_IMAGE)}
 
+    @app.get("/v1/status", dependencies=auth)
+    def all_status() -> list[dict[str, Any]]:
+        """Container state of every stored instance in one call (overview of the WebUI plugin)."""
+        return [docker.status(inst.name) for inst in store.list()]
+
+    @app.get("/v1/schema", dependencies=auth)
+    async def schema() -> dict[str, Any]:
+        """JSON schema of the instance model (fields, types, defaults), for client-side forms.
+
+        Validation stays here: a client shows the 422 this API answers per field.
+        """
+        return {
+            "instance": Instance.model_json_schema(),
+            "instance_patch": InstancePatch.model_json_schema(),
+        }
+
     # --------------------------------------------------------------- instances
     @app.post(
         "/v1/instances",

@@ -12,6 +12,7 @@ import httpx
 import typer
 
 from .config import load_settings
+from .tls import fingerprint_sha256
 
 app = typer.Typer(
     help="linuxmuster-squid control-plane CLI (thin REST client).",
@@ -429,6 +430,24 @@ def reconcile() -> None:
         resp = c.post("/v1/reconcile")
     _emit(resp)
     _fail_if(resp.json().get("failed", []), "reconcile")
+
+
+tls_app = typer.Typer(
+    help="The optional TLS listener for off-host clients such as the WebUI plugin (ADR-018).",
+    no_args_is_help=True,
+)
+app.add_typer(tls_app, name="tls")
+
+
+@tls_app.command("fingerprint")
+def tls_fingerprint() -> None:
+    """Print the SHA-256 fingerprint of the API certificate (tls_cert_file) to pin in a client."""
+    settings = load_settings()
+    try:
+        typer.echo(fingerprint_sha256(settings.tls_cert_file))
+    except (OSError, ValueError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
 
 
 def main() -> None:

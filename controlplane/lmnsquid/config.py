@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # Narrow to a specific IP if the host has an untrusted interface.
     log_max_size: str = "20m"  # docker json-log cap per container (live view)
     log_max_file: int = 5
+    # Optional TLS listener for off-host clients such as the WebUI plugin (ADR-018). Off while
+    # tls_bind_host is unset; the plain listener on bind_host stays as it is either way.
+    tls_bind_host: str | None = None
+    tls_bind_port: int = 8443
+    tls_cert_file: str = "/etc/linuxmuster-squid/tls/api.crt"
+    tls_key_file: str = "/etc/linuxmuster-squid/tls/api.key"
+    tls_allowed_clients: list[str] = []  # addresses/CIDRs; empty = any peer that reaches it
 
     model_config = SettingsConfigDict(env_prefix=_ENV_PREFIX)
 

@@ -130,3 +130,24 @@ def test_patch_merges_onto_existing(
 
     stored = client.get(f"/v1/instances/{name}", headers=auth_headers).json()
     assert stored["cache_size_mb"] == 4096
+
+
+def test_status_of_all_instances(
+    client: TestClient, auth_headers: dict[str, str], instance_data: dict[str, Any]
+) -> None:
+    assert client.get("/v1/status", headers=auth_headers).json() == []
+    assert client.post("/v1/instances", json=instance_data, headers=auth_headers).status_code == 201
+    body = client.get("/v1/status", headers=auth_headers).json()
+    assert [(s["name"], s["running"]) for s in body] == [("default-school-teachers", True)]
+    assert client.get("/v1/status").status_code == 401
+
+
+def test_schema_names_fields_and_defaults(client: TestClient, auth_headers: dict[str, str]) -> None:
+    resp = client.get("/v1/schema", headers=auth_headers)
+    assert resp.status_code == 200
+    props = resp.json()["instance"]["properties"]
+    assert props["http_port"]["default"] == 3128
+    assert props["krb5_clockskew_seconds"]["default"] == 300
+    assert "name" not in props  # computed, not an input
+    assert "school" not in resp.json()["instance_patch"]["properties"]
+    assert client.get("/v1/schema").status_code == 401
