@@ -376,7 +376,8 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             form.schema = schema;
             NUMBER_FIELDS.forEach(function (f) {
                 var def = schemaDefault(f);
-                if ((form.data[f] === undefined || form.data[f] === '') && typeof def === 'number') {
+                var v = form.data[f];
+                if ((v === undefined || v === null || v === '') && typeof def === 'number') {
                     form.data[f] = def;
                 }
             });

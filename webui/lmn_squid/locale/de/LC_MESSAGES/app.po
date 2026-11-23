@@ -83,6 +83,12 @@ msgstr "Fehlerhafte Anfrage."
 msgid "Blocklist"
 msgstr "Sperrliste"
 
+msgid "by proxy server"
+msgstr "nach Proxy-Server"
+
+msgid "by school"
+msgstr "nach Schule"
+
 msgid "Cache size (MB)"
 msgstr "Cache-Größe (MB)"
 
@@ -100,6 +106,9 @@ msgstr "Geändert: zum Anwenden neu laden"
 
 msgid "Choose the proxy server first."
 msgstr "Bitte zuerst den Proxy-Server auswählen."
+
+msgid "Choose the proxy server first; its defaults (port, cache, log retention, clock skew) are then filled in."
+msgstr "Bitte zuerst den Proxy-Server auswählen; dann werden seine Standardwerte (Port, Cache, Log-Aufbewahrung, Zeitabweichung) eingetragen."
 
 msgid "Client subnets (CIDR, space-separated)"
 msgstr "Client-Netze (CIDR, durch Leerzeichen getrennt)"
@@ -305,8 +314,14 @@ msgstr "kein Container"
 msgid "No entries."
 msgstr "Keine Einträge."
 
+msgid "No proxy instance for this school yet."
+msgstr "Für diese Schule gibt es noch keine Proxy-Instanz."
+
 msgid "No proxy server connected yet. Enable the TLS listener on the proxy host (docs/install.md), then add it here with its URL, token and certificate fingerprint."
 msgstr "Noch kein Proxy-Server verbunden. TLS-Listener auf dem Proxy-Host einschalten (docs/install.md), dann hier mit URL, Token und Zertifikats-Fingerprint hinzufügen."
+
+msgid "No school with a proxy instance yet."
+msgstr "Noch keine Schule mit einer Proxy-Instanz."
 
 msgid "Not applied, rolled back:"
 msgstr "Nicht übernommen, zurückgerollt:"
@@ -316,6 +331,9 @@ msgstr "Auf dem Proxy-Server nicht gefunden."
 
 msgid "not reachable"
 msgstr "nicht erreichbar"
+
+msgid "not reachable, its instances are missing in this view."
+msgstr "nicht erreichbar, seine Instanzen fehlen in dieser Ansicht."
 
 msgid "Only from the instance's client subnets. With the default 0.0.0.0/0 that is everyone who reaches the proxy port: set the real client subnets first."
 msgstr "Nur aus den Client-Netzen der Instanz. Mit dem Standard 0.0.0.0/0 ist das jeder, der den Proxy-Port erreicht: zuerst die echten Client-Netze setzen."
@@ -339,6 +357,9 @@ msgid "Proxy port"
 msgstr "Proxy-Port"
 
 msgid "Proxy server"
+msgstr "Proxy-Server"
+
+msgid "Proxy servers"
 msgstr "Proxy-Server"
 
 msgid "Re-apply every instance definition"

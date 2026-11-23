@@ -171,6 +171,8 @@ German ("Bundesland").
             </select>
             <span class="help-block">{{instForm.errors._conn}}</span>
         </div>
+        <div class="alert alert-info" ng:show="instForm.mode == 'create' && !instForm.conn" translate>Choose the proxy server first; its defaults (port, cache, log retention, clock skew) are then filled in.</div>
+        <fieldset ng:disabled="instForm.mode == 'create' && !instForm.conn">
         <div class="row">
             <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.school}">
                 <label translate>School</label>
@@ -269,7 +271,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- details of one instance -->
-<dialog ng:show="detail" style="width: 80%;">
+<dialog ng:show="detail" dialog-class="modal-lg">
     <div class="modal-header">
         <h4>{{detail.conn.display_name}} / {{detail.inst.name}}</h4>
         <ul class="nav nav-tabs">
@@ -293,16 +295,24 @@ German ("Bundesland").
         </table>
 
         <div ng:show="detail.tab == 'logs' || detail.tab == 'access'">
-            <form class="form-inline" ng:submit="loadTab(detail.tab)" style="margin-bottom: 10px;">
-                <div class="form-group">
-                    <label translate>Lines</label>
-                    <input class="form-control" type="number" min="1" max="10000" style="width: 110px;" ng:model="detail.logQuery.tail"/>
+            <form ng:submit="loadTab(detail.tab)" style="margin-bottom: 10px;">
+                <div class="row">
+                    <div class="col-xs-4">
+                        <div class="input-group">
+                            <span class="input-group-addon" translate>Lines</span>
+                            <input class="form-control" type="number" min="1" max="10000" ng:model="detail.logQuery.tail"/>
+                        </div>
+                    </div>
+                    <div class="col-xs-8">
+                        <div class="input-group">
+                            <span class="input-group-addon" translate>Search text</span>
+                            <input class="form-control" ng:model="detail.logQuery.grep" placeholder="{{'e.g. teacher1' | translate}}"/>
+                            <span class="input-group-btn">
+                                <button type="submit" class="btn btn-lmn"><i class="fas fa-search"></i> <span translate>Show log</span></button>
+                            </span>
+                        </div>
+                    </div>
                 </div>
-                <div class="form-group">
-                    <label translate>Search text</label>
-                    <input class="form-control" style="width: 260px;" ng:model="detail.logQuery.grep" placeholder="{{'e.g. teacher1' | translate}}"/>
-                </div>
-                <button type="submit" class="btn btn-lmn"><i class="fas fa-search"></i> <span translate>Show log</span></button>
             </form>
             <div class="alert alert-info" ng:show="detail.data && !detail.data.logs" translate>No entries.</div>
             <pre ng:show="detail.data.logs" style="max-height: 450px; overflow: auto; white-space: pre; font-family: monospace; font-size: 12px;">{{detail.data.logs}}</pre>
@@ -319,13 +329,21 @@ German ("Bundesland").
                 </ul>
             </div>
             <p class="text-muted" ng:show="detail.tab == 'blocklist'" translate>A domain blocks itself and all subdomains. HTTPS shows a certificate warning, not a block page.</p>
-            <form class="form-inline" ng:submit="addDomain()" style="margin-bottom: 10px;">
-                <div class="form-group">
-                    <input class="form-control" style="width: 300px;" ng:model="detail.newDomain" placeholder="{{'e.g. example.org' | translate}}"/>
+            <form ng:submit="addDomain()" style="margin-bottom: 10px;">
+                <div class="row">
+                    <div class="col-xs-7">
+                        <div class="input-group">
+                            <input class="form-control" ng:model="detail.newDomain" placeholder="{{'e.g. example.org' | translate}}"/>
+                            <span class="input-group-btn">
+                                <button type="submit" class="btn btn-default"><i class="fas fa-plus"></i> <span translate>Add domain</span></button>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-xs-5 text-right">
+                        <span class="label label-warning" ng:show="detail.dirty" translate>Changed: reload to apply</span>
+                        <button type="button" class="btn btn-lmn" ng:click="reloadList()"><i class="fas fa-sync"></i> <span translate>Reload list on the proxy</span></button>
+                    </div>
                 </div>
-                <button type="submit" class="btn btn-default"><i class="fas fa-plus"></i> <span translate>Add domain</span></button>
-                <button type="button" class="btn btn-lmn" ng:click="reloadList()"><i class="fas fa-sync"></i> <span translate>Reload list on the proxy</span></button>
-                <span class="label label-warning" ng:show="detail.dirty" translate>Changed: reload to apply</span>
             </form>
             <div class="alert alert-info" ng:show="detail.data && !(detail.data.domains || []).length" translate>The list is empty.</div>
             <table class="table table-condensed" ng:show="(detail.data.domains || []).length">
@@ -335,6 +353,7 @@ German ("Bundesland").
                 </tr>
             </table>
         </div>
+        </fieldset>
     </div>
     <div class="modal-footer">
         <button type="button" class="btn btn-default btn-flat" ng:click="detail = null" translate>Close</button>
