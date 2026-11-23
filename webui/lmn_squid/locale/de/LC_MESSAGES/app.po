@@ -572,6 +572,9 @@ msgstr "Der Fingerprint ist derselbe wie auf der Konsole der VM"
 msgid "The host key is not (or no longer) confirmed: fetch it again and confirm it."
 msgstr "Der Host-Key ist nicht (mehr) bestätigt: erneut holen und bestätigen."
 
+msgid "The keytab file is missing on the proxy host or cannot be used. Use the \"Keytab\" button of the server, or put it there by hand (docs/keytab-and-dns.md), then start the instance."
+msgstr "Die Keytab-Datei fehlt auf dem Proxy-Host oder ist unbrauchbar. Den Knopf „Keytab“ des Servers benutzen oder sie von Hand ablegen (docs/keytab-and-dns.md), dann die Instanz starten."
+
 msgid "The list is empty."
 msgstr "Die Liste ist leer."
 
@@ -598,6 +601,9 @@ msgstr "Der Proxy-Server ist eingerichtet und verbunden."
 
 msgid "The proxy server refused the token."
 msgstr "Der Proxy-Server hat das Token abgelehnt."
+
+msgid "The proxy server reports a problem:"
+msgstr "Der Proxy-Server meldet ein Problem:"
 
 msgid "The realm in upper case, e.g. SCHOOL.EXAMPLE."
 msgstr "Der Realm in Großbuchstaben, z. B. SCHULE.EXAMPLE."

@@ -519,7 +519,7 @@ German ("Bundesland").
 
         <table class="table" ng:show="detail.tab == 'status' && detail.data">
             <tr><th style="width: 30%;" translate>Container exists</th><td>{{yesNo(detail.data.exists)}}</td></tr>
-            <tr ng:show="detail.data.problem"><th translate>Problem</th><td class="text-danger">{{detail.data.problem_detail}}</td></tr>
+            <tr ng:show="detail.data.problem"><th translate>Problem</th><td><span class="text-danger">{{problemText(detail.data.problem)}}</span><br/><small class="text-muted">{{detail.data.problem_detail}}</small></td></tr>
             <tr><th translate>Container running</th><td>{{yesNo(detail.data.running)}}</td></tr>
             <tr><th translate>Health check</th><td><span class="label label-{{stateClass({state: detail.data})}}">{{detail.data.health || '–'}}</span></td></tr>
             <tr><th translate>Running image</th><td><code style="word-break: break-all;">{{detail.data.image || '–'}}</code></td></tr>

@@ -302,6 +302,15 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return 'success';
     };
 
+    // Known problems of the control plane (its "problem" field) in words; its English
+    // problem_detail stays visible below as the exact reason.
+    $scope.problemText = function (problem) {
+        var texts = {
+            keytab: gettext('The keytab file is missing on the proxy host or cannot be used. Use the "Keytab" button of the server, or put it there by hand (docs/keytab-and-dns.md), then start the instance.')
+        };
+        return texts[problem] || gettext('The proxy server reports a problem:');
+    };
+
     $scope.stateText = function (inst) {
         var s = inst.state;
         if (!s) {
