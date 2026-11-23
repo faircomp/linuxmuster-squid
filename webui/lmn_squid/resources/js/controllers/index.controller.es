@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ES5 on purpose (no arrow functions, template strings, let/const, classes): the package build
 // concatenates the sources without babel. webui/build_plugin.py refuses ES2015 syntax.
-angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, messagebox, pageTitle, gettext, notify) {
+angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, $window, messagebox, pageTitle, gettext, notify) {
     'use strict';
     pageTitle.set(gettext('Squid proxy'));
 
@@ -22,6 +22,29 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.connForm = null;
     $scope.instForm = null;
     $scope.detail = null;
+    // School view: precomputed (see rebuildGroups), never built inside a watched expression.
+    $scope.groups = [];
+    $scope.downServers = [];
+
+    // "by proxy server" | "by school", remembered per browser.
+    var VIEW_KEY = 'lmn_squid.view';
+    function storedView() {
+        try {
+            return $window.localStorage.getItem(VIEW_KEY) === 'school' ? 'school' : 'server';
+        } catch (e) {
+            return 'server';
+        }
+    }
+    $scope.view = {mode: storedView()};
+    $scope.setView = function (mode) {
+        $scope.view.mode = mode === 'school' ? 'school' : 'server';
+        try {
+            $window.localStorage.setItem(VIEW_KEY, $scope.view.mode);
+        } catch (e) {
+            // private mode or storage disabled: the choice lasts for this page only
+        }
+        rebuildGroups();
+    };
 
     function enc(value) {
         return encodeURIComponent(value);
@@ -134,6 +157,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         $http.get(API + '/connections').then(function (resp) {
             $scope.connections = resp.data;
             $scope.loaded = true;
+            rebuildGroups();
             $scope.connections.forEach(function (conn) {
                 $scope.loadServer(conn.name);
             });
@@ -153,14 +177,72 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             server.error = null;
             server.version = resp.data.version;
             server.instances = resp.data.instances;
+            rebuildGroups();
             return server.instances;
         }, function (resp) {
             server.loading = false;
             server.error = $scope.errorText(resp);
             server.instances = [];
+            rebuildGroups();
             return [];
         });
     };
+
+    $scope.connByName = function (name) {
+        return $scope.connections.filter(function (c) { return c.name === name; })[0];
+    };
+
+    // default-school first, then alphabetically
+    function schoolOrder(a, b) {
+        if (a === b) {
+            return 0;
+        }
+        if (a === 'default-school') {
+            return -1;
+        }
+        if (b === 'default-school') {
+            return 1;
+        }
+        return a < b ? -1 : 1;
+    }
+
+    // One group per school: its instances from every server, plus schools named in a
+    // connection's school tags that have no instance yet. Rebuilt when data or filters change.
+    function rebuildGroups() {
+        var bySchool = {};
+        var add = function (school) {
+            if (!bySchool[school]) {
+                bySchool[school] = {school: school, rows: []};
+            }
+            return bySchool[school];
+        };
+        var down = [];
+        $scope.connections.forEach(function (conn) {
+            if ($scope.filter.server && $scope.filter.server !== conn.name) {
+                return;
+            }
+            var server = $scope.servers[conn.name] || {};
+            if (server.error) {
+                down.push(conn);
+            }
+            conn.schools.forEach(function (s) { add(s); });
+            (server.instances || []).forEach(function (inst) {
+                add(inst.school).rows.push({key: conn.name + '/' + inst.name, conn: conn, inst: inst});
+            });
+        });
+        $scope.groups = Object.keys(bySchool).sort(schoolOrder).filter(function (s) {
+            return !$scope.filter.school || s === $scope.filter.school;
+        }).map(function (s) {
+            var g = bySchool[s];
+            g.rows.sort(function (x, y) {
+                return x.inst.name === y.inst.name ? (x.conn.display_name < y.conn.display_name ? -1 : 1) : (x.inst.name < y.inst.name ? -1 : 1);
+            });
+            return g;
+        });
+        $scope.downServers = down;
+    }
+    $scope.rebuildGroups = rebuildGroups;
+    $scope.$watch('filter', rebuildGroups, true);
 
     $scope.schools = function () {
         var seen = {};
@@ -169,7 +251,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             var server = $scope.servers[conn.name];
             ((server && server.instances) || []).forEach(function (i) { seen[i.school] = true; });
         });
-        return Object.keys(seen).sort();
+        return Object.keys(seen).sort(schoolOrder);
     };
 
     $scope.serverVisible = function (conn) {
@@ -355,10 +437,23 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return schemaDefault('image') || '–';
     };
 
-    // Create always asks for the server unless one is selected (filter or its own panel).
-    $scope.createInstance = function (connName) {
-        var target = connName || ($scope.connections.length === 1 ? $scope.connections[0].name : '');
-        $scope.instForm = {mode: 'create', conn: target, data: {access_log_enabled: true}, errors: {}};
+    // Create always asks for the server unless it is clear: given (its own panel, the server
+    // filter), the only connection, or from a school panel the one connection tagged with that
+    // school. A school panel also fills in the school.
+    $scope.createInstance = function (connName, school) {
+        var target = connName || $scope.filter.server || '';
+        if (!target && school) {
+            var tagged = $scope.connections.filter(function (c) { return c.schools.indexOf(school) >= 0; });
+            target = tagged.length === 1 ? tagged[0].name : '';
+        }
+        if (!target && $scope.connections.length === 1) {
+            target = $scope.connections[0].name;
+        }
+        var data = {access_log_enabled: true};
+        if (school) {
+            data.school = school;
+        }
+        $scope.instForm = {mode: 'create', conn: target, data: data, errors: {}};
         if (target) {
             $scope.changeTarget();
         }

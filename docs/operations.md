@@ -370,7 +370,10 @@ With `linuxmuster-squid-webui` on the school server (install.md, 9a) the page *S
 offers what the CLI offers, per connected proxy server: instances with their state, create /
 edit / delete (with "keep the access logs"), start / stop / restart, update / rollback,
 update-all, reconcile, logs and access log, blocklist and noauth list with *Reload (apply)*,
-and the version. Global administrators only. The warnings of the noauth list (exam mode,
+and the version. Global administrators only. A switch at the top shows the page **by proxy
+server** (one panel per server) or **by school** (one panel per school with its instances from
+every server, plus a compact list of the servers with their own actions); the browser remembers
+the choice. The warnings of the noauth list (exam mode,
 Internetsperre, no user in the log, client subnets) are shown above the list. A server that
 does not answer shows "not reachable" in its own panel; the others load normally. Error
 messages name the cause: not reachable, timeout, certificate does not match the pinned

@@ -28,6 +28,10 @@ German ("Bundesland").
                 <option ng:repeat="s in schools()" value="{{s}}">{{s}}</option>
             </select>
         </div>
+        <div class="btn-group">
+            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'server'}" ng:click="setView('server')"><i class="fas fa-server"></i> <span translate>by proxy server</span></button>
+            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'school'}" ng:click="setView('school')"><i class="fas fa-school"></i> <span translate>by school</span></button>
+        </div>
         <button type="button" class="btn btn-default" ng:click="load()"><i class="fas fa-sync"></i> <span translate>Reload page data</span></button>
         <button type="button" class="btn btn-lmn" ng:click="addConnection()"><i class="fas fa-plus"></i> <span translate>Add proxy server</span></button>
         <button type="button" class="btn btn-lmn" ng:show="connections.length" ng:click="createInstance(filter.server)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
@@ -35,7 +39,8 @@ German ("Bundesland").
 
     <div class="alert alert-info" ng:show="!connections.length" translate>No proxy server connected yet. Enable the TLS listener on the proxy host (docs/install.md), then add it here with its URL, token and certificate fingerprint.</div>
 
-    <!-- one panel per proxy server; each loads on its own request -->
+    <!-- view "by proxy server": one panel per server; each loads on its own request -->
+    <div ng:show="view.mode == 'server'">
     <div class="panel panel-default" ng:repeat="conn in connections" ng:show="serverVisible(conn)">
         <div class="panel-heading clearfix">
             <strong>{{conn.display_name}}</strong>
@@ -101,6 +106,95 @@ German ("Bundesland").
                     </tr>
                 </table>
             </div>
+        </div>
+    </div>
+    </div>
+
+    <!-- view "by school": servers in a compact list (their own actions), then one panel per
+         school with that school's instances from every server -->
+    <div ng:show="view.mode == 'school' && connections.length">
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong translate>Proxy servers</strong></div>
+            <table class="table table-condensed" style="margin-bottom: 0;">
+                <tr ng:repeat="conn in connections" ng:show="!filter.server || filter.server == conn.name">
+                    <td><strong>{{conn.display_name}}</strong> <span class="text-muted">{{conn.url}}</span></td>
+                    <td><span class="label label-info" ng:repeat="s in conn.schools">{{s}}</span></td>
+                    <td>
+                        <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].loading"></i>
+                        <span class="label label-success" ng:show="servers[conn.name].version">{{servers[conn.name].version}}</span>
+                        <span class="label label-danger" ng:show="servers[conn.name].error" translate>not reachable</span>
+                    </td>
+                    <td>{{(servers[conn.name].instances || []).length}} <span translate>proxy instance(s)</span></td>
+                    <td class="text-right" style="white-space: nowrap;">
+                        <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].busy"></i>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-default btn-sm" ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'update-all')" title="{{'Update every instance to the maintained image' | translate}}" translate>Update all images</button>
+                            <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'reconcile')" title="{{'Re-apply every instance definition' | translate}}" translate>Reconcile instances</button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Edit connection' | translate}}" ng:click="editConnection(conn)"><i class="fas fa-pen"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Remove connection' | translate}}" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i></button>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <div class="alert alert-warning" ng:repeat="conn in downServers">
+            <strong>{{conn.display_name}}</strong>: <span translate>not reachable, its instances are missing in this view.</span> {{servers[conn.name].error}}
+        </div>
+
+        <div class="alert alert-info" ng:show="!groups.length" translate>No school with a proxy instance yet.</div>
+
+        <div class="panel panel-default" ng:repeat="g in groups track by g.school">
+            <div class="panel-heading clearfix">
+                <strong><span translate>School</span> {{g.school}}</strong>
+                <span class="text-muted">{{g.rows.length}} <span translate>proxy instance(s)</span></span>
+                <button type="button" class="btn btn-lmn btn-sm pull-right" ng:click="createInstance('', g.school)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+            </div>
+            <div class="panel-body" ng:show="!g.rows.length">
+                <span class="text-muted" translate>No proxy instance for this school yet.</span>
+            </div>
+            <table class="table table-condensed" ng:show="g.rows.length" style="margin-bottom: 0;">
+                <tr>
+                    <th translate>Instance</th>
+                    <th translate>Proxy server</th>
+                    <th translate>Role</th>
+                    <th translate>Port</th>
+                    <th translate>Container state</th>
+                    <th></th>
+                </tr>
+                <!-- the actions cell is the same as in the server view, with row.conn/row.inst -->
+                <tr ng:repeat="row in g.rows track by row.key">
+                    <td><a ng:click="openDetail(row.conn, row.inst, 'status')">{{row.inst.name}}</a></td>
+                    <td>{{row.conn.display_name}}</td>
+                    <td>{{row.inst.role}}</td>
+                    <td>{{row.inst.http_port}}</td>
+                    <td><span class="label label-{{stateClass(row.inst)}}">{{stateText(row.inst)}}</span></td>
+                    <td class="text-right" style="white-space: nowrap;">
+                        <i class="fas fa-spinner fa-spin" ng:show="row.inst.busy"></i>
+                        <div uib-dropdown class="btn-group">
+                            <button uib-dropdown-toggle type="button" class="btn btn-default btn-sm" ng:disabled="row.inst.busy">
+                                <i class="fas fa-cogs"></i> <span translate>Container actions</span> <span class="caret"></span>
+                            </button>
+                            <ul uib-dropdown-menu class="dropdown-menu-right">
+                                <li><a ng:click="action(row.conn, row.inst, 'start')"><i class="fas fa-play"></i> <span translate>Start container</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'stop')"><i class="fas fa-stop"></i> <span translate>Stop container</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'restart')"><i class="fas fa-redo"></i> <span translate>Restart container</span></a></li>
+                                <li class="divider"></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'update')" title="{{'Update to the maintained image; rolls back if it does not come up' | translate}}"><i class="fas fa-download"></i> <span translate>Update image</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'rollback')" title="{{'Back to the image before the last update' | translate}}"><i class="fas fa-undo"></i> <span translate>Roll back image</span></a></li>
+                            </ul>
+                        </div>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Logs' | translate}}" ng:click="openDetail(row.conn, row.inst, 'logs')"><i class="fas fa-file-alt"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'blocklist')"><i class="fas fa-ban"></i> <span translate>Blocklist</span></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'noauth')"><i class="fas fa-lock-open"></i> <span translate>Without proxy login</span></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Edit instance' | translate}}" ng:click="editInstance(row.conn, row.inst)"><i class="fas fa-pen"></i></button>
+                        </div>
+                        <button type="button" class="btn btn-danger btn-sm" title="{{'Delete instance' | translate}}" ng:click="deleteInstance(row.conn, row.inst)"><i class="fas fa-trash"></i></button>
+                    </td>
+                </tr>
+            </table>
         </div>
     </div>
 </div>
@@ -246,6 +340,7 @@ German ("Bundesland").
                 <label><input type="checkbox" ng:model="instForm.data.access_log_enabled"/> <span translate>Access log (personal data, retention above)</span></label>
             </div>
         </div>
+        </fieldset>
     </div>
     <div class="modal-footer">
         <i class="fas fa-spinner fa-spin" ng:show="instForm.busy"></i>
@@ -353,7 +448,6 @@ German ("Bundesland").
                 </tr>
             </table>
         </div>
-        </fieldset>
     </div>
     <div class="modal-footer">
         <button type="button" class="btn btn-default btn-flat" ng:click="detail = null" translate>Close</button>

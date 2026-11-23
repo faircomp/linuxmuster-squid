@@ -98,3 +98,17 @@ def test_every_text_has_a_german_translation() -> None:
     missing = sorted(i for i in msgids() if not de.get(i))
     assert not missing
     assert len(msgids()) > 50
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node missing (controller checks)")
+def test_controller_logic_in_node(tmp_path: Path) -> None:
+    """Views, school grouping, defaults on server choice: webui/tests/js/controller_check.js."""
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    check = WEBUI / "tests" / "js" / "controller_check.js"
+    out = subprocess.run(
+        ["node", str(check), str(dest / "resources/build/all.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr + out.stdout
