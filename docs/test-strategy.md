@@ -38,6 +38,17 @@ from the caller's PATH.
   installs the plugin package without linuxmuster-webui7 next to recording stand-ins of
   `merge-permissions.py`/`sophomorix-ui`. The WebUI itself (menu, 403 in a real session, LDAP
   permissions) needs the lab.
+- **Setup and keytab from the WebUI (`webui/tests/test_precheck.py`, `test_setup.py`,
+  `test_setup_views.py`, `controlplane/tests/test_secrets.py`):** every abort condition of the
+  read-only precheck (devices.csv row missing/double/mismatched, role with computer account or
+  unknown, no A/PTR, computer account, foreign HTTP/ or host/ SPN, target is the DC, already a
+  connection, bad input); the SSH setup against a fake paramiko and a real control plane on TLS
+  (RejectPolicy with the confirmed key, no agent/key files, password only on sudo's stdin and
+  never in a command or the job file, bundled .deb with sha256, keytab through
+  `PUT /v1/secrets`, wrong OS / wrong sudo password / rejected host key / bad payload stop
+  early); the job runner bootstraps without the WebUI; the endpoints refuse an unconfirmed or
+  different host key and a failed precheck; the secrets endpoint is write-only. The real
+  end-to-end run on a fresh VM is a lab test.
 - **Lock files:** `bash packaging/lock-deps.sh --gate`, the first step of the fast tier and of
   every package build (`packaging/build-venv.sh`), before anything from a lock is installed
   anywhere: every line is one uv writes; `packaging/requirements-uv.lock` pins uv and nothing

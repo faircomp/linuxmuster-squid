@@ -94,7 +94,8 @@ simplest DNS/keytab maintenance; each instance still enforces its group.
 firewall separation) — on demand.
 
 ### ADR-009 — Keytabs supplied by the AD admin (default)
-**Status:** Accepted (default 2026-07-02; changeable at any time). **Decision:** the control plane consumes externally supplied
+**Status:** Superseded for the WebUI path by ADR-020 (2026-11-23); the manual path stays as
+described (default 2026-07-02). **Decision:** the control plane consumes externally supplied
 keytabs (secret mount). Auto-provisioning (`msktutil`/`samba-tool`) remains a
 **disabled** optional feature. **Why:** fewer privileges/attack surface,
 safer MVP.
@@ -360,6 +361,61 @@ ES2015 syntax instead of shipping it untranspiled. **Why one repo:** plugin and 
 together (the plugin uses `/v1/status` and `/v1/schema`, added for it); one version says which
 plugin matches which control plane. A third package can join the same way (`debian/<pkg>.*`,
 a directory beside `controlplane/` and `webui/`).
+
+### ADR-020 — Keytab from the WebUI: made on the DC, sent write-only over the pinned connection
+**Status:** Proposed (2026-11-23, Kevin: "Keytab per Knopf"). Supersedes ADR-009 for hosts
+managed from the WebUI. **Decision:** the plugin (running as root on the school server, which
+is the Samba AD DC) creates one service account per proxy host, `squid-<short host name>`
+(AD's 20-character sAMAccountName limit: longer names keep 9 characters plus 4 hex digits of a
+hash of the FQDN; unique because the short host name is unique in the domain's DNS), with a
+random password nobody knows (`samba-tool user create --random-password`) and no expiry
+(`setexpiry --noexpiry`, KDC_ERR_KEY_EXP otherwise). The keytab is exported by the same
+`provision-keytab.sh` the manual path uses (SPN conflict checks incl. the `host/` alias,
+idempotent SPN add, fresh export), shipped in the plugin package and called with an argument
+list (no shell), into a private directory on `/run` (tmpfs), read into memory and deleted.
+It goes to the control plane with `PUT /v1/secrets/<name>`: write-only (name checked like
+`keytab_secret`, at most 64 KiB, `0600` as `lmnsquid`, atomic replace, audit log with name and
+size only; `GET` answers only `exists` and `mtime`, there is no read path). It is written under
+every keytab name the host's instances use (default `proxy.keytab`), and every instance of the
+host is restarted, since a new export changes the KVNO (missing containers are created, see
+the start rule of 7.3.11). **Why:** the key leaves the DC only over the TLS connection whose
+certificate the admin pinned, never via a workstation, a shell history or an SSH copy; the
+token holder could already replace the whole host, so a write-only secret path adds no power.
+**Price:** the WebUI process creates AD accounts and SPNs; that is the global administrator's
+right anyway (threat model T18, T20).
+
+### ADR-021 — Set up a new proxy host over SSH from the WebUI (paramiko, once)
+**Status:** Proposed (2026-11-23, Kevin: both stages, paramiko, this PR). **Decision:** the
+plugin turns a fresh Ubuntu 24.04 VM into a connected proxy host. **Precheck first (D0),
+read-only:** the proxy's row in the school's `devices.csv` (path as sophomorix names it), its
+role without a computer account (`COMPUTER_ACCOUNT` of `sophomorix.ini`), A/PTR records, no
+computer account and no foreign `HTTP/`/`host/` SPN, the target is not the DC and not yet a
+connection. `devices.csv` is never written by the plugin (Kevin): a failed check names the fix.
+**Trust on first use with confirmation:** step 1 fetches the SSH host key and shows its
+SHA256 fingerprint; step 2 runs only after the admin confirmed it (compared on the VM's
+console), with that key as the only known host key and `RejectPolicy` (never
+`AutoAddPolicy`), `allow_agent=False`, `look_for_keys=False`, timeouts; the key stays on the
+server, the browser only confirms the fingerprint, and a confirmation is used once within 15
+minutes. **Credentials:** root or a sudo user with a password; the password reaches the job
+process on stdin only and `sudo -S -k -p ''` reads it from the SSH channel; never in a
+command line, a file, the environment, a log or an answer to the browser (aj 2.2.17 does not
+log request bodies; they pass gate → worker in memory). The job's progress file is scrubbed of
+the passwords and the API token as a second line of defence. **Fixed steps** in the package,
+every input checked against a pattern and passed through `shlex.quote`: preflight (Ubuntu
+24.04, amd64, RAM ≥ 2 GB, disk ≥ 3 GB, clock), time from the DC (timesyncd or chrony), DNS on
+the DC if the DC's name does not resolve, host name, `/etc/hosts` and the cloud-init template
+(install.md), `docker.io`, the `linuxmuster-squid` .deb **bundled in the plugin package from the
+same build** (no download; sha256 checked on the DC and on the target, version must equal the
+plugin's), `lmnsquid tls enable` with the school server as the only client, the token and
+certificate fingerprint read over the same SSH session, the connection created and tested,
+the keytab (ADR-020). Every step is idempotent, so a failed setup is simply started again.
+**No residual access:** no key is generated or copied, temp files are removed, `sudo -K` drops
+a cached credential, the SSH session is closed; afterwards only the token and the pinned TLS
+connection remain (as for a host connected by hand). **Jobs** run detached from the WebUI
+worker (`start_new_session`), progress in `/run/lmn_squid/jobs/<id>.json` (0600), one job per
+target (flock). **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
+memory; Ansible would need ansible-core and sshpass on the DC and the password in a file or
+the environment. **Price:** threat model T19 (password over the network, TOFU) and T20.
 
 ---
 

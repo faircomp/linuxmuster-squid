@@ -138,7 +138,11 @@ Status document. Keep it up to date with every substantive change (see
               control plane proxy-a:8443     control plane proxy-b:8443   (one per host)
   ```
   Each server is queried on its own request with short timeouts, so one that is down does
-  not block the page.
+  not block the page. It can also **set up a new host** (ADR-021: read-only precheck on the DC,
+  SSH with a confirmed host key, fixed idempotent steps, the bundled `linuxmuster-squid` .deb of
+  the same build) and **deliver keytabs** (ADR-020: service account per host, export on the DC
+  into tmpfs, `PUT /v1/secrets` over the pinned connection). Long steps run as detached jobs
+  with a progress file.
 - **Docker access:** docker-py; **socket access is root-equivalent** → behind
   `docker-socket-proxy`/rootless Docker, API never public.
 

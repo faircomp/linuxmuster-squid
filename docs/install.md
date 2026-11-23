@@ -17,6 +17,26 @@ UPPERCASE, `<proxy-fqdn>` = the proxy host's FQDN (`proxy.<domain>`), `<subnet>`
 client network(s), `<school>` = a school short name other than the default school (its
 groups are prefixed, e.g. `<school>-internet`). All commands as root.
 
+## 0. The WebUI way (fresh VM, optional)
+
+With `linuxmuster-squid-webui` on the school server (section 9a) a fresh Ubuntu 24.04 VM can be
+set up from the WebUI: *Squid proxy → Add proxy server → Set up a new VM (SSH)* (ADR-021).
+
+1. Put the proxy into the school's `devices.csv` with the **role `iponly`** and run
+   `linuxmuster-import-devices` (the plugin checks this but never edits devices.csv).
+2. In the wizard: school, FQDN, IP → *Run the precheck* (devices.csv row, role without
+   computer account, A/PTR, no computer account, no foreign SPN; every failure names the fix).
+3. SSH user (root or a sudo user) and password → *Fetch the SSH host key* → compare the
+   SHA256 fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VM's
+   console → tick → *Start the setup*.
+4. The steps run in the background (time and DNS on the DC, `/etc/hosts`, docker.io, this
+   release's `linuxmuster-squid` from the plugin package, TLS listener for the school server
+   only, connection with pinned certificate, keytab). Then *New proxy instance*.
+
+The password is used once and never stored; no SSH key is left on the VM. The manual way below
+does the same by hand; for an existing host connected by hand the *Keytab* button of the
+server creates and sends the keytab (ADR-020).
+
 ## 1. Prerequisites (proxy host)
 
 - Ubuntu 24.04 VM in the school network — **not** the linuxmuster server. 2 cores / 4 GB are

@@ -26,6 +26,16 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     keytab there and run "lmnsquid start <name>".
   * "lmnsquid start" and "restart" of an instance without a container now
     create it from its definition (health-gated) instead of doing nothing.
+  * WebUI plugin: "Add proxy server → Set up a new VM (SSH)" turns a fresh
+    Ubuntu 24.04 VM into a connected proxy server. It first checks on the
+    school server (read only) that the proxy is in devices.csv with a role
+    without computer account and was imported; then it asks you to confirm
+    the VM's SSH host key, installs docker.io and linuxmuster-squid of this
+    release (shipped in the plugin package), turns the TLS listener on for
+    the school server only, creates the connection and the keytab. The
+    password is used once and not stored. A "Keytab" button creates and
+    sends the keytab of an existing host and restarts its instances. The
+    plugin package now contains the linuxmuster-squid .deb (about 16 MB).
   * New write-only API endpoint PUT /v1/secrets/<name> for keytabs (0600,
     replaced atomically, never readable; GET only says whether it exists),
     used by the WebUI plugin to deliver keytabs. "lmnsquid tls enable
