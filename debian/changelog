@@ -17,6 +17,15 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     fingerprint" prints the fingerprint to enter in the plugin.
   * New API endpoints for clients: GET /v1/status (state of all instances)
     and GET /v1/schema (fields and defaults of an instance).
+  * An instance whose keytab is missing in /etc/linuxmuster-squid/secrets
+    (or is a directory, empty or a symlink) no longer gets a container:
+    create, edit, update and start answer 409 with the reason, the
+    definition is kept and "lmnsquid status" shows "problem": "keytab".
+    Before, Docker created an empty directory with the keytab's name and
+    the container failed as "not healthy"; remove such a directory, put the
+    keytab there and run "lmnsquid start <name>".
+  * "lmnsquid start" and "restart" of an instance without a container now
+    create it from its definition (health-gated) instead of doing nothing.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

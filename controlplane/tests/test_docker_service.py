@@ -21,6 +21,10 @@ def _service(tmp_path: Path) -> DockerService:
     ds = DockerService.__new__(DockerService)  # bypass __init__ (no docker daemon)
     ds.client = MagicMock()
     ds.secrets_dir = str(tmp_path / "secrets")
+    # ensure_running refuses an instance whose keytab is not a file (keytab_problem)
+    (tmp_path / "secrets").mkdir(exist_ok=True)
+    (tmp_path / "secrets" / "proxy.keytab").write_bytes(b"keytab")
+    (tmp_path / "secrets" / "proxy.keytab").chmod(0o600)
     ds.blocklist = Blocklist(str(tmp_path / "blocklists"))
     ds.noauth = noauth_list(str(tmp_path / "blocklists"))
     ds.container_bind_ip = "0.0.0.0"

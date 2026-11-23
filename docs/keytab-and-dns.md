@@ -43,7 +43,10 @@ file; the control plane does **not** provision it itself (least privilege).
 - Store it as a **Docker secret**: file in `secrets_dir` (default
   `/etc/linuxmuster-squid/secrets`), filename == the instance's `keytab_secret`.
   The control plane mounts it **read-only** under `/run/secrets/<keytab_secret>`
-  (= `KEYTAB` in the container).
+  (= `KEYTAB` in the container). The file must exist before the instance starts: the
+  control plane refuses (409) a missing, empty, symlinked or directory keytab instead of
+  letting Docker create a directory in its place (bind mount as a `Mount`, which fails on a
+  missing source).
 - **Permissions:** `0600` on the host, mounted read-only. The container entrypoint (as
   root, with `DAC_OVERRIDE`) copies the keytab once to `/run/lmnsquid/keytab`
   (proxy-readable, `0600`), so that Squid, running as `proxy`, can read it — the

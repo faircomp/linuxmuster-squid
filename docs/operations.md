@@ -41,7 +41,17 @@ lmnsquid logs default-school-teachers --tail 100
 lmnsquid rm default-school-teachers               # + cache/log volumes, both lists, .prev; --keep-logs keeps the log volume
 ```
 The keytab must already be present as secret `<keytab-secret>` in `secrets_dir`
-(`/etc/linuxmuster-squid/secrets`) — see `keytab-and-dns.md`.
+(`/etc/linuxmuster-squid/secrets`) — see `keytab-and-dns.md`. It is checked before any
+container is made (a regular, non-empty file, no symlink, no directory): otherwise `create`,
+`edit`, `update` and `start` answer **409** with `keytab secret '<name>' missing in …`, no
+container is created, and `create`/`edit` keep the definition — `lmnsquid status <name>` shows
+`"problem": "keytab"`. Provision the keytab, then `lmnsquid start <name>`. A group/world-readable
+keytab only warns in the journal (`chmod 600`). (Up to 7.3.9 Docker created an empty
+*directory* with the keytab's name on the host and the container failed as "not healthy";
+remove such a directory before provisioning the file.)
+`start` and `restart` of an instance without a container (never created, its creation
+failed, removed by hand) create it from the stored definition, health-gated, like `reconcile`
+for that one instance (up to 7.3.9 they answered `exists: false` and did nothing).
 
 - **`--image` is optional:** it defaults to the maintained, digest-pinned data-plane
   image; pass `--image ghcr.io/…@sha256:<digest>` only to override a specific instance.

@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
-from .docker_service import DockerService
+from .docker_service import DockerService, KeytabMissing, keytab_problem
 from .models import (
     DEFAULT_IMAGE,
     BlocklistEntry,
@@ -58,6 +58,11 @@ def create_app(
             content={"detail": f"docker daemon unreachable: {exc}"},
         )
 
+    @app.exception_handler(KeytabMissing)
+    async def _keytab_missing(_request: Request, exc: KeytabMissing) -> JSONResponse:
+        # No container was made; a create/edit has stored the definition all the same.
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+
     auth = [Depends(verify)]
 
     def _require(name: str) -> Instance:
@@ -82,6 +87,27 @@ def create_app(
         """
         try:
             return reconciler.apply(inst)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+            ) from exc
+
+    def _status(inst: Instance) -> dict[str, Any]:
+        """Container state plus what keeps the definition from running (additive fields).
+
+        ``problem`` is ``"keytab"`` (with ``problem_detail``) when the keytab is not a usable
+        file in secrets_dir, else ``None``.
+        """
+        result = docker.status(inst.name)
+        problem = keytab_problem(docker.secrets_dir, inst.keytab_secret)
+        result["problem"] = "keytab" if problem else None
+        result["problem_detail"] = problem
+        return result
+
+    def _ensure(inst: Instance) -> dict[str, Any]:
+        """Create (or re-create) the container of a stored definition, health-gated."""
+        try:
+            return docker.ensure_running(inst)
         except RuntimeError as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
@@ -136,7 +162,7 @@ def create_app(
     @app.get("/v1/status", dependencies=auth)
     def all_status() -> list[dict[str, Any]]:
         """Container state of every stored instance in one call (overview of the WebUI plugin)."""
-        return [docker.status(inst.name) for inst in store.list()]
+        return [_status(inst) for inst in store.list()]
 
     @app.get("/v1/schema", dependencies=auth)
     async def schema() -> dict[str, Any]:
@@ -313,10 +339,15 @@ def create_app(
             ) from exc
 
     # ----------------------------------------------------------- lifecycle ops
+    # start/restart of an instance WITHOUT a container (never created, its creation failed, e.g.
+    # for a missing keytab, or removed by hand) create it from the stored definition, like
+    # reconcile does for this one instance; before, start answered 200 and did nothing.
     @app.post("/v1/instances/{name}/start", dependencies=auth)
-    async def start_instance(name: str) -> dict[str, Any]:
-        _require(name)
+    def start_instance(name: str) -> dict[str, Any]:
+        inst = _require(name)
         audit.info("start instance name=%s", name)
+        if not docker.status(name).get("exists"):
+            return _ensure(inst)
         return docker.start(name)
 
     @app.post("/v1/instances/{name}/stop", dependencies=auth)
@@ -326,15 +357,16 @@ def create_app(
         return docker.stop(name)
 
     @app.post("/v1/instances/{name}/restart", dependencies=auth)
-    async def restart_instance(name: str) -> dict[str, Any]:
-        _require(name)
+    def restart_instance(name: str) -> dict[str, Any]:
+        inst = _require(name)
         audit.info("restart instance name=%s", name)
+        if not docker.status(name).get("exists"):
+            return _ensure(inst)
         return docker.restart(name)
 
     @app.get("/v1/instances/{name}/status", dependencies=auth)
-    async def instance_status(name: str) -> dict[str, Any]:
-        _require(name)
-        return docker.status(name)
+    def instance_status(name: str) -> dict[str, Any]:
+        return _status(_require(name))
 
     @app.get("/v1/instances/{name}/logs", dependencies=auth)
     async def instance_logs(
