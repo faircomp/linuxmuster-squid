@@ -107,6 +107,8 @@ unit(){
   if [ -f controlplane/pyproject.toml ]; then
     run_step "mypy"   mypy   mypy --config-file controlplane/pyproject.toml controlplane/lmnsquid
     run_step "pytest" pytest pytest -q controlplane/tests
+    run_step "mypy (webui)"   mypy   mypy --config-file webui/pyproject.toml webui/lmn_squid webui/build_plugin.py
+    run_step "pytest (webui)" pytest pytest -q webui/tests
   else
     skip "unit" "no control-plane code yet"
   fi

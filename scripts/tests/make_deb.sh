@@ -205,7 +205,8 @@ rm -f "$MARKER"
 (cd "$WT" && caller /usr/bin/make deb) > "$TMP/full.log" 2>&1; rc=$?
 out="$TMP/hostile/wt"
 same=1
-for f in "${PKG}_${VERSION}_amd64.deb" "${PKG}_${VERSION}.dsc" "${PKG}_${VERSION}.tar.xz"; do
+for f in "${PKG}_${VERSION}_amd64.deb" "${PKG}-webui_${VERSION}_all.deb" "${PKG}_${VERSION}.dsc" \
+         "${PKG}_${VERSION}.tar.xz"; do
     if ! cmp -s "$out/$f" "$REFERENCE/$f"; then same=0; echo "      differs from the reference: $f"; fi
 done
 # (tar output goes to files first: under pipefail, `tar | grep -q` fails when grep stops early)
@@ -219,7 +220,8 @@ else
     wrong "full: make deb exit $rc, identical=$same" "$TMP/full.log"
 fi
 # The worktree's own files are untouched by the build (the export happens elsewhere).
-if [ -f "$WT/deploy/secrets/krb5.conf" ] && [ ! -e "$WT/debian/$PKG" ] && [ ! -e "$WT/debian/files" ]; then
+if [ -f "$WT/deploy/secrets/krb5.conf" ] && [ ! -e "$WT/debian/$PKG" ] && [ ! -e "$WT/debian/$PKG-webui" ] &&
+    [ ! -e "$WT/debian/files" ]; then
     ok "full: the checkout is left as it was"
 else
     wrong "full: the build changed the checkout"
