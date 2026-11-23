@@ -37,15 +37,17 @@ function settled(ok, value) {
 
 function harness(routes, stored) {
     const calls = [];
-    const respond = (method, url) => {
+    const bodies = [];
+    const respond = (method, url, body) => {
         calls.push(method + ' ' + url);
+        bodies.push(body);
         const r = routes[method + ' ' + url.split('?')[0]];
         if (!r) { return settled(false, {status: 404, data: {error: 'http', status: 404}}); }
         return settled(r.status < 400, {status: r.status, data: r.data});
     };
     const $http = {
-        get: (u) => respond('GET', u), post: (u) => respond('POST', u),
-        put: (u) => respond('PUT', u), patch: (u) => respond('PATCH', u),
+        get: (u) => respond('GET', u), post: (u, b) => respond('POST', u, b),
+        put: (u, b) => respond('PUT', u, b), patch: (u, b) => respond('PATCH', u, b),
         delete: (u) => respond('DELETE', u),
     };
     const store = Object.assign({}, stored);
@@ -58,9 +60,13 @@ function harness(routes, stored) {
     const notes = [];
     const notify = {success: (t) => notes.push(['ok', t]), warning: (t) => notes.push(['warn', t]), error: (t) => notes.push(['err', t])};
     const messagebox = {show: () => settled(true)};
-    controllers.LMNSquidIndexController(scope, $http, $window, messagebox, {set() {}}, (s) => s, notify);
+    const intervals = [];
+    const $interval = (fn) => { intervals.push(fn); return fn; };
+    $interval.cancel = (fn) => { const i = intervals.indexOf(fn); if (i >= 0) { intervals.splice(i, 1); } };
+    controllers.LMNSquidIndexController(scope, $http, $window, $interval, messagebox, {set() {}}, (s) => s, notify);
     const digest = () => watchers.forEach((fn) => fn());
-    return {scope, calls, store, notes, digest};
+    const tick = () => intervals.slice().forEach((fn) => fn());
+    return {scope, calls, bodies, store, notes, digest, tick, intervals, routes};
 }
 
 const SCHEMA = {instance: {properties: {
@@ -165,5 +171,50 @@ s.deleteInstance(c, row); s.confirmDelete(); assert.strictEqual(s.deleteDialog, 
 const missing = {state: {exists: false, running: false, problem: 'keytab', problem_detail: 'x'}};
 assert.strictEqual(s.stateClass(missing), 'danger');
 assert.strictEqual(s.stateText(missing), 'keytab missing');
+
+// --- setup wizard: precheck, host key, start; the passwords leave the model ------------------
+const R = Object.assign({}, ROUTES, {
+    'GET /api/lmn/squid/site': {status: 200, data: {realm: 'LMN.LAN', schools: ['default-school', 'one']}},
+    'POST /api/lmn/squid/setup/precheck': {status: 200, data: {ok: true, checks: []}},
+    'POST /api/lmn/squid/setup/hostkey': {status: 200, data: {ip: '10.0.0.5', keytype: 'ssh-ed25519', fingerprint: 'SHA256:abc'}},
+    'POST /api/lmn/squid/setup/start': {status: 200, data: {job: '0123456789abcdef'}},
+    'GET /api/lmn/squid/jobs/0123456789abcdef': {status: 200, data: {status: 'running', steps: []}},
+});
+const w = harness(R, {});
+const ws = w.scope;
+ws.openWizard();
+assert.strictEqual(ws.wizard.data.school, 'default-school');
+ws.wizard.data.fqdn = 'Proxy.lmn.lan'; ws.wizardFqdnChanged();
+assert.strictEqual(ws.wizard.data.name, 'proxy');
+ws.wizard.data.ip = '10.0.0.5';
+ws.wizardPrecheck();
+assert.strictEqual(ws.wizard.precheck.ok, true);
+ws.wizardHostkey();
+assert.strictEqual(ws.wizard.hostkey.fingerprint, 'SHA256:abc');
+ws.wizardInputChanged();                       // a changed address drops precheck and key
+assert.strictEqual(ws.wizard.hostkey, null);
+ws.wizardPrecheck(); ws.wizardHostkey();
+ws.wizard.confirmed = true;
+ws.wizard.data.password = 'pw'; ws.wizard.data.user = 'admin';
+ws.wizardStart();
+const startBody = w.bodies[w.calls.indexOf('POST /api/lmn/squid/setup/start')];
+assert.strictEqual(startBody.fingerprint, 'SHA256:abc');
+assert.strictEqual(startBody.password, 'pw');
+assert.strictEqual(ws.wizard.data.password, '');      // gone from the browser model
+assert.strictEqual(ws.wizard.step, 'run');
+assert.strictEqual(w.intervals.length, 1);            // polling
+w.routes['GET /api/lmn/squid/jobs/0123456789abcdef'] = {status: 200, data: {status: 'ok', steps: [], result: {connection: 'proxy'}}};
+w.tick();
+assert.strictEqual(ws.wizard.job.status, 'ok');
+assert.strictEqual(w.intervals.length, 0);            // stopped when the job ended
+ws.closeWizard();
+assert.strictEqual(ws.wizard, null);
+
+// a new instance on a host with a known FQDN gets the realm, the FQDN and the keytab name
+ws.connections.push({name: 'proxy', display_name: 'Proxy', url: 'https://10.0.0.5:8443', schools: [], fqdn: 'proxy.lmn.lan'});
+w.routes['GET /api/lmn/squid/proxy/schema'] = {status: 200, data: SCHEMA};
+ws.createInstance('proxy', 'one');
+assert.deepStrictEqual([ws.instForm.data.realm, ws.instForm.data.visible_hostname, ws.instForm.data.keytab_secret, ws.instForm.data.school],
+    ['LMN.LAN', 'proxy.lmn.lan', 'proxy.keytab', 'one']);
 
 console.log('controller checks: ok');

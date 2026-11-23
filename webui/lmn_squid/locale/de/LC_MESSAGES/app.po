@@ -17,11 +17,17 @@ msgstr "Eine Domain sperrt sich selbst und alle Subdomains. Bei HTTPS erscheint 
 msgid "A file name in /etc/linuxmuster-squid/secrets, without slashes."
 msgstr "Ein Dateiname in /etc/linuxmuster-squid/secrets, ohne Schrägstriche."
 
+msgid "A fresh Ubuntu 24.04 VM becomes a connected proxy server. First the proxy needs a row in devices.csv with the role iponly and an import (the plugin does not change devices.csv); the precheck says what is missing."
+msgstr "Aus einer frischen Ubuntu-24.04-VM wird ein verbundener Proxy-Server. Vorher braucht der Proxy eine Zeile in der devices.csv mit der Rolle iponly und einen Import (das Plugin ändert die devices.csv nicht); die Vorprüfung sagt, was fehlt."
+
 msgid "A full host name (FQDN), e.g. proxy.school.example."
 msgstr "Ein vollständiger Hostname (FQDN), z. B. proxy.schule.example."
 
 msgid "A group name: letters, digits, dot, hyphen, underscore, space."
 msgstr "Ein Gruppenname: Buchstaben, Ziffern, Punkt, Bindestrich, Unterstrich, Leerzeichen."
+
+msgid "A job for this target is already running."
+msgstr "Für dieses Ziel läuft schon ein Auftrag."
 
 msgid "A port from 1 to 65535."
 msgstr "Ein Port von 1 bis 65535."
@@ -116,11 +122,20 @@ msgstr "Client-Netze (CIDR, durch Leerzeichen getrennt)"
 msgid "Close"
 msgstr "Schließen"
 
+msgid "Compare the host key before you continue:"
+msgstr "Host-Key vergleichen, bevor es weitergeht:"
+
 msgid "Configured image"
 msgstr "Konfiguriertes Image"
 
 msgid "Conflict on the proxy server."
 msgstr "Konflikt auf dem Proxy-Server."
+
+msgid "Connect an existing host"
+msgstr "Vorhandenen Host verbinden"
+
+msgid "Connection name"
+msgstr "Name der Verbindung"
 
 msgid "Connection saved."
 msgstr "Verbindung gespeichert."
@@ -143,8 +158,20 @@ msgstr "Container läuft"
 msgid "Container state"
 msgstr "Container-Zustand"
 
+msgid "Create and send the keytab"
+msgstr "Keytab erzeugen und übertragen"
+
+msgid "Create and send the keytab too"
+msgstr "Keytab gleich mit erzeugen und übertragen"
+
 msgid "Create instance"
 msgstr "Instanz anlegen"
+
+msgid "Create the keytab of this host on the school server and send it"
+msgstr "Keytab dieses Hosts auf dem Schulserver erzeugen und übertragen"
+
+msgid "Creates the service account of this host on the school server if needed, exports its keytab, sends it over the pinned connection and restarts all instances of the host (a new export changes the key version)."
+msgstr "Legt bei Bedarf das Dienstkonto dieses Hosts auf dem Schulserver an, exportiert seine Keytab, überträgt sie über die gepinnte Verbindung und startet alle Instanzen des Hosts neu (ein neuer Export ändert die Schlüsselversion)."
 
 msgid "Data-plane image (optional)"
 msgstr "Proxy-Image (optional)"
@@ -155,11 +182,20 @@ msgstr "Instanz löschen"
 msgid "Display name"
 msgstr "Anzeigename"
 
+msgid "done"
+msgstr "erledigt"
+
+msgid "done, with warnings"
+msgstr "erledigt, mit Warnungen"
+
 msgid "Done."
 msgstr "Erledigt."
 
 msgid "e.g. 10.0.0.0/16 10.1.0.0/16"
 msgstr "z. B. 10.0.0.0/16 10.1.0.0/16"
+
+msgid "e.g. 10.0.0.5"
+msgstr "z. B. 10.0.0.5"
 
 msgid "e.g. AB:CD:EF:..."
 msgstr "z. B. AB:CD:EF:..."
@@ -224,8 +260,14 @@ msgstr "Fehler auf dem Proxy-Server."
 msgid "Exam mode: exam accounts (and every other device in the school subnets) reach a listed domain without a ticket during an exam."
 msgstr "Prüfungsmodus: Prüfungskonten (und jedes andere Gerät in den Schulnetzen) erreichen eine gelistete Domain während einer Prüfung ohne Ticket."
 
+msgid "failed"
+msgstr "fehlgeschlagen"
+
 msgid "Failed instances:"
 msgstr "Fehlgeschlagene Instanzen:"
+
+msgid "Fetch the SSH host key"
+msgstr "SSH-Host-Key holen"
 
 msgid "From 1 to 3650 days."
 msgstr "Von 1 bis 3650 Tagen."
@@ -241,6 +283,12 @@ msgstr "Seite nach Proxy-Server oder nach Schule gliedern"
 
 msgid "Health check"
 msgstr "Health-Check"
+
+msgid "Host name (FQDN)"
+msgstr "Hostname (FQDN)"
+
+msgid "Host name (FQDN) of the proxy"
+msgstr "Hostname (FQDN) des Proxys"
 
 msgid "https:// with the address and port of the TLS listener (tls_bind_host, tls_bind_port)."
 msgstr "https:// mit Adresse und Port des TLS-Listeners (tls_bind_host, tls_bind_port)."
@@ -269,6 +317,9 @@ msgstr "Ungültige Eingabe."
 msgid "Invalid value."
 msgstr "Ungültiger Wert."
 
+msgid "IP address"
+msgstr "IP-Adresse"
+
 msgid "Keep the access logs"
 msgstr "Zugriffslogs behalten"
 
@@ -278,8 +329,17 @@ msgstr "Kerberos-Zeitabweichung (s)"
 msgid "Kerberos realm"
 msgstr "Kerberos-Realm"
 
+msgid "Keytab"
+msgstr "Keytab"
+
+msgid "Keytab delivered, instances restarted."
+msgstr "Keytab übertragen, Instanzen neu gestartet."
+
 msgid "Keytab file name"
 msgstr "Keytab-Dateiname"
+
+msgid "Keytab for"
+msgstr "Keytab für"
 
 msgid "keytab missing"
 msgstr "Keytab fehlt"
@@ -340,6 +400,12 @@ msgstr "nicht erreichbar"
 
 msgid "not reachable, its instances are missing in this view."
 msgstr "nicht erreichbar, seine Instanzen fehlen in dieser Ansicht."
+
+msgid "not run"
+msgstr "nicht ausgeführt"
+
+msgid "On the VM's console: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (or the file of the key type shown). Only if both are the same is there nobody in between."
+msgstr "Auf der Konsole der VM: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (bzw. die Datei des angezeigten Schlüsseltyps). Nur wenn beide gleich sind, sitzt niemand dazwischen."
 
 msgid "Only from the instance's client subnets. With the default 0.0.0.0/0 that is everyone who reaches the proxy port: set the real client subnets first."
 msgstr "Nur aus den Client-Netzen der Instanz. Mit dem Standard 0.0.0.0/0 ist das jeder, der den Proxy-Port erreicht: zuerst die echten Client-Netze setzen."
@@ -419,6 +485,9 @@ msgstr "Diese Instanz auf ihr vorheriges Image zurückrollen?"
 msgid "Run now"
 msgstr "Jetzt ausführen"
 
+msgid "Run the precheck"
+msgstr "Vorprüfung ausführen"
+
 msgid "running"
 msgstr "läuft"
 
@@ -440,6 +509,9 @@ msgstr "Speichern"
 msgid "School"
 msgstr "Schule"
 
+msgid "School (devices.csv)"
+msgstr "Schule (devices.csv)"
+
 msgid "School names: letters, digits and hyphens, separated by commas."
 msgstr "Schulnamen: Buchstaben, Ziffern und Bindestriche, durch Komma getrennt."
 
@@ -449,14 +521,32 @@ msgstr "Schulen (optional, nur zum Filtern)"
 msgid "Search text"
 msgstr "Suchtext"
 
+msgid "Set up a new proxy server"
+msgstr "Neuen Proxy-Server einrichten"
+
+msgid "Set up a new VM (SSH)"
+msgstr "Neue VM einrichten (SSH)"
+
 msgid "Show log"
 msgstr "Log anzeigen"
+
+msgid "skipped"
+msgstr "übersprungen"
 
 msgid "Squid proxy"
 msgstr "Squid-Proxy"
 
+msgid "SSH password"
+msgstr "SSH-Passwort"
+
+msgid "SSH user (root or with sudo)"
+msgstr "SSH-Benutzer (root oder mit sudo)"
+
 msgid "Start container"
 msgstr "Container starten"
+
+msgid "Start the setup"
+msgstr "Einrichtung starten"
 
 msgid "Stop container"
 msgstr "Container stoppen"
@@ -467,17 +557,32 @@ msgstr "Diese Proxy-Instanz stoppen? Ihre Clients verlieren den Webzugang."
 msgid "stopped"
 msgstr "gestoppt"
 
+msgid "sudo password (empty: the same)"
+msgstr "sudo-Passwort (leer: dasselbe)"
+
 msgid "Test connection"
 msgstr "Verbindung testen"
 
 msgid "The certificate of the proxy server does not match the pinned fingerprint. Nothing was sent."
 msgstr "Das Zertifikat des Proxy-Servers passt nicht zum hinterlegten Fingerprint. Es wurde nichts gesendet."
 
+msgid "The fingerprint is the same as on the VM's console"
+msgstr "Der Fingerprint ist derselbe wie auf der Konsole der VM"
+
+msgid "The host key is not (or no longer) confirmed: fetch it again and confirm it."
+msgstr "Der Host-Key ist nicht (mehr) bestätigt: erneut holen und bestätigen."
+
 msgid "The list is empty."
 msgstr "Die Liste ist leer."
 
 msgid "The networks of this school. Empty: every address that reaches the proxy port (0.0.0.0/0)."
 msgstr "Die Netze dieser Schule. Leer: jede Adresse, die den Proxy-Port erreicht (0.0.0.0/0)."
+
+msgid "The passwords are only used for this setup: never stored, never logged, no key is left on the VM."
+msgstr "Die Passwörter dienen nur dieser Einrichtung: nie gespeichert, nie protokolliert, auf der VM bleibt kein Schlüssel zurück."
+
+msgid "The precheck failed, see the list."
+msgstr "Die Vorprüfung ist nicht bestanden, siehe Liste."
 
 msgid "The proxy re-read its lists."
 msgstr "Der Proxy hat seine Listen neu eingelesen."
@@ -488,11 +593,20 @@ msgstr "Der Proxy-Server hat nicht rechtzeitig geantwortet."
 msgid "The proxy server is not reachable."
 msgstr "Der Proxy-Server ist nicht erreichbar."
 
+msgid "The proxy server is set up and connected."
+msgstr "Der Proxy-Server ist eingerichtet und verbunden."
+
 msgid "The proxy server refused the token."
 msgstr "Der Proxy-Server hat das Token abgelehnt."
 
 msgid "The realm in upper case, e.g. SCHOOL.EXAMPLE."
 msgstr "Der Realm in Großbuchstaben, z. B. SCHULE.EXAMPLE."
+
+msgid "The setup runs on the school server; closing this dialog does not stop it."
+msgstr "Die Einrichtung läuft auf dem Schulserver; das Schließen dieses Dialogs bricht sie nicht ab."
+
+msgid "The SSH password is missing."
+msgstr "Das SSH-Passwort fehlt."
 
 msgid "The token has 16 to 512 characters without spaces."
 msgstr "Das Token hat 16 bis 512 Zeichen ohne Leerzeichen."
@@ -526,6 +640,9 @@ msgstr "Diese Instanz auf das gepflegte Image aktualisieren? Sie rollt zurück, 
 
 msgid "Update to the maintained image; rolls back if it does not come up"
 msgstr "Auf das gepflegte Image aktualisieren; rollt zurück, wenn es nicht hochkommt"
+
+msgid "waiting"
+msgstr "wartet"
 
 msgid "Without proxy login"
 msgstr "Ohne Proxy-Anmeldung"

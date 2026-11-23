@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ES5 on purpose (no arrow functions, template strings, let/const, classes): the package build
 // concatenates the sources without babel. webui/build_plugin.py refuses ES2015 syntax.
-angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, $window, messagebox, pageTitle, gettext, notify) {
+angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, $window, $interval, messagebox, pageTitle, gettext, notify) {
     'use strict';
     pageTitle.set(gettext('Squid proxy'));
 
@@ -98,9 +98,15 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             tls: gettext('TLS connection failed.'),
             auth: gettext('The proxy server refused the token.'),
             unknown_connection: gettext('Unknown connection.'),
-            invalid: gettext('Invalid input.')
+            invalid: gettext('Invalid input.'),
+            precheck: gettext('The precheck failed, see the list.'),
+            hostkey: gettext('The host key is not (or no longer) confirmed: fetch it again and confirm it.'),
+            busy: gettext('A job for this target is already running.')
         };
         var text = kinds[data.error];
+        if (data.error === 'precheck' || data.error === 'hostkey' || data.error === 'busy') {
+            return text;
+        }
         if (!text) {
             var codes = {
                 400: gettext('Bad request.'),
@@ -481,6 +487,16 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         if (!form.conn) {
             return;
         }
+        // A host set up from here knows its FQDN: the SPN host, the keytab the setup delivered
+        // and the realm of this domain are the right values for a new instance.
+        var conn = $scope.connByName(form.conn);
+        if (form.mode === 'create' && conn && conn.fqdn) {
+            form.data.visible_hostname = form.data.visible_hostname || conn.fqdn;
+            form.data.keytab_secret = form.data.keytab_secret || 'proxy.keytab';
+        }
+        if (form.mode === 'create' && $scope.site && $scope.site.realm) {
+            form.data.realm = form.data.realm || $scope.site.realm;
+        }
         withSchema(form.conn, function (schema) {
             form.schema = schema;
             NUMBER_FIELDS.forEach(function (f) {
@@ -712,6 +728,193 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             var notices = (resp.data && resp.data.notices) || [];
             notify.success(gettext('The proxy re-read its lists.') + (notices.length ? ' ' + notices.join(' ') : ''));
         }, function (resp) { d.error = $scope.errorText(resp); });
+    };
+
+    // ------------------------------------- set up a new proxy host (D0-D2, ADR-021)
+    $scope.site = null;
+    $http.get(API + '/site', {ignoreLoadingBar: true}).then(function (resp) {
+        $scope.site = resp.data;
+    }, function () {
+        $scope.site = null;
+    });
+
+    var poller = null;
+    function stopPolling() {
+        if (poller) {
+            $interval.cancel(poller);
+            poller = null;
+        }
+    }
+    $scope.$on('$destroy', stopPolling);
+
+    // Progress of a background job (setup or keytab), polled every 2 s until it ends.
+    function watchJob(holder, jobId, done) {
+        stopPolling();
+        holder.jobId = jobId;
+        var poll = function () {
+            $http.get(API + '/jobs/' + enc(jobId), {ignoreLoadingBar: true}).then(function (resp) {
+                holder.job = resp.data;
+                if (resp.data.status !== 'running') {
+                    stopPolling();
+                    if (done) {
+                        done(resp.data);
+                    }
+                }
+            }, function (resp) {
+                stopPolling();
+                holder.error = $scope.errorText(resp);
+            });
+        };
+        poll();
+        poller = $interval(poll, 2000);
+    }
+
+    $scope.stepClass = function (status) {
+        return {ok: 'success', warning: 'warning', failed: 'danger', running: 'info', skipped: 'default', not_run: 'default', pending: 'default'}[status] || 'default';
+    };
+    $scope.stepText = function (status) {
+        var texts = {
+            ok: gettext('done'),
+            warning: gettext('done, with warnings'),
+            failed: gettext('failed'),
+            running: gettext('running'),
+            skipped: gettext('skipped'),
+            not_run: gettext('not run'),
+            pending: gettext('waiting')
+        };
+        return texts[status] || status;
+    };
+
+    $scope.openWizard = function () {
+        $scope.wizard = {
+            step: 'input',
+            data: {school: ($scope.site && $scope.site.schools && $scope.site.schools[0]) || 'default-school', user: 'root', keytab: true},
+            errors: {}
+        };
+    };
+    $scope.closeWizard = function () {
+        stopPolling();
+        if ($scope.wizard) {
+            $scope.wizard.data.password = '';
+            $scope.wizard.data.sudo_password = '';
+        }
+        $scope.wizard = null;
+    };
+
+    // Any change of school, host or address invalidates the precheck and the host key.
+    $scope.wizardInputChanged = function () {
+        var w = $scope.wizard;
+        w.precheck = null;
+        w.hostkey = null;
+        w.confirmed = false;
+    };
+    $scope.wizardNameTouched = function () {
+        $scope.wizard.nameTouched = true;
+    };
+
+    // The connection name follows the host name until the admin changes it.
+    $scope.wizardFqdnChanged = function () {
+        $scope.wizardInputChanged();
+        var w = $scope.wizard;
+        var short = String(w.data.fqdn || '').split('.')[0].toLowerCase();
+        if (!w.nameTouched) {
+            w.data.name = short;
+        }
+    };
+
+    $scope.wizardPrecheck = function () {
+        var w = $scope.wizard;
+        w.error = null;
+        w.precheck = null;
+        w.hostkey = null;
+        w.confirmed = false;
+        w.busy = true;
+        $http.post(API + '/setup/precheck', {school: w.data.school, fqdn: w.data.fqdn, ip: w.data.ip, name: w.data.name}).then(function (resp) {
+            w.busy = false;
+            w.precheck = resp.data;
+        }, function (resp) {
+            w.busy = false;
+            w.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.wizardHostkey = function () {
+        var w = $scope.wizard;
+        w.error = null;
+        w.confirmed = false;
+        w.busy = true;
+        $http.post(API + '/setup/hostkey', {ip: w.data.ip}).then(function (resp) {
+            w.busy = false;
+            w.hostkey = resp.data;
+        }, function (resp) {
+            w.busy = false;
+            w.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.wizardStart = function () {
+        var w = $scope.wizard;
+        w.error = null;
+        if (!w.data.password) {
+            w.error = gettext('The SSH password is missing.');
+            return;
+        }
+        var body = angular.copy(w.data);
+        body.fingerprint = w.hostkey.fingerprint;
+        // the passwords leave the browser once, with this request
+        w.data.password = '';
+        w.data.sudo_password = '';
+        w.busy = true;
+        $http.post(API + '/setup/start', body).then(function (resp) {
+            w.busy = false;
+            w.step = 'run';
+            watchJob(w, resp.data.job, function (job) {
+                if (job.status === 'ok') {
+                    notify.success(gettext('The proxy server is set up and connected.'));
+                    $scope.load();
+                }
+            });
+        }, function (resp) {
+            w.busy = false;
+            w.error = $scope.errorText(resp);
+            if (resp.data && resp.data.precheck) {
+                w.precheck = resp.data.precheck;
+            }
+        });
+    };
+
+    $scope.wizardCreateInstance = function () {
+        var w = $scope.wizard;
+        var conn = w.job && w.job.result && w.job.result.connection;
+        var school = w.data.school;
+        $scope.closeWizard();
+        $scope.createInstance(conn, school);
+    };
+
+    // D2 on an existing connection: (re)create the keytab, send it, restart the instances.
+    $scope.openKeytab = function (conn) {
+        $scope.keytabForm = {conn: conn, fqdn: conn.fqdn || '', errors: {}};
+    };
+    $scope.closeKeytab = function () {
+        stopPolling();
+        $scope.keytabForm = null;
+    };
+    $scope.startKeytab = function () {
+        var k = $scope.keytabForm;
+        k.error = null;
+        k.busy = true;
+        $http.post(API + '/' + enc(k.conn.name) + '/keytab', {fqdn: k.fqdn}).then(function (resp) {
+            k.busy = false;
+            watchJob(k, resp.data.job, function (job) {
+                $scope.loadServer(k.conn.name);
+                if (job.status === 'ok') {
+                    notify.success(gettext('Keytab delivered, instances restarted.'));
+                }
+            });
+        }, function (resp) {
+            k.busy = false;
+            k.error = $scope.errorText(resp);
+        });
     };
 
     $scope.load();

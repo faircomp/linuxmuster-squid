@@ -35,7 +35,13 @@ German ("Bundesland").
         </div>
         <div class="pull-right">
             <button type="button" class="btn btn-default" title="{{'Reload page data' | translate}}" ng:click="load()"><i class="fas fa-sync"></i></button>
-            <button type="button" class="btn btn-lmn" ng:click="addConnection()"><i class="fas fa-plus"></i> <span translate>Add proxy server</span></button>
+            <div uib-dropdown class="btn-group">
+                <button uib-dropdown-toggle type="button" class="btn btn-lmn"><i class="fas fa-plus"></i> <span translate>Add proxy server</span> <span class="caret"></span></button>
+                <ul uib-dropdown-menu class="dropdown-menu-right">
+                    <li><a ng:click="openWizard()"><i class="fas fa-magic"></i> <span translate>Set up a new VM (SSH)</span></a></li>
+                    <li><a ng:click="addConnection()"><i class="fas fa-link"></i> <span translate>Connect an existing host</span></a></li>
+                </ul>
+            </div>
             <button type="button" class="btn btn-lmn" ng:show="connections.length" ng:click="createInstance(filter.server)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
         </div>
     </form>
@@ -54,6 +60,7 @@ German ("Bundesland").
             <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].loading"></i>
             <div class="btn-group pull-right">
                 <button type="button" class="btn btn-default btn-sm" ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></button>
+                <button type="button" class="btn btn-default btn-sm" title="{{'Create the keytab of this host on the school server and send it' | translate}}" ng:click="openKeytab(conn)"><i class="fas fa-key"></i> <span translate>Keytab</span></button>
                 <button type="button" class="btn btn-default btn-sm" title="{{'Edit connection' | translate}}" ng:click="editConnection(conn)"><i class="fas fa-pen"></i></button>
                 <button type="button" class="btn btn-default btn-sm" title="{{'Remove connection' | translate}}" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i></button>
             </div>
@@ -134,6 +141,7 @@ German ("Bundesland").
                             <button type="button" class="btn btn-default btn-sm" ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></button>
                             <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'update-all')" title="{{'Update every instance to the maintained image' | translate}}" translate>Update all images</button>
                             <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'reconcile')" title="{{'Re-apply every instance definition' | translate}}" translate>Reconcile instances</button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Create the keytab of this host on the school server and send it' | translate}}" ng:click="openKeytab(conn)"><i class="fas fa-key"></i></button>
                             <button type="button" class="btn btn-default btn-sm" title="{{'Edit connection' | translate}}" ng:click="editConnection(conn)"><i class="fas fa-pen"></i></button>
                             <button type="button" class="btn btn-default btn-sm" title="{{'Remove connection' | translate}}" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i></button>
                         </div>
@@ -201,6 +209,131 @@ German ("Bundesland").
         </div>
     </div>
 </div>
+
+<!-- set up a new proxy host: precheck on the DC, host key, then the fixed steps over SSH -->
+<dialog ng:show="wizard" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4 translate>Set up a new proxy server</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="wizard.error">{{wizard.error}}</div>
+        <div ng:show="wizard.step != 'run'">
+            <p class="text-muted" translate>A fresh Ubuntu 24.04 VM becomes a connected proxy server. First the proxy needs a row in devices.csv with the role iponly and an import (the plugin does not change devices.csv); the precheck says what is missing.</p>
+            <div class="row">
+                <div class="col-md-4 form-group">
+                    <label translate>School (devices.csv)</label>
+                    <select class="form-control" ng:model="wizard.data.school" ng:change="wizardInputChanged()">
+                        <option ng:repeat="s in site.schools" value="{{s}}">{{s}}</option>
+                    </select>
+                </div>
+                <div class="col-md-4 form-group">
+                    <label translate>Host name (FQDN)</label>
+                    <input class="form-control" ng:model="wizard.data.fqdn" ng:change="wizardFqdnChanged()" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+                </div>
+                <div class="col-md-4 form-group">
+                    <label translate>IP address</label>
+                    <input class="form-control" ng:model="wizard.data.ip" ng:change="wizardInputChanged()" placeholder="{{'e.g. 10.0.0.5' | translate}}"/>
+                </div>
+            </div>
+            <button type="button" class="btn btn-lmn" ng:disabled="wizard.busy || !wizard.data.fqdn || !wizard.data.ip" ng:click="wizardPrecheck()"><i class="fas fa-clipboard-check"></i> <span translate>Run the precheck</span></button>
+            <i class="fas fa-spinner fa-spin" ng:show="wizard.busy"></i>
+
+            <table class="table table-condensed" ng:show="wizard.precheck" style="margin-top: 10px;">
+                <tr ng:repeat="c in wizard.precheck.checks">
+                    <td style="width: 1%;"><i class="fas" ng:class="{'fa-check text-success': c.status == 'ok', 'fa-times text-danger': c.status == 'error', 'fa-info-circle text-info': c.status == 'hint'}"></i></td>
+                    <td ng:class="{'text-danger': c.status == 'error'}">{{c.message}}</td>
+                </tr>
+            </table>
+
+            <div ng:show="wizard.precheck.ok">
+                <hr/>
+                <div class="row">
+                    <div class="col-md-4 form-group">
+                        <label translate>SSH user (root or with sudo)</label>
+                        <input class="form-control" ng:model="wizard.data.user" autocomplete="off"/>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <label translate>SSH password</label>
+                        <input class="form-control" type="password" autocomplete="new-password" ng:model="wizard.data.password"/>
+                    </div>
+                    <div class="col-md-4 form-group" ng:show="wizard.data.user != 'root'">
+                        <label translate>sudo password (empty: the same)</label>
+                        <input class="form-control" type="password" autocomplete="new-password" ng:model="wizard.data.sudo_password"/>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-md-4 form-group">
+                        <label translate>Connection name</label>
+                        <input class="form-control" ng:model="wizard.data.name" ng:change="wizardNameTouched()"/>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <label translate>Display name</label>
+                        <input class="form-control" ng:model="wizard.data.display_name" placeholder="{{'e.g. Proxy School A' | translate}}"/>
+                    </div>
+                    <div class="col-md-4">
+                        <label style="margin-top: 28px;"><input type="checkbox" ng:model="wizard.data.keytab"/> <span translate>Create and send the keytab too</span></label>
+                    </div>
+                </div>
+                <p class="text-muted" translate>The passwords are only used for this setup: never stored, never logged, no key is left on the VM.</p>
+                <button type="button" class="btn btn-default" ng:disabled="wizard.busy" ng:click="wizardHostkey()"><i class="fas fa-fingerprint"></i> <span translate>Fetch the SSH host key</span></button>
+                <div class="alert alert-warning" ng:show="wizard.hostkey" style="margin-top: 10px;">
+                    <p><strong translate>Compare the host key before you continue:</strong></p>
+                    <p><code>{{wizard.hostkey.keytype}}</code> <code style="word-break: break-all;">{{wizard.hostkey.fingerprint}}</code></p>
+                    <p translate>On the VM's console: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (or the file of the key type shown). Only if both are the same is there nobody in between.</p>
+                    <label><input type="checkbox" ng:model="wizard.confirmed"/> <span translate>The fingerprint is the same as on the VM's console</span></label>
+                </div>
+            </div>
+        </div>
+
+        <div ng:show="wizard.step == 'run'">
+            <p><strong>{{wizard.data.fqdn}}</strong> ({{wizard.data.ip}}) – <span class="label label-{{wizard.job.status == 'ok' ? 'success' : (wizard.job.status == 'failed' ? 'danger' : 'info')}}">{{stepText(wizard.job.status == 'failed' ? 'failed' : (wizard.job.status == 'ok' ? 'ok' : 'running'))}}</span></p>
+            <div class="alert alert-danger" ng:show="wizard.job.error">{{wizard.job.error}}</div>
+            <p class="text-muted" ng:show="wizard.job.status == 'running'" translate>The setup runs on the school server; closing this dialog does not stop it.</p>
+            <table class="table table-condensed">
+                <tr ng:repeat="step in wizard.job.steps">
+                    <td style="width: 32%;">{{step.label}}</td>
+                    <td style="width: 18%;"><span class="label label-{{stepClass(step.status)}}">{{stepText(step.status)}}</span> <i class="fas fa-spinner fa-spin" ng:show="step.status == 'running'"></i></td>
+                    <td><pre ng:show="step.detail" style="max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0;">{{step.detail}}</pre></td>
+                </tr>
+            </table>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="wizard.busy"></i>
+        <button type="button" class="btn btn-success" ng:show="wizard.step != 'run'" ng:disabled="wizard.busy || !wizard.precheck.ok || !wizard.hostkey || !wizard.confirmed || !wizard.data.password" ng:click="wizardStart()"><i class="fas fa-play"></i> <span translate>Start the setup</span></button>
+        <button type="button" class="btn btn-lmn" ng:show="wizard.job.status == 'ok'" ng:click="wizardCreateInstance()"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeWizard()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- keytab of an existing host (D2) -->
+<dialog ng:show="keytabForm">
+    <div class="modal-header">
+        <h4><span translate>Keytab for</span> {{keytabForm.conn.display_name}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="keytabForm.error">{{keytabForm.error}}</div>
+        <div ng:show="!keytabForm.jobId">
+            <p translate>Creates the service account of this host on the school server if needed, exports its keytab, sends it over the pinned connection and restarts all instances of the host (a new export changes the key version).</p>
+            <div class="form-group">
+                <label translate>Host name (FQDN) of the proxy</label>
+                <input class="form-control" ng:model="keytabForm.fqdn" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+            </div>
+        </div>
+            <table class="table table-condensed">
+                <tr ng:repeat="step in keytabForm.job.steps">
+                    <td style="width: 32%;">{{step.label}}</td>
+                    <td style="width: 18%;"><span class="label label-{{stepClass(step.status)}}">{{stepText(step.status)}}</span> <i class="fas fa-spinner fa-spin" ng:show="step.status == 'running'"></i></td>
+                    <td><pre ng:show="step.detail" style="max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0;">{{step.detail}}</pre></td>
+                </tr>
+            </table>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="keytabForm.busy"></i>
+        <button type="button" class="btn btn-lmn" ng:show="!keytabForm.jobId" ng:disabled="keytabForm.busy || !keytabForm.fqdn" ng:click="startKeytab()"><i class="fas fa-key"></i> <span translate>Create and send the keytab</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeKeytab()" translate>Close</button>
+    </div>
+</dialog>
 
 <!-- connection form -->
 <dialog ng:show="connForm">
