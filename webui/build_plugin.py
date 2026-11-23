@@ -36,6 +36,7 @@ PY_FILES = (
     "precheck.py",
     "keytab.py",
     "jobs.py",
+    "runtime.py",
     "sshsetup.py",
     "setup_runner.py",
 )

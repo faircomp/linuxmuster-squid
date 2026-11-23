@@ -37,6 +37,13 @@ case "$1" in
         if [ -f /etc/linuxmuster-squid-webui/config.yml ]; then
             chmod 600 /etc/linuxmuster-squid-webui/config.yml
         fi
+        # Builds before the fix created /run/lmn_squid world-writable (0777): anything in it
+        # may have been planted by a local user. Drop it unless it is a private root directory;
+        # the tmpfiles.d entry (debhelper snippet below) creates it again 0700 root.
+        if [ -L /run/lmn_squid ] || { [ -e /run/lmn_squid ] && \
+                [ "$(stat -c '%u %a %F' /run/lmn_squid)" != "0 700 directory" ]; }; then
+            rm -rf /run/lmn_squid
+        fi
         refresh_webui
         echo "linuxmuster-squid-webui: log out of the WebUI and in again to see 'Squid proxy'"
         ;;

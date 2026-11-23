@@ -13,7 +13,6 @@ memory, sent with ``PUT /v1/secrets/<name>`` and deleted. A new export changes t
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 import subprocess
 import tempfile
@@ -21,9 +20,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .client import LONG, ControlPlaneClient, instance_path
+from .runtime import secure_dir
 
 PROVISION_SCRIPT = "/usr/share/linuxmuster-squid-webui/provision-keytab.sh"
-RUN_DIR = "/run/lmn_squid"
+RUN_DIR = "/run/lmn_squid"  # same as runtime.RUN_DIR
 DEFAULT_SECRET = "proxy.keytab"
 SAM_MAX = 20  # sAMAccountName length limit of AD
 
@@ -80,9 +80,7 @@ def export(
 
     The file never stays on disk: it is read and the private directory removed at once.
     """
-    run_dir = run_dir or RUN_DIR
-    os.makedirs(run_dir, mode=0o700, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="keytab-", dir=run_dir)
+    work = tempfile.mkdtemp(prefix="keytab-", dir=secure_dir(run_dir or RUN_DIR))
     out = Path(work) / DEFAULT_SECRET
     try:
         res = run(["/bin/bash", PROVISION_SCRIPT, fqdn, account, str(out)])

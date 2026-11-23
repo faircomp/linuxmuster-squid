@@ -44,6 +44,7 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "resources/js/module.es",
         "resources/js/routing.es",
         "resources/partial/index.html",
+        "runtime.py",
         "setup_runner.py",
         "sitefacts.py",
         "sshsetup.py",

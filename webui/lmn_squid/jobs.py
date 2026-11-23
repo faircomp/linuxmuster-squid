@@ -25,6 +25,8 @@ import time
 from pathlib import Path
 from typing import Any, Iterator
 
+from .runtime import RuntimeDirError, open_private, secure_dir
+
 JOB_DIR = "/run/lmn_squid/jobs"
 RUNNER = str(Path(__file__).resolve().parent / "setup_runner.py")
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -38,9 +40,10 @@ class JobError(Exception):
 
 
 def _dir(job_dir: str) -> Path:
-    path = Path(job_dir)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return path
+    try:
+        return secure_dir(job_dir)
+    except RuntimeDirError as exc:
+        raise JobError(str(exc)) from None
 
 
 def _write(path: Path, state: dict[str, Any]) -> None:
@@ -63,7 +66,10 @@ def _lock_path(job_dir: str, target: str) -> Path:
 
 def target_busy(target: str, job_dir: str = JOB_DIR) -> bool:
     """Whether a job for ``target`` runs right now (its process holds the lock)."""
-    fd = os.open(_lock_path(job_dir, target), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fd = open_private(_lock_path(job_dir, target), os.O_RDWR | os.O_CREAT)
+    except RuntimeDirError as exc:
+        raise JobError(str(exc)) from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -76,7 +82,10 @@ def target_busy(target: str, job_dir: str = JOB_DIR) -> bool:
 @contextlib.contextmanager
 def hold_target(target: str, job_dir: str = JOB_DIR) -> Iterator[None]:
     """Held by the runner for its whole lifetime; a second job for the target is refused."""
-    fd = os.open(_lock_path(job_dir, target), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fd = open_private(_lock_path(job_dir, target), os.O_RDWR | os.O_CREAT)
+    except RuntimeDirError as exc:
+        raise JobError(str(exc)) from None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -139,7 +148,10 @@ def spawn(
         raise JobError("Für dieses Ziel läuft schon ein Auftrag.")
     prune(job_dir)
     job_id = create(kind, target, steps, job_dir)
-    log = open(Path(job_dir) / f"{job_id}.log", "ab")  # runner tracebacks, no secrets in them
+    # runner tracebacks, no secrets in them; a new file in the private directory
+    log = os.fdopen(
+        open_private(_dir(job_dir) / f"{job_id}.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL), "ab"
+    )
     try:
         os.fchmod(log.fileno(), 0o600)
         proc = subprocess.Popen(
