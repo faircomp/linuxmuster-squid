@@ -1,3 +1,24 @@
+linuxmuster-squid (7.3.11) lmn73; urgency=medium
+
+  * New package linuxmuster-squid-webui (same version, from this source):
+    the page "Squid proxy" in the linuxmuster.net 7.3 WebUI on the school
+    server, for global administrators only. It manages one or more proxy
+    hosts: instances with their state, create/edit/delete, start/stop/
+    restart, update/rollback, update-all, reconcile, logs, blocklist and
+    noauth list. Install it on the linuxmuster server, not on the proxy
+    host; log out and in again after installing (docs/install.md, 9a).
+  * Optional TLS listener of the control plane for the WebUI plugin: with
+    tls_bind_host (an address of the proxy host, never 0.0.0.0) in
+    config.yml the API is also served over TLS on that address (port 8443),
+    optionally only to the addresses in tls_allowed_clients. The plain
+    listener on 127.0.0.1:8080 and the CLI stay as they are; nothing
+    changes until you set tls_bind_host. The package makes a self-signed
+    certificate once (/etc/linuxmuster-squid/tls/); "lmnsquid tls
+    fingerprint" prints the fingerprint to enter in the plugin.
+  * New API endpoints for clients: GET /v1/status (state of all instances)
+    and GET /v1/schema (fields and defaults of an instance).
+
+ -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
 
   * Fix the rotation of the access and cache log, which never worked in the

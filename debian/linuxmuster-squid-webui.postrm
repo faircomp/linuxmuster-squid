@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+case "$1" in
+    remove)
+        # The plugin files are gone: drop its permissions from the merged file and LDAP and
+        # restart the WebUI without it (the same three steps as the postinst, best effort).
+        MERGE=/usr/lib/linuxmuster-webui/etc/update_scripts/merge-permissions.py
+        PY=/opt/linuxmuster/bin/python3
+        [ -x "$PY" ] || PY=/usr/bin/python3
+        if [ -f "$MERGE" ]; then
+            "$PY" "$MERGE" || echo "WARNING: linuxmuster-squid-webui: '$PY $MERGE' failed" >&2
+        fi
+        if command -v sophomorix-ui >/dev/null 2>&1; then
+            sophomorix-ui >/dev/null || echo "WARNING: linuxmuster-squid-webui: 'sophomorix-ui' failed" >&2
+        fi
+        if [ -d /run/systemd/system ]; then
+            deb-systemd-invoke try-restart linuxmuster-webui.service || true
+        fi
+        ;;
+    purge)
+        # The connection list with the control planes' tokens.
+        rm -rf /etc/linuxmuster-squid-webui
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

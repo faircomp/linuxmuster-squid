@@ -214,6 +214,55 @@ list; a package release whose pinned image supports it moves the instances onto 
 Assign the proxy per role by GPO (silent Kerberos SSO) and force the proxy at the firewall:
 [`deployment-gpo.md`](deployment-gpo.md). Clients must use the **FQDN**, never the IP.
 
+## 9a. Manage the proxies from the linuxmuster WebUI (optional)
+
+The package `linuxmuster-squid-webui` adds the page *Squid proxy* to the linuxmuster.net 7.3
+WebUI on the **school server** (global administrators only). It talks to the control plane of
+each proxy host over the control plane's TLS listener (ADR-018, ADR-019); one WebUI can manage
+several proxy hosts (several schools or sites).
+
+**On every proxy host** — turn the TLS listener on (it is off after installing or upgrading).
+Add to `/etc/linuxmuster-squid/config.yml` (the management address of this host, the school
+server's address as the only client):
+```yaml
+tls_bind_host: 10.0.0.5
+tls_bind_port: 8443
+tls_allowed_clients: ["10.0.0.1"]
+```
+```bash
+systemctl restart linuxmuster-squid
+journalctl -u linuxmuster-squid -n 5      # "TLS listener on 10.0.0.5:8443 (clients: 10.0.0.1/32)"
+lmnsquid tls fingerprint                  # AB:CD:...  -> into the plugin
+grep '^api_token' /etc/linuxmuster-squid/config.yml   # the token -> into the plugin
+```
+- `tls_bind_host` must be an address of this host; `0.0.0.0` is refused (the service does not
+  start and says why in the journal). The plain listener on 127.0.0.1:8080 stays for the CLI.
+- Allow the port in the host/network firewall **from the school server only**. The token is
+  root-equivalent on the proxy host (threat model T5, T18).
+- The certificate is self-signed and made once by the package (`/etc/linuxmuster-squid/tls/`,
+  key 0600). **Renewing it** (after a host rename, or before it expires after 10 years):
+  ```bash
+  rm /etc/linuxmuster-squid/tls/api.key /etc/linuxmuster-squid/tls/api.crt
+  dpkg-reconfigure linuxmuster-squid      # makes a new pair (and restarts the service)
+  lmnsquid tls fingerprint                # enter the new fingerprint in the plugin
+  ```
+  A CA-issued certificate can replace both files instead (then the plugin may leave the
+  fingerprint empty and verify against the system CAs).
+
+**On the school server:**
+```bash
+gh release download -R faircomp/linuxmuster-squid -p 'linuxmuster-squid-webui_*.deb'
+apt-get install -y ./linuxmuster-squid-webui_<version>_all.deb
+```
+The postinst merges the plugin's permissions (`merge-permissions.py`), writes them to LDAP
+(`sophomorix-ui`, takes a moment) and restarts the WebUI. **Log out and in again**, then open
+*Squid proxy* and *Add proxy server*: a name (`schule-a`), the URL `https://10.0.0.5:8443`, the
+token and the fingerprint, optionally the schools the server belongs to (for the filter only).
+*Test connection* checks reachability and token. The connections are stored in
+`/etc/linuxmuster-squid-webui/config.yml` (0600 root); the token is never shown again.
+Removing the package removes the page and its permissions; `apt-get purge` also removes the
+connection list.
+
 ## 10. Updates
 
 ```bash

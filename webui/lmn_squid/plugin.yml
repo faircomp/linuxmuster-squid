@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: lmn_squid
+author: Kevin Stenzel
+email: mail@kevin-stenzel.de
+url: https://github.com/faircomp/linuxmuster-squid
+version: '1.0'
+title: 'Squid proxy'
+icon: shield-alt
+dependencies:
+    - !PluginDependency {
+        plugin_name: core
+    }
+resources:
+    - 'resources/js/module.es'
+    - 'resources/js/routing.es'
+    - 'resources/js/controllers/index.controller.es'
+    - 'resources/partial/index.html'
+    - 'ng:lmn.squid'

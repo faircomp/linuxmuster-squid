@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# The WebUI (root) compiles the plugin's .py files into __pycache__ next to them; dpkg does
+# not know those files and would leave the plugin directory behind on remove.
+if [ "$1" = remove ] || [ "$1" = upgrade ] || [ "$1" = deconfigure ]; then
+    rm -rf /usr/lib/linuxmuster-webui/plugins/lmn_squid/__pycache__
+fi
+
+#DEBHELPER#
+exit 0

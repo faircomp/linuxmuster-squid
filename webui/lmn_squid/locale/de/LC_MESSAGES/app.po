@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+
+msgid "Proxy server"
+msgstr "Proxy-Server"
+
+msgid "all"
+msgstr "alle"
+
+msgid "School"
+msgstr "Schule"
+
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+msgid "Add proxy server"
+msgstr "Proxy-Server hinzufügen"
+
+msgid "New instance"
+msgstr "Neue Instanz"
+
+msgid "No proxy server connected yet. Enable the TLS listener on the proxy host (docs/install.md), then add it here with its URL, token and certificate fingerprint."
+msgstr "Noch kein Proxy-Server verbunden. TLS-Listener auf dem Proxy-Host einschalten (docs/install.md), dann hier mit URL, Token und Zertifikats-Fingerprint hinzufügen."
+
+msgid "not reachable"
+msgstr "nicht erreichbar"
+
+msgid "Test connection"
+msgstr "Verbindung testen"
+
+msgid "instance(s)"
+msgstr "Instanz(en)"
+
+msgid "Update all"
+msgstr "Alle aktualisieren"
+
+msgid "Reconcile"
+msgstr "Abgleichen"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Instance"
+msgstr "Instanz"
+
+msgid "Role"
+msgstr "Rolle"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "State"
+msgstr "Zustand"
+
+msgid "Update"
+msgstr "Aktualisieren"
+
+msgid "Rollback"
+msgstr "Zurückrollen"
+
+msgid "Logs"
+msgstr "Logs"
+
+msgid "Blocklist"
+msgstr "Sperrliste"
+
+msgid "Without authentication"
+msgstr "Ohne Anmeldung"
+
+msgid "Edit proxy server"
+msgstr "Proxy-Server bearbeiten"
+
+msgid "Name (identifier)"
+msgstr "Name (Kennung)"
+
+msgid "Display name"
+msgstr "Anzeigename"
+
+msgid "API URL"
+msgstr "API-URL"
+
+msgid "API token"
+msgstr "API-Token"
+
+msgid "A token is set. Leave empty to keep it."
+msgstr "Ein Token ist gesetzt. Leer lassen, um es zu behalten."
+
+msgid "Certificate fingerprint (SHA-256)"
+msgstr "Zertifikats-Fingerprint (SHA-256)"
+
+msgid "Output of \"lmnsquid tls fingerprint\" on the proxy host. Empty: the certificate must be trusted by the system CAs."
+msgstr "Ausgabe von \"lmnsquid tls fingerprint\" auf dem Proxy-Host. Leer: das Zertifikat muss von den System-CAs vertraut werden."
+
+msgid "Schools (optional, for filtering only)"
+msgstr "Schulen (optional, nur zum Filtern)"
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Edit instance"
+msgstr "Instanz bearbeiten"
+
+msgid "AD group"
+msgstr "AD-Gruppe"
+
+msgid "Internet group(s), colon-separated (optional)"
+msgstr "Internet-Gruppe(n), durch Doppelpunkt getrennt (optional)"
+
+msgid "Realm"
+msgstr "Realm"
+
+msgid "Proxy host name (FQDN of the SPN)"
+msgstr "Proxy-Hostname (FQDN des SPN)"
+
+msgid "Keytab file name"
+msgstr "Keytab-Dateiname"
+
+msgid "Client subnets (CIDR, space-separated)"
+msgstr "Client-Netze (CIDR, durch Leerzeichen getrennt)"
+
+msgid "Cache size (MB)"
+msgstr "Cache-Größe (MB)"
+
+msgid "Log retention (days)"
+msgstr "Log-Aufbewahrung (Tage)"
+
+msgid "Kerberos clock skew (s)"
+msgstr "Kerberos-Zeitabweichung (s)"
+
+msgid "Image (empty: the maintained default)"
+msgstr "Image (leer: der gepflegte Standard)"
+
+msgid "Access log (personal data, retention above)"
+msgstr "Zugriffslog (personenbezogene Daten, Aufbewahrung siehe oben)"
+
+msgid "Delete instance"
+msgstr "Instanz löschen"
+
+msgid "Removes the container, its cache, its lists and its definition."
+msgstr "Entfernt den Container, seinen Cache, seine Listen und seine Definition."
+
+msgid "Keep the access logs"
+msgstr "Zugriffslogs behalten"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Access log"
+msgstr "Zugriffslog"
+
+msgid "Lines"
+msgstr "Zeilen"
+
+msgid "Filter"
+msgstr "Filter"
+
+msgid "Load"
+msgstr "Laden"
+
+msgid "Read before adding anything:"
+msgstr "Vor dem Hinzufügen lesen:"
+
+msgid "Exam mode: exam accounts (and every other device in the school subnets) reach a listed domain without a ticket during an exam."
+msgstr "Prüfungsmodus: Prüfungskonten (und jedes andere Gerät in den Schulnetzen) erreichen eine gelistete Domain während einer Prüfung ohne Ticket."
+
+msgid "Internetsperre does not apply to listed domains: a user removed from the internet group still reaches them."
+msgstr "Die Internetsperre gilt nicht für gelistete Domains: ein Benutzer ohne Internet-Gruppe erreicht sie weiterhin."
+
+msgid "These requests appear without a user in the access log."
+msgstr "Diese Anfragen erscheinen im Zugriffslog ohne Benutzer."
+
+msgid "Only from the instance's client subnets. With the default 0.0.0.0/0 that is everyone who reaches the proxy port: set the real client subnets first."
+msgstr "Nur aus den Client-Netzen der Instanz. Mit dem Standard 0.0.0.0/0 ist das jeder, der den Proxy-Port erreicht: zuerst die echten Client-Netze setzen."
+
+msgid "A domain blocks itself and all subdomains. HTTPS shows a certificate warning, not a block page."
+msgstr "Eine Domain sperrt sich selbst und alle Subdomains. Bei HTTPS erscheint eine Zertifikatswarnung, keine Sperrseite."
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Reload (apply)"
+msgstr "Neu laden (anwenden)"
+
+msgid "Changed: reload to apply"
+msgstr "Geändert: zum Anwenden neu laden"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Squid proxy"
+msgstr "Squid-Proxy"
+
+msgid "Access denied: global administrators only."
+msgstr "Zugriff verweigert: nur für globale Administratoren."
+
+msgid "The proxy server is not reachable."
+msgstr "Der Proxy-Server ist nicht erreichbar."
+
+msgid "The proxy server did not answer in time."
+msgstr "Der Proxy-Server hat nicht rechtzeitig geantwortet."
+
+msgid "The certificate of the proxy server does not match the pinned fingerprint. Nothing was sent."
+msgstr "Das Zertifikat des Proxy-Servers passt nicht zum hinterlegten Fingerprint. Es wurde nichts gesendet."
+
+msgid "TLS connection failed."
+msgstr "TLS-Verbindung fehlgeschlagen."
+
+msgid "The proxy server refused the token."
+msgstr "Der Proxy-Server hat das Token abgelehnt."
+
+msgid "Unknown connection."
+msgstr "Unbekannte Verbindung."
+
+msgid "Invalid input."
+msgstr "Ungültige Eingabe."
+
+msgid "Bad request."
+msgstr "Fehlerhafte Anfrage."
+
+msgid "Not found on the proxy server."
+msgstr "Auf dem Proxy-Server nicht gefunden."
+
+msgid "Conflict on the proxy server."
+msgstr "Konflikt auf dem Proxy-Server."
+
+msgid "Error on the proxy server."
+msgstr "Fehler auf dem Proxy-Server."
+
+msgid "no container"
+msgstr "kein Container"
+
+msgid "running"
+msgstr "läuft"
+
+msgid "stopped"
+msgstr "gestoppt"
+
+msgid "Update every instance of this server to the maintained image? Each instance rolls back on its own if it does not come up."
+msgstr "Alle Instanzen dieses Servers auf das gepflegte Image aktualisieren? Jede Instanz rollt für sich zurück, wenn sie nicht hochkommt."
+
+msgid "Re-apply every instance definition of this server?"
+msgstr "Alle Instanzdefinitionen dieses Servers neu anwenden?"
+
+msgid "Run"
+msgstr "Ausführen"
+
+msgid "Failed instances:"
+msgstr "Fehlgeschlagene Instanzen:"
+
+msgid "Done."
+msgstr "Erledigt."
+
+msgid "Connection saved."
+msgstr "Verbindung gespeichert."
+
+msgid "Remove the connection to this proxy server? The server and its instances are not changed."
+msgstr "Verbindung zu diesem Proxy-Server entfernen? Der Server und seine Instanzen bleiben unverändert."
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "Connection works, version"
+msgstr "Verbindung funktioniert, Version"
+
+msgid "Instance saved."
+msgstr "Instanz gespeichert."
+
+msgid "Instance deleted."
+msgstr "Instanz gelöscht."
+
+msgid "Not applied, rolled back:"
+msgstr "Nicht übernommen, zurückgerollt:"
+
+msgid "Stop this proxy instance? Its clients lose web access."
+msgstr "Diese Proxy-Instanz stoppen? Ihre Clients verlieren den Webzugang."
+
+msgid "Roll this instance back to its previous image?"
+msgstr "Diese Instanz auf ihr vorheriges Image zurückrollen?"
+
+msgid "Update this instance to the maintained image? It rolls back if it does not come up."
+msgstr "Diese Instanz auf das gepflegte Image aktualisieren? Sie rollt zurück, wenn sie nicht hochkommt."
+
+msgid "The proxy re-read its lists."
+msgstr "Der Proxy hat seine Listen neu eingelesen."

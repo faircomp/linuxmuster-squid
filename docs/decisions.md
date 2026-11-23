@@ -133,8 +133,8 @@ run instances — with that a compromised caller can create a container **with a
 host bind mount** = still host root. The proxy **reduces the surface,
 but does not downgrade below root**; the real answer is **rootless Docker**. Moreover
 the proxy listens on `127.0.0.1:2375` without auth → any local process has the same
-access (like the `docker` group with the direct socket). In-app TLS is NOT implemented;
-off-host only via an operator-owned TLS reverse proxy. The host is the
+access (like the `docker` group with the direct socket). Off-host access only over the
+optional in-app TLS listener on the management address (ADR-018). The host is the
 trust boundary. **Side effect:** `access-logs` (historical) uses `docker exec` →
 does **not** work behind the proxy with `EXEC:0`, and neither does `blocklist reload`
 (`squid -k reconfigure` via exec, ADR-014); the live `logs` path (container.logs) does.
@@ -301,6 +301,65 @@ the replay cache (in the container's tmpfs, entries kept for the same skew) does
 **Rollout:** the entrypoint change is in the data-plane image; until `DEFAULT_IMAGE` points at
 the CI image built after the merge, the setting is accepted and stored but has no effect on
 instances running the pinned image.
+
+### ADR-018 — Optional TLS listener in the control plane for off-host clients
+**Status:** Proposed (2026-11-23, Kevin: the linuxmuster WebUI on the school server is to manage
+the proxies over the management network, with TLS in uvicorn, no reverse proxy, no SSH tunnel).
+Replaces the earlier statement "in-app TLS is not implemented; off-host only through an
+operator-owned TLS reverse proxy" (ADR-012, T5). **Decision:** `config.yml` may name
+`tls_bind_host` (an IP address of this host, the management address); then a **second** uvicorn
+server serves the same app over TLS on `tls_bind_host:tls_bind_port` (default 8443) with
+`tls_cert_file`/`tls_key_file` (default `/etc/linuxmuster-squid/tls/api.{crt,key}`), next to the
+plain listener on `bind_host:bind_port`, which stays as it is (127.0.0.1:8080; the CLI and the
+maintainer scripts keep using it). Without `tls_bind_host` the service starts exactly as before
+(`uvicorn.run` on `bind_host`), so an upgrade changes nothing until the admin turns TLS on.
+**Bind rules:** `tls_bind_host` must be an IP literal and must not be `0.0.0.0`/`::` (the
+service refuses to start with a sentence in the journal, exit 2): the listener is pinned to one
+network on purpose. The plain listener keeps its old rule (a non-loopback `bind_host` only
+warns), so existing configurations do not stop. Missing/unreadable certificate or key, a bad
+port, a clash with the plain listener or a bad allowlist entry also refuse the start; a
+group/world-readable key warns. **Certificate:** self-signed (EC P-256, 10 years, CN/SAN = the
+host's FQDN), made **once** by the postinst on every installation (`openssl`, already a
+dependency), key 0600, never overwritten; clients pin its SHA-256 fingerprint, printed by
+`lmnsquid tls fingerprint` (= `openssl x509 -noout -fingerprint -sha256`). A CA-issued
+certificate works too (replace both files; a client then may verify against its CAs instead of
+pinning). Renewal = new files + restart + new fingerprint in every client (docs/install.md).
+**Optional source allowlist:** `tls_allowed_clients` (addresses/CIDRs) answers 403 to every
+other peer of the TLS listener (ASGI middleware on that listener only). It complements, not
+replaces, a host/network firewall rule. **Token:** unchanged, one bearer token
+(`compare_digest`); whoever holds it — now also the WebUI server — has full control of the
+control plane, which is root-equivalent on the proxy host (Docker socket, ADR-012). No
+per-client tokens or scopes in v1 (the API has one role). **Why not a reverse proxy:** one
+more service to install, configure and keep patched on every proxy host, for the same
+transport; **why not SSH tunnels:** the WebUI would need SSH keys into the proxy hosts and a
+tunnel manager. **Price:** the API is reachable from the management network (threat model T5,
+T18): the token, the allowlist and a firewall rule "only the school server" are the gates.
+
+### ADR-019 — WebUI plugin as a second binary package of this repository
+**Status:** Proposed (2026-11-23, Kevin). **Decision:** the plugin `lmn_squid` for
+linuxmuster-webui7 (lmn73) lives in `webui/` and ships as `linuxmuster-squid-webui`
+(Architecture: all) from the same source package, same version, same tag. It depends on
+`linuxmuster-webui7 (>= 7.3), (<< 7.4)` and NOT on `linuxmuster-squid` (other host). It manages
+a **list of control-plane connections** (name, display name, URL, token, pinned fingerprint,
+optional school tags for filtering) in `/etc/linuxmuster-squid-webui/config.yml` (0600 root,
+written atomically under a lock); every plugin endpoint names its connection in the path, an
+unknown one is 404. Tokens are never sent back to the browser. **Access:** global
+administrators only, twice: the WebUI permissions `lm:squid:list`/`lm:squid:change` and the
+sidebar entry are `true` for `globaladministrator` only (permissions.yml, merged by the
+postinst with the WebUI's `merge-permissions.py` and written to LDAP by `sophomorix-ui`, which
+the WebUI reads the permissions from), and every endpoint checks the session's
+`sophomorixRole` on the server again, so a permission granted to another role by hand still
+gets 403. **Client:** standard library only (`http.client`, `ssl`): with a fingerprint the
+TLS handshake trusts no CA and the certificate hash must equal the pin before the request and
+its token are sent; without one the certificate must verify against the system CAs; plain
+http only to a loopback address. No new Python dependency inside the WebUI's venv.
+**Frontend build:** webui7 commits `resources/build/all.js` made by `ajenti-dev-multitool`
+(babel, node). Here the `.es` sources are ES5 and `webui/build_plugin.py` makes the bundle and
+the locale JSON at package build time (no node, no npm in the build: ADR-015); it refuses
+ES2015 syntax instead of shipping it untranspiled. **Why one repo:** plugin and API change
+together (the plugin uses `/v1/status` and `/v1/schema`, added for it); one version says which
+plugin matches which control plane. A third package can join the same way (`debian/<pkg>.*`,
+a directory beside `controlplane/` and `webui/`).
 
 ---
 

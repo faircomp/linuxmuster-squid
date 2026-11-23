@@ -364,6 +364,19 @@ and starts `linuxmuster-squid`; after that, upgrades keep what the admin decided
 - **Without a running systemd** (an image build, a chroot) a new installation only enables the
   service; it starts with the next boot.
 
+## From the linuxmuster WebUI (optional)
+
+With `linuxmuster-squid-webui` on the school server (install.md, 9a) the page *Squid proxy*
+offers what the CLI offers, per connected proxy server: instances with their state, create /
+edit / delete (with "keep the access logs"), start / stop / restart, update / rollback,
+update-all, reconcile, logs and access log, blocklist and noauth list with *Reload (apply)*,
+and the version. Global administrators only. The warnings of the noauth list (exam mode,
+Internetsperre, no user in the log, client subnets) are shown above the list. A server that
+does not answer shows "not reachable" in its own panel; the others load normally. Error
+messages name the cause: not reachable, timeout, certificate does not match the pinned
+fingerprint (nothing was sent), token refused, or the control plane's own answer (404, 409,
+422 per form field, 5xx).
+
 ## Observing
 
 ```
@@ -374,7 +387,9 @@ lmnsquid logs <name> --tail 100 --grep teacher1   # live: access + Squid, option
 lmnsquid logs <name> --since 1783000000            # from Unix epoch second
 lmnsquid access-logs <name> --grep blocked.example --since 1782900000  # HISTORY (days/months)
 ```
-API mutations go to the audit log (`logger "lmnsquid.audit"`). If the Docker daemon
+API mutations go to the audit log (`logger "lmnsquid.audit"`); changes made through the WebUI
+plugin are logged on the school server too (`lmn_squid.audit`, in the WebUI's log, with the
+WebUI user). If the Docker daemon
 is gone, the API responds with **503** (not a raw 500).
 
 ### Alerting & auth health (without a monitoring stack)

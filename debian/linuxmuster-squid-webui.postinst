@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# The WebUI only knows a plugin's permissions after three steps, the same ones
+# linuxmuster-webui7's own postinst runs on an update: merge every plugin's permissions.yml
+# into default-ui-permissions.ini (merge-permissions.py), write the result into each user's
+# LDAP entry (sophomorix-ui; without it even a global administrator gets 403, because the
+# WebUI reads the permissions from LDAP), and restart the WebUI so it loads the plugin.
+# Each step is best effort but never silent: a failure prints a WARNING where apt shows it
+# and names the command to run by hand; the package configure itself does not fail over it.
+refresh_webui() {
+    MERGE=/usr/lib/linuxmuster-webui/etc/update_scripts/merge-permissions.py
+    PY=/opt/linuxmuster/bin/python3
+    [ -x "$PY" ] || PY=/usr/bin/python3
+    if [ -f "$MERGE" ]; then
+        "$PY" "$MERGE" || echo "WARNING: linuxmuster-squid-webui: '$PY $MERGE' failed;" \
+            "run it by hand, then sophomorix-ui" >&2
+    fi
+    if command -v sophomorix-ui >/dev/null 2>&1; then
+        sophomorix-ui >/dev/null || echo "WARNING: linuxmuster-squid-webui: 'sophomorix-ui'" \
+            "failed; run it by hand so the global administrators get the plugin" >&2
+    fi
+    if [ -d /run/systemd/system ]; then
+        # try-restart: a running WebUI loads the plugin, a stopped one stays stopped.
+        deb-systemd-invoke try-restart linuxmuster-webui.service || echo "WARNING:" \
+            "linuxmuster-squid-webui: restart linuxmuster-webui to load the plugin" >&2
+    fi
+}
+
+case "$1" in
+    configure)
+        # The connection list holds the control planes' tokens: root only.
+        mkdir -p /etc/linuxmuster-squid-webui
+        chmod 700 /etc/linuxmuster-squid-webui
+        if [ -f /etc/linuxmuster-squid-webui/config.yml ]; then
+            chmod 600 /etc/linuxmuster-squid-webui/config.yml
+        fi
+        refresh_webui
+        echo "linuxmuster-squid-webui: log out of the WebUI and in again to see 'Squid proxy'"
+        ;;
+    abort-upgrade | abort-remove | abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

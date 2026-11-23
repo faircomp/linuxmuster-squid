@@ -5,7 +5,8 @@ Maintainer: Kevin Stenzel <mail@kevin-stenzel.de>
 Build-Depends: debhelper-compat (= 13),
                python3 (>= 3.12),
                python3 (<< 3.13),
-               python3-venv
+               python3-venv,
+               python3-yaml
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
 Homepage: https://github.com/faircomp/linuxmuster-squid
@@ -24,3 +25,15 @@ Description: Control plane for containerized linuxmuster-squid proxies
  REST API + CLI to manage per-school Squid proxy containers (Kerberos SSO,
  AD group ACLs, SNI filtering) with digest-pinned, health-checked, auto-rolling
  updates. Ships a self-contained Python virtualenv under /opt/linuxmuster-squid.
+
+Package: linuxmuster-squid-webui
+Architecture: all
+Depends: ${misc:Depends},
+         linuxmuster-webui7 (>= 7.3),
+         linuxmuster-webui7 (<< 7.4)
+Description: linuxmuster.net WebUI plugin for linuxmuster-squid proxy servers
+ Plugin "lmn_squid" for the linuxmuster.net 7.3 WebUI on the school server:
+ manage one or more linuxmuster-squid control planes (instances, lifecycle,
+ logs, blocklist and noauth list, updates) over their TLS listener with a
+ pinned certificate. Global administrators only. Install linuxmuster-squid
+ on the proxy host itself.
