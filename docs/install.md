@@ -221,10 +221,11 @@ traffic to allowed sites is never decrypted (it is spliced). Details, the file p
 UT-Capitole category
 lists: [`operations.md`](operations.md#blocklist-per-instance).
 
-## 7a. Category filter, SafeSearch, exam mode (optional)
+## 7a. Category filter and SafeSearch (optional)
 
 ```bash
-lmnsquid catalog update --wait                 # first catalog (UT1 + HaGeZi, ~1-2 min, ~0.4 GB disk)
+lmnsquid catalog update --wait                 # first catalog (UT1, HaGeZi, …; ~2 min, ~0.5 GB disk)
+lmnsquid catalog categories                    # what can be chosen, with variants and sources
 lmnsquid filter all-students profile students  # youth protection, security, bypass, SafeSearch
 lmnsquid filter all-teachers profile teachers  # security, VPN/proxies, DoH
 lmnsquid filter all-students lookup example.org
@@ -232,7 +233,7 @@ lmnsquid filter all-students lookup example.org
 
 A nightly timer (`linuxmuster-squid-catalog.timer`) keeps the catalog current. Build the catalog
 **before** enabling youth protection categories: without a catalog those instances refuse every
-request (fail-closed). Details: [`operations.md`](operations.md#category-filter-safesearch-exceptions-exam-mode-per-instance).
+request (fail-closed). Details: [`operations.md`](operations.md#category-filter-safesearch-exceptions-per-instance).
 
 ## 8. Domains without proxy authentication (optional)
 

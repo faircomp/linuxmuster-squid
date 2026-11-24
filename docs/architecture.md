@@ -105,8 +105,8 @@ Status document. Keep it up to date with every substantive change (see
 - **Category filter (ADR-022):** an `external_acl_type` helper (`lmn-filter-acl`, Python,
   `concurrency`, ttl 60 s) per instance decides from the instance's `filter.json` /
   `allowed.domains` (list directory) and the host-wide catalog mounted read-only at
-  `/etc/squid/catalog` (one SQLite file, page cache shared by all instances): exam mode →
-  exceptions → protected list → categories with schedules; fail-closed for youth protection.
+  `/etc/squid/catalog` (one SQLite file, page cache shared by all instances) and the admin's own lists next to it:
+  exceptions → protected list → categories with their chosen variant and schedules; fail-closed for youth protection.
   HTTP block page `ERR_LMN_BLOCKED`; SafeSearch via `hosts_file` (`/etc/hosts` +
   `safesearch.hosts`); anonymous statistics in `filter.log` (day + category).
 
@@ -128,7 +128,7 @@ Status document. Keep it up to date with every substantive change (see
   `GET /v1/schema` (JSON schema of the instance model with its defaults).
 - **Category catalog and filter (ADR-022):** `lmnsquid-catalog update` (nightly timer as
   `lmnsquid`, or `POST /v1/catalog/update`) downloads UT1/HaGeZi lists and builds the catalog
-  streaming (sort on disk), checked and switched atomically; `GET|PUT …/filter`, `…/exam`,
+  streaming (sort on disk), checked and switched atomically; `GET|PUT …/filter`, `…/catalog/custom…`,
   `…/allowlist`, `…/filter/lookup`, `…/filter/stats` write the instance's files and reconfigure
   the running squid. `filterdecision.py` is shared byte for byte with the image's helper.
 - **Reconciler:** declarative, git-versioned state (`instances/*.yaml`) →
