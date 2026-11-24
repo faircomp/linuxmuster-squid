@@ -19,10 +19,13 @@ case "$1" in
         if [ -d /run/systemd/system ]; then
             deb-systemd-invoke try-restart linuxmuster-webui.service || true
         fi
+        # job states and logs (tmpfs, root only)
+        rm -rf /run/lmn_squid
         ;;
     purge)
-        # The connection list with the control planes' tokens.
-        rm -rf /etc/linuxmuster-squid-webui
+        # The connection list with the control planes' tokens. The service accounts
+        # squid-<host> and their SPNs in AD stay: remove them with samba-tool (docs/install.md).
+        rm -rf /etc/linuxmuster-squid-webui /run/lmn_squid
         ;;
 esac
 

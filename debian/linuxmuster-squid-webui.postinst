@@ -19,13 +19,30 @@ refresh_webui() {
             "run it by hand, then sophomorix-ui" >&2
     fi
     if command -v sophomorix-ui >/dev/null 2>&1; then
+        # Rewrites the permissions of every user whose list changes: on a large school this
+        # takes a few minutes (webui7's own updates run the same command).
+        echo "linuxmuster-squid-webui: updating the WebUI permissions (sophomorix-ui)..."
         sophomorix-ui >/dev/null || echo "WARNING: linuxmuster-squid-webui: 'sophomorix-ui'" \
             "failed; run it by hand so the global administrators get the plugin" >&2
     fi
     if [ -d /run/systemd/system ]; then
         # try-restart: a running WebUI loads the plugin, a stopped one stays stopped.
+        was_active=no
+        systemctl is-active -q linuxmuster-webui.service && was_active=yes
         deb-systemd-invoke try-restart linuxmuster-webui.service || echo "WARNING:" \
             "linuxmuster-squid-webui: restart linuxmuster-webui to load the plugin" >&2
+        if [ "$was_active" = yes ]; then
+            up=no
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                if systemctl is-active -q linuxmuster-webui.service; then up=yes; break; fi
+                sleep 1
+            done
+            if [ "$up" = no ]; then
+                echo "WARNING: linuxmuster-squid-webui: linuxmuster-webui did not come back after" \
+                    "the restart. See 'journalctl -u linuxmuster-webui -n 50'; to get the WebUI" \
+                    "back without the plugin: apt-get remove linuxmuster-squid-webui" >&2
+            fi
+        fi
     fi
 }
 

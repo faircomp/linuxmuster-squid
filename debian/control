@@ -30,7 +30,9 @@ Package: linuxmuster-squid-webui
 Architecture: all
 Depends: ${misc:Depends},
          linuxmuster-webui7 (>= 7.3),
-         linuxmuster-webui7 (<< 7.4)
+         linuxmuster-webui7 (<< 7.4),
+         samba-common-bin,
+         ldb-tools
 Description: linuxmuster.net WebUI plugin for linuxmuster-squid proxy servers
  Plugin "lmn_squid" for the linuxmuster.net 7.3 WebUI on the school server:
  manage one or more linuxmuster-squid control planes (instances, lifecycle,
