@@ -317,3 +317,15 @@ def test_cli_shows_422_without_raw_json(
     r = runner.invoke(cli.app, ["filter", "default-school-teachers", "set", "--add", "nope"])
     assert r.exit_code == 1 and "error 422: unknown categories: nope" in r.output
     assert '{"detail"' not in r.output
+
+
+def test_cli_prints_the_warnings(
+    patch_client: None, client: Any, auth_headers: dict[str, str], instance_data: dict[str, Any]
+) -> None:
+    client.post("/v1/instances", json=instance_data, headers=auth_headers)
+    r = runner.invoke(
+        cli.app,
+        ["filter", "default-school-teachers", "set", "--add", "ads", "--variant", "ads=pro"],
+    )
+    assert r.exit_code == 0, r.output
+    assert "warning: Werbung und Tracking (Pro):" in r.output

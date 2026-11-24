@@ -404,3 +404,103 @@ def test_schedule_time_zone_is_configured_not_the_hosts(tmp_path: Path) -> None:
 
 def test_catalog_answer_names_the_time_zone(client: Any, auth_headers: Any) -> None:
     assert client.get("/v1/catalog", headers=auth_headers).json()["timezone"] == "Europe/Berlin"
+
+
+def test_warnings_for_expert_categories_and_strict_variants(
+    client: Any, auth_headers: Any, created: str
+) -> None:
+    body = _put(
+        client, auth_headers, categories=["ads", "abused_tlds", "porn"], variants={"ads": "proplus"}
+    ).json()
+    found = {w["category"]: w for w in body["warnings"]}
+    assert set(found) == {"ads", "abused_tlds"}  # porn in its recommended variant: none
+    assert "Pro++" in found["ads"]["label"] and "aggressiv" in found["ads"]["warning"]
+    assert "Ausnahmeliste" in found["abused_tlds"]["warning"]
+    assert _put(client, auth_headers, categories=["ads"]).json()["warnings"] == []
+
+
+def test_settings_carry_the_effective_time_zone(
+    client: Any, auth_headers: Any, created: str
+) -> None:
+    sched = {"social": [{"days": ["mo"], "start": "08:00", "end": "09:00"}]}
+    body = _put(client, auth_headers, categories=["social"], schedules=sched).json()
+    assert body["settings"]["timezone"] == "Europe/Berlin" == body["timezone"]
+    # sent back as is (the WebUI and the CLI do): ignored, not an error
+    settings = {**body["settings"], "timezone": "UTC"}
+    assert _put(client, auth_headers, **settings).status_code == 200
+
+
+def test_lookup_names_the_variant_a_domain_is_in(
+    client: Any, auth_headers: Any, created: str, settings: Any
+) -> None:
+    from lmnsquid import catalog as cm
+
+    work = Path(settings.catalog_dir).parent / "w"
+    work.mkdir()
+    inputs = []
+    for src_id, names in {"hagezi-light": ["l.example"], "hagezi-pro": ["p.example"]}.items():
+        path = work / f"{src_id}.txt"
+        path.write_text("".join(f"{n}\n" for n in names))
+        inputs.append(
+            (
+                {
+                    "id": src_id,
+                    "name": src_id,
+                    "license": "GPL-3.0",
+                    "format": "domains",
+                    "category": "ads",
+                    "path": str(path),
+                },
+                str(path),
+            )
+        )
+    Path(settings.catalog_dir).mkdir(parents=True, exist_ok=True)
+    cm.build_file(cm.load_config(), inputs, work / "c.sqlite", work)
+    cm.publish(Path(settings.catalog_dir), work / "c.sqlite")
+    _put(client, auth_headers, categories=["ads"])
+    hit = client.get(
+        f"/v1/instances/{NAME}/filter/lookup", params={"domain": "p.example"}, headers=auth_headers
+    ).json()
+    assert hit["rule"] == "none"
+    row = hit["listed_in"][0]
+    assert row["active"] and not row["in_variant"]
+    assert "pro" in row["variants"] and "light" not in row["variants"]
+
+
+def test_summary_names_why_the_catalog_is_unusable(
+    client: Any, auth_headers: Any, created: str, settings: Any
+) -> None:
+    _put(client, auth_headers, categories=["porn"])
+    Path(settings.catalog_dir).mkdir(parents=True, exist_ok=True)
+    (Path(settings.catalog_dir) / "current.sqlite").write_text("garbage")
+    flt = client.get("/v1/status", headers=auth_headers).json()[0]["filter"]
+    assert flt["problem"] == "catalog_missing_fail_closed"
+    assert "unusable" in flt["problem_detail"]
+
+
+def test_summary_warns_about_lists_stale_for_a_week(
+    client: Any, auth_headers: Any, created: str, settings: Any
+) -> None:
+    make_catalog(settings.catalog_dir, {"porn": ["a.example"]})
+    _put(client, auth_headers, categories=["porn"])
+    cache = Path(settings.catalog_cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "status.json").write_text(
+        json.dumps(
+            {
+                "state": "ok",
+                "problems": [
+                    {
+                        "source": "ut1",
+                        "state": "stale",
+                        "error": "HTTP 503",
+                        "since": time.time() - 9 * 86400,
+                    }
+                ],
+            }
+        )
+    )
+    flt = client.get("/v1/status", headers=auth_headers).json()[0]["filter"]
+    assert flt["problem"] == "catalog_lists_old"
+    info = client.get("/v1/catalog", headers=auth_headers).json()
+    assert info["problems"][0]["age_days"] > 8 and info["problems_old"]

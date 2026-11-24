@@ -39,6 +39,7 @@ import logging
 import os
 import re
 import resource
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -47,7 +48,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as dist_version
@@ -404,17 +405,17 @@ def _previous_counts(catalog_dir: Path) -> dict[str, int]:
         return {}
 
 
-def _merge(sorted_file: str) -> Iterator[tuple[str, int]]:
+def _merge(sorted_file: str, bits: dict[tuple[str, str], int]) -> Iterator[tuple[str, int]]:
     name: str | None = None
     feeds = 0
     with open(sorted_file, encoding="ascii") as fh:
         for line in fh:
-            n, b = line.rstrip("\n").split("\t")
+            n, src, cat = line.rstrip("\n").split("\t")
             if n != name:
                 if name is not None:
                     yield name, feeds
                 name, feeds = n, 0
-            feeds |= 1 << int(b)
+            feeds |= 1 << bits[(src, cat)]
     if name is not None:
         yield name, feeds
 
@@ -426,51 +427,112 @@ def _bits(value: int) -> Iterator[int]:
         value ^= low
 
 
+Fallback = Callable[[dict[str, Any], str], "str | None"]
+
+
+def _parse_source(src: dict[str, Any], path: str, index: int, out_file: Path) -> dict[str, int]:
+    """Parse one source into ``name<TAB>index<TAB>category`` lines; entries per category."""
+    counts: dict[str, int] = {}
+    with open(out_file, "w", encoding="ascii") as out:
+        for name, category in iter_source(src, path):
+            out.write(f"{name}\t{index}\t{category}\n")
+            counts[category] = counts.get(category, 0) + 1
+    return counts
+
+
+def check_source(src: dict[str, Any], counts: dict[str, int], previous: dict[str, int]) -> None:
+    """Refuse a parse with fewer than ``min_entries`` or a feed shrinking by more than half
+    against the active catalog (``previous``: entries per ``source/category``)."""
+    total = sum(counts.values())
+    if total < int(src.get("min_entries", 1)):
+        raise CatalogError(f"{total} entries, fewer than min_entries {src.get('min_entries')}")
+    prefix = f"{src['id']}/"
+    for key, before in previous.items():
+        if not key.startswith(prefix):
+            continue
+        after = counts.get(key[len(prefix) :], 0)
+        if before >= 100 and after < before * SHRINK_LIMIT:
+            raise CatalogError(
+                f"{key} would shrink from {before} to {after} entries "
+                f"(more than {int((1 - SHRINK_LIMIT) * 100)} %): download suspicious"
+            )
+
+
 def build_file(
     config: Config,
     inputs: Iterable[tuple[dict[str, Any], str]],
     target: Path,
     work: Path,
     fetched: dict[str, dict[str, Any]] | None = None,
+    previous: dict[str, int] | None = None,
+    fallback: Fallback | None = None,
 ) -> dict[str, Any]:
-    """Write the catalog of ``inputs`` (source, downloaded path) to ``target``; return counts."""
+    """Write the catalog of ``inputs`` (source, downloaded path) to ``target``; return counts.
+
+    Every source is parsed and checked on its own (:func:`check_source`). One that fails --
+    unreadable, too few entries, shrinking by more than half -- does not stop the build:
+    ``fallback(src, reason)`` may name its last good data, which is parsed and checked the same
+    way; without one the source is left out. ``problems`` in the result names each such source.
+    """
     fetched = fetched or {}
+    previous = previous or {}
     inputs = list(inputs)
     fingerprint = inputs_fingerprint(config, inputs)
-    unsorted = work / "entries.tsv"
     feed_bits: dict[tuple[str, str], int] = {}
     feed_rows: list[tuple[int, str, str]] = []
     source_rows: list[tuple[Any, ...]] = []
-    with open(unsorted, "w", encoding="ascii") as out:
-        for src, path in inputs:
-            n = 0
-            for name, category in iter_source(src, path):
-                key = (src["id"], category)
-                bit = feed_bits.get(key)
-                if bit is None:
-                    bit = feed_bits[key] = len(feed_bits)
-                    if bit >= MAX_FEEDS:
-                        raise CatalogError(f"more than {MAX_FEEDS} feeds")
-                    feed_rows.append((bit, src["id"], category))
-                out.write(f"{name}\t{bit}\n")
-                n += 1
-            if n < int(src.get("min_entries", 1)):
-                raise CatalogError(
-                    f"{src['id']}: {n} entries, fewer than min_entries {src.get('min_entries')}"
-                )
-            info = fetched.get(src["id"]) or {}
-            source_rows.append(
-                (
-                    src["id"],
-                    src["name"],
-                    src["license"],
-                    src.get("url") or "",
-                    src.get("homepage") or "",
-                    n,
-                    info.get("fetched"),
-                    info.get("last_modified"),
-                )
+    problems: dict[str, dict[str, Any]] = {}
+    parsed: list[Path] = []
+    for index, (src, path) in enumerate(inputs):
+        out_file = work / f"source-{index}.tsv"
+        candidates: list[str] = [path]
+        error = ""
+        used: str | None = None
+        counts: dict[str, int] = {}
+        while candidates:
+            candidate = candidates.pop(0)
+            try:
+                counts = _parse_source(src, candidate, index, out_file)
+                check_source(src, counts, previous)
+                used = candidate
+                break
+            except Exception as exc:  # noqa: BLE001 - any broken source: isolate it
+                out_file.unlink(missing_ok=True)
+                if not error:
+                    error = str(exc)
+                    log.warning("source %s refused: %s", src["id"], error)
+                    alternative = fallback(src, error) if fallback else None
+                    if alternative and alternative != candidate:
+                        candidates.append(alternative)
+        if error:
+            problems[src["id"]] = {"error": error, "stale": used is not None}
+        if used is None:
+            continue
+        parsed.append(out_file)
+        for category in counts:
+            key = (str(index), category)
+            if len(feed_bits) >= MAX_FEEDS:
+                raise CatalogError(f"more than {MAX_FEEDS} feeds")
+            feed_bits[key] = len(feed_bits)
+            feed_rows.append((feed_bits[key], src["id"], category))
+        info = fetched.get(src["id"]) or {}
+        source_rows.append(
+            (
+                src["id"],
+                src["name"],
+                src["license"],
+                src.get("url") or "",
+                src.get("homepage") or "",
+                sum(counts.values()),
+                info.get("fetched"),
+                info.get("last_modified"),
             )
+        )
+    if not parsed:
+        raise CatalogError(
+            "no source could be used: "
+            + "; ".join(f"{k}: {v['error']}" for k, v in problems.items())
+        )
     sorted_file = work / "entries.sorted"
     subprocess.run(
         [
@@ -484,14 +546,16 @@ def build_file(
             "-k1,1",
             "-o",
             str(sorted_file),
-            str(unsorted),
+            *[str(f) for f in parsed],
         ],
         check=True,
         env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"},
     )
-    unsorted.unlink()
+    for f in parsed:
+        f.unlink()
     nbytes = max(1, (len(feed_bits) + 7) // 8)
-    feed_cat = {bit: cat for (_src, cat), bit in feed_bits.items()}
+    feed_cat = {bit: cat for (_idx, cat), bit in feed_bits.items()}
+    feed_src = {bit: src for bit, src, _cat in feed_rows}
     # every (category, variant) as a feed mask, for the counts
     var_masks: dict[str, list[tuple[str, int]]] = {}
     var_rows: list[tuple[str, str, str]] = []
@@ -500,8 +564,8 @@ def build_file(
         for variant in variants:
             srcs = set(config.sources_for(cat["id"], variant["id"] or None))
             mask = 0
-            for (src_id, category), bit in feed_bits.items():
-                if category == cat["id"] and src_id in srcs:
+            for (_idx, category), bit in feed_bits.items():
+                if category == cat["id"] and feed_src[bit] in srcs:
                     mask |= 1 << bit
             var_masks.setdefault(cat["id"], []).append((variant["id"], mask))
             if variant["id"]:
@@ -527,7 +591,7 @@ def build_file(
         )
 
         def rows() -> Iterator[tuple[str, bytes]]:
-            for name, feeds in _merge(str(sorted_file)):
+            for name, feeds in _merge(str(sorted_file), feed_bits):
                 cats = set()
                 for bit in _bits(feeds):
                     feed_counts[bit] += 1
@@ -585,6 +649,7 @@ def build_file(
         "feeds": len(feed_bits),
         "categories": default_counts,
         "feed_counts": {f"{s}/{c}": feed_counts[b] for b, s, c in feed_rows},
+        "problems": problems,
     }
 
 
@@ -758,31 +823,142 @@ def update(paths: Paths) -> dict[str, Any]:
         return result
 
 
+def _good(cache_dir: Path, src_id: str) -> Path:
+    """The last download of ``src_id`` that passed its checks (kept beside the current one)."""
+    return cache_dir / f"{src_id}.good"
+
+
+def _keep_good(path: str, good: Path) -> None:
+    if os.path.realpath(path) == os.path.realpath(good):
+        return
+    # a copy, not a hard link: whatever writes the next download must not reach the good one
+    tmp = good.with_name(f".{good.name}.tmp")
+    shutil.copyfile(path, tmp)
+    os.replace(tmp, good)
+
+
+def _prune_cache(cache_dir: Path, wanted: set[str], state: dict[str, Any]) -> None:
+    """Downloads of sources no instance uses any more go (the cache stays bounded)."""
+    for path in cache_dir.iterdir():
+        stem, dot, ext = path.name.partition(".")
+        if dot and ext in ("download", "good") and stem not in wanted:
+            path.unlink(missing_ok=True)
+    for src_id in [k for k in state if k not in wanted]:
+        del state[src_id]
+
+
 def _update_from_sources(paths: Paths) -> dict[str, Any]:
     config = paths.config()
-    state_file = paths.cache_dir / "sources-state.json"
+    cache = paths.cache_dir
+    state_file = cache / "sources-state.json"
     state = read_json(state_file)
+    health = read_json(cache / "feeds-state.json")  # per source: failing since, last error
     wanted = set(needed_sources(config, selections_of(paths.blocklists_dir)))
     inputs: list[tuple[dict[str, Any], str]] = []
     fetched: dict[str, str] = {}
+    failed_download: dict[str, str] = {}
     for src in config.sources:
         if src["id"] not in wanted:
             continue
-        path, how = fetch(src, paths.cache_dir, state)
+        try:
+            path, how = fetch(src, cache, state)
+        except CatalogError as exc:
+            # nothing downloaded now: the last good data, if any, is all there is
+            good = _good(cache, src["id"])
+            failed_download[src["id"]] = str(exc)
+            fetched[src["id"]] = "failed"
+            if good.is_file():
+                inputs.append((src, str(good)))
+            continue
         inputs.append((src, path))
         fetched[src["id"]] = how
+        if how.startswith("cached:"):
+            failed_download[src["id"]] = how[len("cached: ") :]
+    _prune_cache(cache, wanted, state)
     _write_json(state_file, state)
+
+    def fallback(src: dict[str, Any], reason: str) -> str | None:
+        # A refused download must not be served again by a 304: forget it, the next run
+        # downloads in full; the last good data stands in meanwhile.
+        if not src.get("path"):
+            (cache / f"{src['id']}.download").unlink(missing_ok=True)
+            state.pop(src["id"], None)
+            _write_json(state_file, state)
+        good = _good(cache, src["id"])
+        return str(good) if good.is_file() else None
+
     # Every source unchanged (304, same local file), the same set of sources and the same
     # configuration: the active catalog is exactly what a build would produce.
     if inputs_fingerprint(config, inputs) == _current_inputs(paths.catalog_dir):
-        return {"unchanged": True, "sources": fetched}
-    with tempfile.TemporaryDirectory(dir=paths.cache_dir, prefix="build.") as work:
+        problems = {k: {"error": v, "stale": True} for k, v in failed_download.items()}
+        return {
+            "unchanged": True,
+            "sources": fetched,
+            "problems": _record_health(cache, health, problems, wanted, config),
+        }
+    with tempfile.TemporaryDirectory(dir=cache, prefix="build.") as work:
         target = Path(work) / "catalog.sqlite"
-        built = build_file(config, inputs, target, Path(work), state)
-        check_shrink(built["feed_counts"], _previous_counts(paths.catalog_dir))
+        built = build_file(
+            config,
+            inputs,
+            target,
+            Path(work),
+            state,
+            previous=_previous_counts(paths.catalog_dir),
+            fallback=fallback,
+        )
         filterdecision.Catalog(str(target)).close()  # opens like the helper does
         final = publish(paths.catalog_dir, target)
-    return {**built, "file": final.name, "size": final.stat().st_size, "sources": fetched}
+    # what passed becomes the last good data of its source
+    for src, path in inputs:
+        if src["id"] not in built["problems"] and not src.get("path"):
+            _keep_good(path, _good(cache, src["id"]))
+    problems = dict(built["problems"])
+    for src_id, reason in failed_download.items():
+        problems.setdefault(
+            src_id,
+            {"error": f"download failed: {reason}", "stale": (_good(cache, src_id)).is_file()},
+        )
+    return {
+        **{k: v for k, v in built.items() if k != "problems"},
+        "file": final.name,
+        "size": final.stat().st_size,
+        "sources": fetched,
+        "problems": _record_health(cache, health, problems, wanted, config),
+    }
+
+
+def _record_health(
+    cache: Path,
+    health: dict[str, Any],
+    problems: dict[str, dict[str, Any]],
+    wanted: set[str],
+    config: Config,
+) -> list[dict[str, Any]]:
+    """Keep "failing since" per source across runs; return the current problems with ages."""
+    now = time.time()
+    current: dict[str, Any] = {}
+    for src_id, problem in problems.items():
+        since = float((health.get(src_id) or {}).get("since") or now)
+        current[src_id] = {"since": since, "error": problem["error"], "stale": problem["stale"]}
+    _write_json(cache / "feeds-state.json", current)
+    out = []
+    for src_id, item in sorted(current.items()):
+        src = config.source(src_id) or {"name": src_id}
+        age = (now - item["since"]) / 86400
+        out.append(
+            {
+                "source": src_id,
+                "name": src.get("name", src_id),
+                "state": "stale" if item["stale"] else "missing",
+                "error": item["error"],
+                "since": item["since"],
+                "age_days": round(age, 2),
+                "old": age > MAX_AGE_DAYS,
+                "categories": source_targets(src) if src.get("id") else [],
+            }
+        )
+    return out
 
 
 def _update_from_mirror(paths: Paths) -> dict[str, Any]:
@@ -903,6 +1079,12 @@ def status(paths: Paths, config: Config | None = None) -> dict[str, Any]:
         )
     except (OSError, sqlite3.Error, ValueError) as exc:
         info["error"] = "no catalog yet" if not current.exists() else f"catalog unusable: {exc}"
+    problems = []
+    for item in run.get("problems") or []:
+        age = (time.time() - float(item.get("since") or time.time())) / 86400
+        problems.append({**item, "age_days": round(age, 2), "old": age > MAX_AGE_DAYS})
+    info["problems"] = problems
+    info["problems_old"] = any(p["old"] for p in problems)
     if config is None:
         info["sources"] = list(facts["srcs"].values())
         return info

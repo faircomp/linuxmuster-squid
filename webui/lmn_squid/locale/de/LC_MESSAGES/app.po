@@ -1042,9 +1042,6 @@ msgstr "Zu übernehmende Einstellungen:"
 msgid "Some chosen lists are not in the catalog yet; they are being downloaded (about two minutes):"
 msgstr "Einige gewählte Listen sind noch nicht im Katalog; sie werden geladen (etwa zwei Minuten):"
 
-msgid "Template:"
-msgstr "Vorlage:"
-
 msgid "URL (https)"
 msgstr "URL (https)"
 
@@ -1086,9 +1083,6 @@ msgstr "hosts-Datei"
 
 msgid "not downloaded yet"
 msgstr "noch nicht geladen"
-
-msgid "not in the chosen lists"
-msgstr "nicht in den gewählten Listen"
 
 msgid "now"
 msgstr "jetzt"
@@ -1140,3 +1134,21 @@ msgstr "Alle Gruppen zuklappen"
 
 msgid "Time windows in"
 msgstr "Zeitfenster in"
+
+msgid "Some lists could not be updated for more than 7 days; the last good version is in use. See the catalog state."
+msgstr "Einige Listen konnten seit mehr als 7 Tagen nicht aktualisiert werden; der letzte gute Stand ist in Gebrauch. Siehe Katalogstatus."
+
+msgid "Template"
+msgstr "Vorlage"
+
+msgid "last good list in use"
+msgstr "letzter guter Stand in Gebrauch"
+
+msgid "not in the catalog"
+msgstr "nicht im Katalog"
+
+msgid "only listed in"
+msgstr "nur gelistet in"
+
+msgid "since"
+msgstr "seit"

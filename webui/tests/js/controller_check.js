@@ -313,8 +313,8 @@ assert.strictEqual(fs_.suggestedProfile({role: 'verwaltung'}), 'staff');
 fs_.openDetail(fs_.connections[1], studentsRow, 'filter');
 const f = fs_.detail.filter;
 assert.ok(f && f.catalog.grouped.length === 5, 'catalog grouped');
-// groups: youth/bypass open by default, distraction open because social is on, expert closed
-assert.deepStrictEqual(Object.keys(f.ui.open).filter((k) => f.ui.open[k]).sort(), ['bypass', 'distraction', 'youth']);
+// groups: only those with an active category start open (social is on)
+assert.deepStrictEqual(Object.keys(f.ui.open).filter((k) => f.ui.open[k]).sort(), ['distraction']);
 const groups = {};
 f.catalog.grouped.forEach((g) => { groups[g.group.id] = g; });
 assert.strictEqual(fs_.groupActive(groups.distraction), 1);
@@ -420,6 +420,12 @@ fs_.saveOwnDomains();
 assert.deepStrictEqual(hf.bodies[hf.calls.indexOf('PUT /api/lmn/squid/b/catalog/custom/categories/own_x/domains')], {domains: ['a.example', 'b.example']});
 assert.strictEqual(fs_.own.edit, null);
 fs_.closeOwn(); assert.strictEqual(fs_.own, null);
+// "why blocked?": the variants a name is listed in, by label
+assert.strictEqual(fs_.variantLabels({category: 'ads', variants: ['pro']}), 'Pro');
+// an empty filter opens youth protection only
+const empty = harness(Object.assign({}, RF, {'GET /api/lmn/squid/b/instances/one-students/filter': {status: 200, data: Object.assign({}, FV, {settings: {categories: [], variants: {}, schedules: {}, safesearch: {}}})}}), {});
+empty.scope.openDetail(empty.scope.connections[1], empty.scope.servers.b.instances.find((i) => i.name === 'one-students'), 'filter');
+assert.deepStrictEqual(Object.keys(empty.scope.detail.filter.ui.open).filter((k) => empty.scope.detail.filter.ui.open[k]), ['youth']);
 // server times in the server's zone, named; schedules show their zone
 assert.strictEqual(fs_.timeText(1795525200, 'Europe/Berlin'), '24.11.2026, 14:00 (Europe/Berlin)');
 assert.strictEqual(fs_.timeText(1795525200, 'UTC'), '24.11.2026, 13:00 (UTC)');

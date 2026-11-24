@@ -307,9 +307,23 @@ app.add_typer(catalog_app, name="catalog")
 
 @catalog_app.command("status")
 def catalog_status() -> None:
-    """Age, size, categories, sources and licences, the last update run and the profiles."""
+    """Age, size, categories, sources and licences, the last update run and the profiles;
+    sources whose current download was refused are listed at the end."""
     with _get_client() as c:
-        _emit(c.get("/v1/catalog"))
+        resp = c.get("/v1/catalog")
+    _emit(resp)
+    _print_problems(resp.json())
+
+
+def _print_problems(info: dict[str, Any]) -> None:
+    for item in info.get("problems") or []:
+        what = "last good list used" if item.get("state") == "stale" else "not in the catalog"
+        typer.secho(
+            f"warning: source {item['source']} ({what} for {item.get('age_days', 0):.1f} days): "
+            f"{item.get('error')}",
+            fg=typer.colors.RED if item.get("old") else typer.colors.YELLOW,
+            err=True,
+        )
 
 
 @catalog_app.command("update")
@@ -331,6 +345,7 @@ def catalog_update(
             _emit(info)
         last = info.json().get("last_run", {})
         typer.echo(json.dumps(last, indent=2, ensure_ascii=False))
+        _print_problems(info.json())
         if last.get("state") != "ok":
             raise typer.Exit(1)
 
@@ -478,7 +493,22 @@ def filter_show(ctx: typer.Context) -> None:
 
 
 def _put_settings(c: httpx.Client, name: str, settings: dict[str, Any]) -> None:
-    _emit(c.put(f"/v1/instances/{name}/filter", json=settings))
+    settings = {k: v for k, v in settings.items() if k != "timezone"}  # read-only
+    resp = c.put(f"/v1/instances/{name}/filter", json=settings)
+    _emit(resp)
+    body = resp.json()
+    for item in body.get("warnings") or []:
+        typer.secho(
+            f"warning: {item['label']}: {item['warning']}", fg=typer.colors.YELLOW, err=True
+        )
+    if body.get("missing_sources"):
+        started = "started" if body.get("catalog_update_started") else "needed"
+        typer.secho(
+            f"note: lists not in the catalog yet ({', '.join(body['missing_sources'])}): "
+            f"catalog update {started}",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
 
 
 def _current(c: httpx.Client, name: str) -> dict[str, Any]:

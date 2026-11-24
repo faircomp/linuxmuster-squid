@@ -855,9 +855,11 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var checked = {};
         (settings.categories || []).forEach(function (c) { checked[c] = true; });
         var open = {};
-        // groups with an active category start open, the expert and own groups closed
+        // only groups with an active category start open (an empty filter: youth protection),
+        // so the first screen shows what is switched on
+        var anyOn = Object.keys(checked).some(function (k) { return checked[k]; });
         ((catalog && catalog.grouped) || []).forEach(function (g) {
-            open[g.group.id] = g.categories.some(function (c) { return checked[c.id]; }) || ['youth', 'security', 'bypass'].indexOf(g.group.id) >= 0;
+            open[g.group.id] = anyOn ? g.categories.some(function (c) { return checked[c.id]; }) : g.group.id === 'youth';
         });
         return {
             view: view,
@@ -963,6 +965,14 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var f = $scope.detail.filter;
         g.categories.filter($scope.catMatches).forEach(function (c) { f.checked[c.id] = !!on; });
         f.dirty = true;
+    };
+    // "why blocked?": the variants of a category that list the name, by their labels
+    $scope.variantLabels = function (row) {
+        var f = $scope.detail.filter;
+        var cat = f.catalog && f.catalog.byId[row.category];
+        return (row.variants || []).map(function (v) {
+            return (cat && cat.variantById[v] && cat.variantById[v].label) || v;
+        }).join(', ');
     };
     $scope.catState = function (c, f) {
         f = f || $scope.detail.filter;
@@ -1298,6 +1308,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             catalog_missing_fail_closed: gettext('No catalog: requests are refused (youth protection fails closed). Update the catalog.'),
             catalog_missing: gettext('No catalog: the categories do not work yet. Update the catalog.'),
             catalog_old: gettext('The catalog is older than 7 days: check the nightly update.'),
+            catalog_lists_old: gettext('Some lists could not be updated for more than 7 days; the last good version is in use. See the catalog state.'),
             broken: gettext('filter.json on the proxy host is damaged: requests are refused. Save the filter again.')
         };
         return texts[problem] || problem;

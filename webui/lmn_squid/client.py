@@ -236,7 +236,7 @@ class ControlPlaneClient:
                     detail,
                 )
             if resp.status == 404 and detail == NO_ROUTE:
-                raise ControlPlaneError("too_old", TOO_OLD, resp.status, detail)
+                raise ControlPlaneError("too_old", TOO_OLD, resp.status)
             raise ControlPlaneError(
                 "http", f"{self.conn.url}: {resp.status} {resp.reason}", resp.status, detail
             )

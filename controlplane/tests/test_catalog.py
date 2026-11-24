@@ -546,3 +546,177 @@ def test_a_confirmed_old_catalog_is_not_old(tmp_path: Path) -> None:
         json.dumps({"state": "ok", "last_success": time.time()})
     )
     assert not cm.status(paths)["old"]
+
+
+# ---------------------------------------------------------------- one bad source, not all
+def _url_world(tmp_path: Path, monkeypatch: Any, files: dict[str, list[str] | None]) -> cm.Paths:
+    """Two URL sources (ads, porn) and a fake fetch: a list = a download of these names,
+    None = the download fails. ``files`` is read at every update."""
+    from lmnsquid.catalog import load_config
+
+    admin = {
+        "disable_sources": [s["id"] for s in load_config().sources],
+        "sources": [
+            {
+                "id": "u-ads",
+                "name": "U ads",
+                "license": "CC0",
+                "format": "domains",
+                "category": "ads",
+                "url": "https://l.example/ads",
+                "min_entries": 3,
+            },
+            {
+                "id": "u-porn",
+                "name": "U porn",
+                "license": "CC0",
+                "format": "domains",
+                "category": "porn",
+                "url": "https://l.example/porn",
+                "min_entries": 3,
+            },
+        ],
+    }
+    paths = _paths(tmp_path, admin)
+
+    def fake_fetch(src: dict[str, Any], cache_dir: Path, state: dict[str, Any]) -> tuple[str, str]:
+        names = files.get(src["id"])
+        target = cache_dir / f"{src['id']}.download"
+        if names is None:
+            raise cm.CatalogError(
+                f"{src['id']}: download failed (HTTP 503) and no earlier download"
+            )
+        target.write_text("".join(f"{n}\n" for n in names))
+        state[src["id"]] = {"url": src["url"]}
+        return str(target), "downloaded"
+
+    monkeypatch.setattr(cm, "fetch", fake_fetch)
+    return paths
+
+
+def _names(paths: cm.Paths, host: str) -> set[str]:
+    cat = fd.Catalog(str(paths.catalog_dir / cm.CURRENT))
+    try:
+        fmask, _hits = cat.lookup(host)
+        return {c for b, (_s, c) in cat.feeds.items() if fmask & (1 << b)}
+    finally:
+        cat.close()
+
+
+def test_a_bad_source_keeps_its_last_good_data_and_the_rest_is_built(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    files: dict[str, list[str] | None] = {
+        "u-ads": [f"ad{i}.example" for i in range(200)],
+        "u-porn": [f"p{i}.example" for i in range(200)],
+    }
+    paths = _url_world(tmp_path, monkeypatch, files)
+    assert cm.update(paths)["state"] == "ok"
+    # porn's list collapses (shrink), ads gets a new entry: ads is rebuilt, porn stays as it was
+    files["u-porn"] = ["p0.example"]
+    files["u-ads"] = [*files["u-ads"], "new-ad.example"]  # type: ignore[misc]
+    result = cm.update(paths)
+    assert result["state"] == "ok", result
+    assert [p["source"] for p in result["problems"]] == ["u-porn"]
+    assert (
+        result["problems"][0]["state"] == "stale"
+        and "fewer than min_entries" in (result["problems"][0]["error"])
+    )
+    assert _names(paths, "new-ad.example") == {"ads"}
+    assert _names(paths, "p150.example") == {"porn"}  # the last good porn list
+    # the refused download is forgotten (no 304 for it), the good copy stays
+    assert not (paths.cache_dir / "u-porn.download").exists()
+    assert (paths.cache_dir / "u-porn.good").exists()
+    # status names it with its age; the next failing run keeps "since"
+    info = cm.status(paths)
+    assert info["problems"][0]["source"] == "u-porn" and not info["problems_old"]
+    since = info["problems"][0]["since"]
+    files["u-porn"] = None  # now the download fails as well
+    result = cm.update(paths)
+    assert result["problems"][0]["since"] == since
+    assert result["problems"][0]["state"] == "stale"
+    assert _names(paths, "p150.example") == {"porn"}
+    # a week later it is an old problem
+    health = json.loads((paths.cache_dir / "feeds-state.json").read_text())
+    health["u-porn"]["since"] -= 8 * 86400
+    (paths.cache_dir / "feeds-state.json").write_text(json.dumps(health))
+    cm.update(paths)
+    assert cm.status(paths)["problems_old"]
+    # fixed: the problem disappears
+    files["u-porn"] = [f"p{i}.example" for i in range(200)]
+    assert cm.update(paths)["problems"] == []
+    assert cm.status(paths)["problems"] == []
+
+
+def test_a_source_that_never_had_data_is_left_out(tmp_path: Path, monkeypatch: Any) -> None:
+    files: dict[str, list[str] | None] = {
+        "u-ads": [f"ad{i}.example" for i in range(10)],
+        "u-porn": ["only-one.example"],
+    }
+    paths = _url_world(tmp_path, monkeypatch, files)
+    result = cm.update(paths)
+    assert result["state"] == "ok"
+    assert result["problems"][0]["source"] == "u-porn"
+    assert result["problems"][0]["state"] == "missing"
+    cat = fd.Catalog(str(paths.catalog_dir / cm.CURRENT))
+    try:
+        assert cat.mask("porn") == 0 and cat.mask("ads")
+        # youth protection without any list: closed, like without a catalog
+        policy = fd.Policy.from_dict(
+            {"format": 1, "categories": ["porn"], "fail_closed": ["porn"]}, frozenset()
+        )
+        verdict = fd.decide("anything.example", policy, cat, time.time())
+        assert verdict.decision == "catalog_unavailable" and "no list" in verdict.detail
+        ads_only = fd.Policy.from_dict({"format": 1, "categories": ["ads"]}, frozenset())
+        assert not fd.decide("anything.example", ads_only, cat, time.time()).blocked
+    finally:
+        cat.close()
+
+
+def test_every_source_failing_keeps_the_active_catalog(tmp_path: Path, monkeypatch: Any) -> None:
+    files: dict[str, list[str] | None] = {"u-ads": None, "u-porn": None}
+    paths = _url_world(tmp_path, monkeypatch, files)
+    result = cm.update(paths)
+    assert result["state"] == "failed" and not (paths.catalog_dir / cm.CURRENT).exists()
+
+
+def test_unused_sources_leave_catalog_and_cache(tmp_path: Path, monkeypatch: Any) -> None:
+    """Point 5 of the lab retest: no instance uses an expert list any more -> the next run
+    builds without it and drops its downloads."""
+    config = cm.load_config()
+    lists = tmp_path / "lists"
+    (lists / "s-students").mkdir(parents=True)
+    selection = lists / "s-students" / "filter.json"
+    selection.write_text(json.dumps({"categories": ["ads"], "variants": {"ads": "pro"}}))
+    assert "hagezi-pro" in cm.needed_sources(config, cm.selections_of(lists))
+    sizes = {"hagezi-light": 10_000, "hagezi-pro": 50_000}  # their min_entries
+    files = {s: [f"{s}-{i}.example" for i in range(n)] for s, n in sizes.items()}
+
+    def fake_fetch(src: dict[str, Any], cache_dir: Path, state: dict[str, Any]) -> tuple[str, str]:
+        target = cache_dir / f"{src['id']}.download"
+        target.write_text("".join(f"{n}\n" for n in files.get(src["id"], [])))
+        state[src["id"]] = {"url": src.get("url")}
+        return str(target), "downloaded"
+
+    monkeypatch.setattr(cm, "fetch", fake_fetch)
+    monkeypatch.setattr(
+        cm,
+        "needed_sources",
+        lambda c, sel: [
+            s
+            for s in ("hagezi-light", "hagezi-pro")
+            if s == "hagezi-light"
+            or any((x.get("variants") or {}).get("ads") == "pro" for x in sel)
+        ],
+    )
+    paths = cm.Paths(tmp_path / "catalog", tmp_path / "cache", blocklists_dir=lists)
+    assert cm.update(paths)["state"] == "ok"
+    assert _names(paths, "hagezi-pro-1.example") == {"ads"}
+    assert (paths.cache_dir / "hagezi-pro.good").exists()
+    selection.write_text(json.dumps({"categories": ["ads"]}))
+    result = cm.update(paths)
+    assert result["state"] == "ok" and not result.get("unchanged")
+    assert _names(paths, "hagezi-pro-1.example") == set()
+    assert not any(p.name.startswith("hagezi-pro.") for p in paths.cache_dir.iterdir())
+    state = json.loads((paths.cache_dir / "sources-state.json").read_text())
+    assert "hagezi-pro" not in state

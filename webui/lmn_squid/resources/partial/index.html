@@ -621,14 +621,14 @@ German ("Bundesland").
             <div class="alert alert-info" ng:show="!detail.filter.view.configured">
                 <strong translate>Filter not set up yet.</strong> <span translate>This instance blocks only its own blocklist. Apply a profile, check it and save.</span>
             </div>
-            <div class="alert alert-danger" ng:show="detail.filter.view.summary.problem">{{filterProblemText(detail.filter.view.summary.problem)}}</div>
+            <div class="alert alert-danger" ng:show="detail.filter.view.summary.problem">{{filterProblemText(detail.filter.view.summary.problem)}} <small ng:show="detail.filter.view.summary.problem_detail">({{detail.filter.view.summary.problem_detail}})</small></div>
 
             <!-- catalog of this proxy server -->
             <p>
                 <span class="label label-{{detail.filter.catalog.available ? (detail.filter.catalog.old ? 'warning' : 'success') : 'danger'}}">
                     <span translate>Catalog</span>:
                     <span ng:show="detail.filter.catalog.available">{{timeText(detail.filter.catalog.checked || detail.filter.catalog.built, detail.filter.catalog.timezone)}}, {{detail.filter.catalog.domains | number}} <span translate>domains</span></span>
-                    <span ng:show="!detail.filter.catalog.available" translate>not available</span>
+                    <span ng:show="!detail.filter.catalog.available"><span translate>not available</span><span ng:show="detail.filter.catalog.error">: {{detail.filter.catalog.error}}</span></span>
                 </span>
                 <span class="label label-info" ng:show="detail.filter.catalog.building" translate>update running</span>
                 <span class="text-danger" ng:show="detail.filter.catalog.last_run.state == 'failed'"><span translate>Last update failed:</span> {{detail.filter.catalog.last_run.error}}</span>
@@ -639,10 +639,13 @@ German ("Bundesland").
                 </span>
             </p>
 
-            <!-- profiles: preview first, then apply -->
-            <div style="margin-bottom: 10px;">
-                <span translate>Template:</span>
-                <button type="button" class="btn btn-sm" style="margin-bottom: 3px;" ng:repeat="(id, p) in detail.filter.catalog.profiles" ng:class="suggestedProfile(detail.inst) == id ? 'btn-lmn' : 'btn-default'" title="{{p.description}}" ng:click="previewProfile(id)">{{p.label}}<span ng:show="suggestedProfile(detail.inst) == id"> (<span translate>suggested</span>)</span></button>
+            <!-- lists of this server whose current download was refused -->
+            <div class="small" ng:show="(detail.filter.catalog.problems || []).length" style="margin-bottom: 6px;">
+                <div ng:repeat="p in detail.filter.catalog.problems" ng:class="p.old ? 'text-danger' : 'text-warning'">
+                    <i class="fas fa-exclamation-triangle"></i> {{p.name}}:
+                    <span ng:show="p.state == 'stale'" translate>last good list in use</span><span ng:show="p.state != 'stale'" translate>not in the catalog</span>
+                    (<span translate>since</span> {{timeText(p.since, detail.filter.catalog.timezone)}}) – {{p.error}}
+                </div>
             </div>
             <div class="panel panel-info" ng:show="detail.filter.preview">
                 <div class="panel-heading"><strong><span translate>Preview of the template</span> „{{detail.filter.preview.profile.label}}“</strong> – {{detail.filter.preview.profile.description}}</div>
@@ -662,6 +665,12 @@ German ("Bundesland").
                 <span class="input-group-addon"><i class="fas fa-search"></i></span>
                 <input class="form-control" ng:model="detail.filter.ui.query" placeholder="{{'Search categories, sources, example domains' | translate}}"/>
                 <span class="input-group-btn">
+                    <span uib-dropdown class="btn-group">
+                        <button uib-dropdown-toggle type="button" class="btn btn-default"><i class="fas fa-magic"></i> <span translate>Template</span> <span class="caret"></span></button>
+                        <ul uib-dropdown-menu class="dropdown-menu-right">
+                            <li ng:repeat="(id, p) in detail.filter.catalog.profiles"><a ng:click="previewProfile(id)" title="{{p.description}}"><strong ng:show="suggestedProfile(detail.inst) == id">{{p.label}} (<span translate>suggested</span>)</strong><span ng:show="suggestedProfile(detail.inst) != id">{{p.label}}</span></a></li>
+                        </ul>
+                    </span>
                     <button type="button" class="btn btn-default" ng:click="setAllOpen(false)" title="{{'Fold all groups' | translate}}"><i class="fas fa-compress-alt"></i></button>
                     <button type="button" class="btn btn-lmn" ng:disabled="detail.filter.busy" ng:click="saveFilter()"><i class="fas fa-save"></i> <span translate>Save filter</span></button>
                 </span>
@@ -688,9 +697,9 @@ German ("Bundesland").
                             <span class="label label-{{catStateClass(catState(c))}}">{{catStateText(catState(c))}}</span>
                             <i class="fas fa-child text-danger" ng:show="c.fail_closed" title="{{'youth protection' | translate}}: {{'Requests are refused while the catalog is missing' | translate}}"></i>
                             <i class="fas fa-exclamation-triangle text-warning" ng:show="c.warning || variantOf(c).warning" title="{{c.warning}} {{variantOf(c).warning}}"></i>
-                            <span class="pull-right" style="white-space: nowrap;">
+                            <span class="pull-right">
                                 <small class="text-muted"><span ng:show="variantOf(c).count !== null && variantOf(c).count !== undefined">{{variantOf(c).count | number}}</span><span ng:show="c.own_entries !== null && c.own_entries !== undefined">{{c.own_entries | number}}</span></small>
-                                <select class="input-sm" style="height: 24px; padding: 0 4px; max-width: 210px;" ng:show="c.variants.length > 1" ng:model="detail.filter.variants[c.id]" ng:init="detail.filter.variants[c.id] = detail.filter.variants[c.id] || c.defaultVariant.id" ng:change="variantChanged()" title="{{'Lists:' | translate}} {{variantOf(c).label}}">
+                                <select class="input-sm" style="height: 24px; padding: 0 4px; max-width: 100%;" ng:show="c.variants.length > 1" ng:model="detail.filter.variants[c.id]" ng:init="detail.filter.variants[c.id] = detail.filter.variants[c.id] || c.defaultVariant.id" ng:change="variantChanged()" title="{{'Lists:' | translate}} {{variantOf(c).label}}">
                                     <option ng:repeat="v in c.variants" value="{{v.id}}">{{v.label}}{{v.default ? ' – ' + ('recommended' | translate) : ''}}</option>
                                 </select>
                                 <a ng:show="detail.filter.checked[c.id]" ng:click="addWindow(c.id)" title="{{'Block only at these times' | translate}}"><i class="fas fa-clock"></i></a>
@@ -747,7 +756,7 @@ German ("Bundesland").
             <table class="table table-condensed" ng:show="detail.filter.lookup.result">
                 <tr><th style="width: 30%;" translate>Result</th><td><span class="label label-{{detail.filter.lookup.result.blocked ? 'danger' : 'success'}}">{{ruleText(detail.filter.lookup.result.rule)}}</span> <strong>{{detail.filter.lookup.result.category_label}}</strong></td></tr>
                 <tr ng:show="detail.filter.lookup.result.entry"><th translate>Matching entry</th><td><code>{{detail.filter.lookup.result.entry}}</code></td></tr>
-                <tr ng:show="(detail.filter.lookup.result.listed_in || []).length"><th translate>Listed in categories</th><td><span ng:repeat="l in detail.filter.lookup.result.listed_in">{{l.label}}<span ng:show="!l.active"> (<span translate>not active</span>)</span><span ng:show="l.active && !l.in_variant"> (<span translate>not in the chosen lists</span>)</span>{{$last ? '' : ', '}}</span></td></tr>
+                <tr ng:show="(detail.filter.lookup.result.listed_in || []).length"><th translate>Listed in categories</th><td><span ng:repeat="l in detail.filter.lookup.result.listed_in">{{l.label}}<span ng:show="!l.active"> (<span translate>not active</span>)</span><span ng:show="l.active && !l.in_variant"> (<span translate>only listed in</span> {{variantLabels(l)}}, <span translate>not active</span>)</span>{{$last ? '' : ', '}}</span></td></tr>
                 <tr ng:show="(detail.filter.lookup.result.sources || []).length"><th translate>Sources</th><td><span ng:repeat="src in detail.filter.lookup.result.sources">{{src.name}} ({{src.license}}){{$last ? '' : ', '}}</span></td></tr>
             </table>
 

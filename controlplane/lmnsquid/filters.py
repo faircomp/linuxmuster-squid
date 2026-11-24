@@ -327,6 +327,8 @@ def summary(
             )
         elif catalog_info.get("old"):
             problem = "catalog_old"
+        elif catalog_info.get("problems_old"):
+            problem = "catalog_lists_old"
     return {
         "configured": True,
         "categories": len(cats),
@@ -335,6 +337,8 @@ def summary(
         "scheduled": [c for c in cats if (data.get("schedules") or {}).get(c)],
         "safesearch": data.get("safesearch") or {},
         "problem": problem,
+        # why the catalog is unusable (e.g. an older format), for the WebUI's message
+        "problem_detail": catalog_info.get("error") if problem and "missing" in problem else None,
     }
 
 
@@ -386,12 +390,16 @@ def explain(
                             "entries": set(),
                             "sources": set(),
                             "in_variant": False,
+                            "variants": set(),
                         },
                     )
                     row["entries"].add(entry)
                     row["sources"].add(src)
                     if fmask & cat.mask(cid, policy.variants.get(cid)):
                         row["in_variant"] = True
+                    for variant in cat.variants.get(cid) or {}:
+                        if fmask & (1 << bit) & cat.mask(cid, variant):
+                            row["variants"].add(variant)
                     sname, lic = cat.sources.get(src, (src, "?"))
                     sources[src] = {"id": src, "name": sname, "license": lic}
         for cid, names in custom.items():
@@ -404,6 +412,7 @@ def explain(
                     "entries": {own_entry},
                     "sources": {"own"},
                     "in_variant": True,
+                    "variants": set(),
                 }
     finally:
         if cat is not None:
@@ -428,7 +437,12 @@ def explain(
         "own_blocklist": blocked_own,
         "noauth": noauth,
         "listed_in": [
-            {**row, "entries": sorted(row["entries"]), "sources": sorted(row["sources"])}
+            {
+                **row,
+                "entries": sorted(row["entries"]),
+                "sources": sorted(row["sources"]),
+                "variants": sorted(row["variants"]),
+            }
             for row in listed_in.values()
         ],
         "sources": list(sources.values()),

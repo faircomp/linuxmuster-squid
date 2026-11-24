@@ -131,7 +131,12 @@ def create_app(
 
     def _catalog_brief() -> dict[str, Any]:
         info = catalog_mod.status(catalog_paths)
-        return {"available": info["available"], "old": info.get("old", False)}
+        return {
+            "available": info["available"],
+            "old": info.get("old", False),
+            "problems_old": info.get("problems_old", False),
+            "error": info.get("error"),
+        }
 
     def _status(inst: Instance, catalog_brief: dict[str, Any] | None = None) -> dict[str, Any]:
         """Container state plus what keeps the definition from running (additive fields).
@@ -174,15 +179,37 @@ def create_app(
             ) from exc
         return {"applied": True, "notices": result.get("notices", [])}
 
+    def _warnings(config: catalog_mod.Config, body: FilterSettings) -> list[dict[str, str]]:
+        """The warnings the WebUI shows for what is switched on: expert categories and strict
+        variants (one per category, both texts when both apply)."""
+        out: list[dict[str, str]] = []
+        for cat_id in body.categories:
+            cat = config.category(cat_id) or {}
+            texts = [" ".join(str(cat.get("warning") or "").split())]
+            chosen = body.variants.get(cat_id) or config.default_variant(cat_id)
+            variant: dict[str, Any] = next(
+                (v for v in cat.get("variants") or [] if v["id"] == chosen), {}
+            )
+            texts.append(" ".join(str(variant.get("warning") or "").split()))
+            text = " ".join(t for t in texts if t)
+            if text:
+                label = cat.get("label", cat_id)
+                if variant.get("label") and not variant.get("default"):
+                    label = f"{label} ({variant['label']})"
+                out.append({"category": cat_id, "label": label, "warning": text})
+        return out
+
     def _filter_view(name: str) -> dict[str, Any]:
         data = filters.read(name)
         now = time.time()
+        zone = (data or {}).get("timezone") or filters.timezone
         return {
             "name": name,
             "configured": data is not None,
             "broken": bool(data and data.get("broken")),
-            "settings": filters.settings(name).model_dump(),
-            "timezone": (data or {}).get("timezone") or filters.timezone,
+            # the zone the schedules are evaluated in (read-only; config.yml filter_timezone)
+            "settings": {**filters.settings(name).model_dump(), "timezone": zone},
+            "timezone": zone,
             "summary": filter_summary(data, _catalog_brief(), now),
         }
 
@@ -633,6 +660,7 @@ def create_app(
             **_apply_filter(name),
             "missing_sources": missing,
             "catalog_update_started": started,
+            "warnings": _warnings(config, body),
         }
 
     @app.get("/v1/instances/{name}/filter/lookup", dependencies=auth)

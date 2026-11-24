@@ -271,6 +271,7 @@ def test_an_old_control_plane_is_named_too_old(webui: WebUI, cp: dict[str, Any])
         ControlPlaneClient(conn).request("GET", "/v1/no-such-endpoint")
     except ControlPlaneError as exc:
         assert exc.kind == "too_old" and "zu alt" in exc.message and exc.http_status() == 409
+        assert exc.detail is None  # no trailing "Not Found" after the sentence
     else:
         raise AssertionError("no error")
     status, body = webui.call(

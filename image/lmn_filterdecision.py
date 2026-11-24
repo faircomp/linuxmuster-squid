@@ -309,6 +309,14 @@ def decide(
         if fmask & mask:
             entry = next((n for n, f in hits.items() if f & mask), None)
             return Decision(CATEGORY, category=category, entry=entry)
+        if not mask and own is None and category in policy.fail_closed:
+            # youth protection whose lists never reached the catalog (refused or not yet
+            # downloaded): closed, as without a catalog
+            return Decision(
+                CATALOG_UNAVAILABLE,
+                category=category,
+                detail=f"no list of {category} in the catalog yet",
+            )
     if catalog is None:
         closed = [c for c in active if c in policy.fail_closed]
         if closed:
