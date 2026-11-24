@@ -612,6 +612,7 @@ def test_removed_own_source_leaves_the_problems_at_once(
                     },
                     {"source": "ut1", "state": "stale", "error": "HTTP 503", "since": time.time()},
                 ],
+                "sources": {"own-l": "unchanged", "ut1": "stale"},
             }
         )
     )
@@ -621,6 +622,7 @@ def test_removed_own_source_leaves_the_problems_at_once(
     )
     problems = client.get("/v1/catalog", headers=auth_headers).json()["problems"]
     assert [p["source"] for p in problems] == ["ut1"]
+    assert json.loads((cache / "status.json").read_text())["sources"] == {"ut1": "stale"}
     assert not (cache / "own-l.download").exists()
 
 

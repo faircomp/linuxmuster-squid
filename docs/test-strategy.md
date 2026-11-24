@@ -232,6 +232,9 @@ acceptance list in `deployment-gpo.md`.
   source leaves the problems at once, an image without the filter label is reported
   (`test_filter_api.py`, `test_docker_integration.py`); templates repeat only over stable
   collections and keep lines under lintian's 512 characters (`webui/tests/test_build.py`).
+  `scripts/tests/postinst_catalog_smoke.sh` (in a throw-away ubuntu:24.04 container, recording
+  systemctl): an upgrade starts the catalog unit without blocking, not with the timer disabled,
+  not on a new installation, and a failed start does not fail the configure.
   Lab plan: `work/tasks/squid-filterkategorien.md`.
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and

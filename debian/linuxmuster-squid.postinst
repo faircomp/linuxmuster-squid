@@ -238,6 +238,15 @@ if [ -d /run/systemd/system ]; then
             lmn_step reconcile
         fi
     fi
+    # On upgrade, build the category catalog once in the background, so lists this package
+    # brings or changes apply now, not only after the next filter change or the nightly run.
+    # The unit builds only where a catalog exists or an instance uses categories (--if-needed)
+    # and skips unchanged input; started only while the nightly timer is enabled (an admin who
+    # turned it off wants no downloads). Never fails the install.
+    if [ -n "${2:-}" ] && [ "$(systemctl is-enabled "$TIMER" 2>/dev/null)" = enabled ]; then
+        systemctl start --no-block linuxmuster-squid-catalog.service >/dev/null 2>&1 ||
+            echo "linuxmuster-squid: catalog update not started; the nightly timer runs it"
+    fi
 fi
 
 #DEBHELPER#

@@ -335,6 +335,12 @@ journalctl -u linuxmuster-squid-catalog.service         # the nightly runs
   nothing when every source answered "unchanged" and neither the selection nor the configuration
   changed (`"unchanged": true` in the result; it still counts for the age check). Downloads are
   conditional (ETag / If-Modified-Since), UT1 rate-limits, so do not run it more often.
+- A **package upgrade** starts the same unit once in the background (`systemctl start --no-block
+  linuxmuster-squid-catalog.service`), so lists or list changes the new package brings apply
+  right away instead of after the next filter change or nightly run. Same `--if-needed` rule;
+  only while the timer is enabled (an admin who disabled it gets no download from an upgrade);
+  a failed start does not fail the upgrade. Follow it with `journalctl -u
+  linuxmuster-squid-catalog.service`.
 - **Safety, per source:** a source that cannot be downloaded or read, has fewer entries than its
   `min_entries` or would shrink by more than half is built from its **last good download** (or
   left out if it never had one); every other list is updated as usual. `lmnsquid catalog status`

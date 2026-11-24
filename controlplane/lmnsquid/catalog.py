@@ -1210,9 +1210,13 @@ def forget_source(paths: Paths, src_id: str) -> None:
             continue
         if name == STATUS:
             problems = [p for p in data.get("problems") or [] if p.get("source") != src_id]
-            if problems == (data.get("problems") or []):
+            sources = data.get("sources")
+            listed = isinstance(sources, dict) and src_id in sources
+            if problems == (data.get("problems") or []) and not listed:
                 continue
             data["problems"] = problems
+            if isinstance(sources, dict) and listed:
+                del sources[src_id]
         elif src_id in data:
             del data[src_id]
         else:
