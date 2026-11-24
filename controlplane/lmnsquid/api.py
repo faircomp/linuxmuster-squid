@@ -27,6 +27,7 @@ from .models import (
     UpdateRequest,
 )
 from .reconciler import Reconciler
+from .secrets import MAX_BYTES as SECRET_MAX_BYTES
 from .secrets import SecretError, describe_secret, write_secret
 from .security import make_verify_token
 from .store import Store
@@ -129,7 +130,10 @@ def create_app(
     # ------------------------------------------------------------------ health
     @app.get("/v1/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        # "tls" only when a TLS listener is configured: "ok" or "failed: <reason>" (the
+        # loopback API keeps running when the TLS listener cannot, see main.serve_all).
+        tls = getattr(app.state, "tls", None)
+        return {"status": "ok", "tls": tls} if tls else {"status": "ok"}
 
     @app.get("/v1/version", dependencies=auth)
     async def version() -> dict[str, str]:
@@ -188,7 +192,22 @@ def create_app(
         Instances using it pick it up on their next (re)start: the container entrypoint
         copies the mounted file at start.
         """
-        body = await request.body()
+        # The limit while reading, not after: a client cannot make us buffer a large body.
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > SECRET_MAX_BYTES:
+            raise HTTPException(
+                status_code=413, detail=f"secret larger than {SECRET_MAX_BYTES} bytes"
+            )
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > SECRET_MAX_BYTES:
+                raise HTTPException(
+                    status_code=413, detail=f"secret larger than {SECRET_MAX_BYTES} bytes"
+                )
+            chunks.append(chunk)
+        body = b"".join(chunks)
         try:
             write_secret(settings.secrets_dir, name, body)
         except SecretError as exc:

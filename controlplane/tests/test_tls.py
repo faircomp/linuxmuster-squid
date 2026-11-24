@@ -261,6 +261,71 @@ async def test_tls_allowlist_on_the_real_listener(tmp_path: Path, app: Any, toke
 
 
 @needs_openssl
+@pytest.mark.parametrize("cause", ["address not on this host", "port taken"])
+async def test_tls_bind_failure_keeps_the_loopback_api(
+    tmp_path: Path, app: Any, token: str, cause: str
+) -> None:
+    """M1: a TLS listener that cannot bind is an ERROR and a field in /v1/health; the plain
+    listener (CLI, package scripts) keeps running instead of the whole service restarting."""
+    plain_port, tls_port = free_port(), free_port()
+    blocker = None
+    host = "127.0.0.1"
+    if cause == "port taken":
+        blocker = socket.socket()
+        blocker.bind(("127.0.0.1", tls_port))
+        blocker.listen()
+    else:
+        host = "192.0.2.77"  # TEST-NET-1: not an address of this machine
+    s = tls_settings(
+        tmp_path, api_token=token, bind_port=plain_port, tls_bind_port=tls_port,
+        tls_bind_host=host,
+    )  # fmt: skip
+    servers = main.build_servers(s, app, check_tls_settings(s))
+    task = asyncio.create_task(main.serve_all(servers, app))
+    try:
+        for _ in range(100):
+            if servers[0].started:
+                break
+            await asyncio.sleep(0.05)
+        assert servers[0].started and not servers[1].started
+        status, body, _ = await asyncio.to_thread(
+            _get, f"http://127.0.0.1:{plain_port}/v1/health", None, None
+        )
+        assert status == 200 and body["status"] == "ok" and body["tls"].startswith("failed: ")
+        status, _, _ = await asyncio.to_thread(
+            _get, f"http://127.0.0.1:{plain_port}/v1/instances", None, token
+        )
+        assert status == 200
+        assert not task.done()
+    finally:
+        servers[0].should_exit = True
+        await asyncio.wait_for(task, 10)
+        if blocker is not None:
+            blocker.close()
+
+
+@needs_openssl
+async def test_health_reports_a_working_tls_listener(tmp_path: Path, app: Any, token: str) -> None:
+    plain_port, tls_port = free_port(), free_port()
+    s = tls_settings(tmp_path, api_token=token, bind_port=plain_port, tls_bind_port=tls_port)
+    servers = main.build_servers(s, app, check_tls_settings(s))
+    task = asyncio.create_task(main.serve_all(servers, app))
+    try:
+        for _ in range(100):
+            if all(srv.started for srv in servers):
+                break
+            await asyncio.sleep(0.05)
+        status, body, _ = await asyncio.to_thread(
+            _get, f"http://127.0.0.1:{plain_port}/v1/health", None, None
+        )
+        assert (status, body) == (200, {"status": "ok", "tls": "ok"})
+    finally:
+        for srv in servers:
+            srv.should_exit = True
+        await asyncio.wait_for(task, 10)
+
+
+@needs_openssl
 def test_cli_tls_fingerprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     crt, _ = make_cert(tmp_path)
     cfg = tmp_path / "config.yml"

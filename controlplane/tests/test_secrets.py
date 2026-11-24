@@ -62,6 +62,41 @@ def test_put_refuses(
     )
 
 
+def test_put_size_limit_while_reading(client: TestClient, auth_headers: dict[str, str]) -> None:
+    """The limit is enforced on the declared length and on the streamed body (chunked, no
+    Content-Length), never after buffering the whole upload."""
+    declared = {**auth_headers, "Content-Length": str(10 * 1024 * 1024)}
+    resp = client.put("/v1/secrets/ok.keytab", content=b"x", headers=declared)
+    assert resp.status_code == 413
+
+    # chunked upload without Content-Length, straight through ASGI: reading stops at the limit
+    import asyncio
+
+    app = client.app
+    sent: list[int] = []
+
+    async def receive() -> dict[str, Any]:
+        sent.append(1)
+        return {"type": "http.request", "body": b"x" * 16384, "more_body": len(sent) < 1000}
+
+    answer: dict[str, Any] = {}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            answer["status"] = message["status"]
+
+    token = auth_headers["Authorization"].encode()
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "PUT",
+        "scheme": "http", "path": "/v1/secrets/ok.keytab", "raw_path": b"/v1/secrets/ok.keytab",
+        "query_string": b"", "root_path": "", "client": ("127.0.0.1", 1), "server": ("t", 80),
+        "headers": [(b"authorization", token), (b"transfer-encoding", b"chunked")],
+    }  # fmt: skip
+    asyncio.run(app(scope, receive, send))
+    assert answer["status"] == 413
+    assert len(sent) <= 64 * 1024 // 16384 + 1  # not the 16 MB the client offered
+
+
 def test_put_needs_the_token(client: TestClient) -> None:
     assert client.put("/v1/secrets/proxy.keytab", content=b"x").status_code == 401
     assert client.get("/v1/secrets/proxy.keytab").status_code == 401
