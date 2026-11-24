@@ -71,9 +71,16 @@ def read_domains(path: str) -> frozenset[str]:
     return frozenset(names)
 
 
-def listed(host: str, names: frozenset[str] | set[str]) -> str | None:
-    """The entry of ``names`` that covers ``host`` (itself or a parent domain), if any."""
-    for suffix in suffixes(host):
+def listed(
+    host: str, names: frozenset[str] | set[str], parts: list[str] | None = None
+) -> str | None:
+    """The entry of ``names`` that covers ``host`` (itself or a parent domain), if any.
+
+    ``parts`` = ``suffixes(host)`` when the caller has them already.
+    """
+    if not names:
+        return None
+    for suffix in parts or suffixes(host):
         if suffix in names:
             return suffix
     return None
@@ -185,9 +192,9 @@ class Catalog:
             for sid, bit, name, lic in self.db.execute("SELECT id, bit, name, license FROM srcs")
         }
 
-    def lookup(self, host: str) -> tuple[int, int, dict[str, int]]:
+    def lookup(self, host: str, parts: list[str] | None = None) -> tuple[int, int, dict[str, int]]:
         """(category mask, source mask, {listed name: its category mask}) of ``host``."""
-        names = suffixes(host)
+        names = parts or suffixes(host)
         marks = ",".join("?" * len(names))
         cmask = smask = 0
         hits: dict[str, int] = {}
@@ -228,19 +235,20 @@ def decide(
     if policy.broken:
         # The control plane writes filter.json atomically; a broken one was edited by hand.
         return Decision(CATALOG_UNAVAILABLE, detail=policy.broken)
+    parts = suffixes(host)
     if policy.exam_active(now):
-        entry = listed(host, policy.exam_allowed)
+        entry = listed(host, policy.exam_allowed, parts)
         if entry:
             return Decision(EXAM_ALLOWED, entry=entry)
         return Decision(EXAM)
-    entry = listed(host, policy.allowed)
+    entry = listed(host, policy.allowed, parts)
     if entry:
         return Decision(EXCEPTION, entry=entry)
     active = policy.active_categories(now)
     if not active:
         return Decision(NONE)
-    protected = _protected(catalog)
-    entry = listed(host, protected)
+    protected = _protected(catalog, now)
+    entry = listed(host, protected, parts)
     if entry:
         return Decision(PROTECTED, entry=entry)
     if catalog is None:
@@ -248,7 +256,7 @@ def decide(
         if closed:
             return Decision(CATALOG_UNAVAILABLE, category=closed[0], detail=catalog_error)
         return Decision(NONE, detail=f"catalog unavailable, not failing closed: {catalog_error}")
-    cmask, _smask, hits = catalog.lookup(host)
+    cmask, _smask, hits = catalog.lookup(host, parts)
     for category in active:
         bit = catalog.bits.get(category)
         if bit is not None and cmask & (1 << bit):
@@ -257,8 +265,10 @@ def decide(
     return Decision(NONE)
 
 
-# The protected list lives next to the catalog (written with it); read once per file change.
-_PROTECTED: dict[str, tuple[float, frozenset[str]]] = {}
+# The protected list lives next to the catalog (written with it); read once per file change,
+# its mtime looked at no more than every few seconds (a stat per lookup costs a tenth of it).
+_PROTECTED: dict[str, tuple[float, float, frozenset[str]]] = {}
+PROTECTED_CHECK_SECONDS = 5.0
 
 
 def protected_path(catalog: Catalog | None, catalog_dir: str | None = None) -> str:
@@ -266,17 +276,21 @@ def protected_path(catalog: Catalog | None, catalog_dir: str | None = None) -> s
     return os.path.join(base, "protected.domains")
 
 
-def _protected(catalog: Catalog | None) -> frozenset[str]:
+def _protected(catalog: Catalog | None, now: float) -> frozenset[str]:
     path = PROTECTED_FILE or protected_path(catalog)
+    cached = _PROTECTED.get(path)
+    if cached is not None and 0 <= now - cached[0] < PROTECTED_CHECK_SECONDS:
+        return cached[2]
     try:
         mtime = os.stat(path).st_mtime
     except OSError:
-        return frozenset()
-    cached = _PROTECTED.get(path)
-    if cached is None or cached[0] != mtime:
-        cached = (mtime, read_domains(path))
-        _PROTECTED[path] = cached
-    return cached[1]
+        mtime = -1.0
+    if cached is None or cached[1] != mtime:
+        cached = (now, mtime, read_domains(path) if mtime >= 0 else frozenset())
+    else:
+        cached = (now, cached[1], cached[2])
+    _PROTECTED[path] = cached
+    return cached[2]
 
 
 # Set by callers that keep the protected list somewhere else than next to the catalog.
