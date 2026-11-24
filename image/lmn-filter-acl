@@ -90,7 +90,9 @@ class State:
 
 
 # squid writes %o of the block page byte by byte as HTML entities: UTF-8 becomes mojibake.
-_ASCII = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
+_ASCII = str.maketrans(
+    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
+)
 
 
 def quote(text: str) -> str:

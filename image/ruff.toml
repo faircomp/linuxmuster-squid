@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The helper's Python files (ADR-022): the rules of controlplane/pyproject.toml, so the
+# byte-identical lmn_filterdecision.py is formatted the same in both places.
+line-length = 100
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

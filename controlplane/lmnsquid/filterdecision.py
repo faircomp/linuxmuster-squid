@@ -98,7 +98,7 @@ class Policy:
     broken: str | None = None  # why filter.json could not be used (then: fail closed)
 
     @classmethod
-    def load(cls, filter_path: str, allowed_path: str) -> "Policy":
+    def load(cls, filter_path: str, allowed_path: str) -> Policy:
         """Read both files. A missing ``filter.json`` = no filter; an unreadable one = broken."""
         allowed = read_domains(allowed_path)
         try:
@@ -114,7 +114,7 @@ class Policy:
             return cls(allowed=allowed, broken=f"filter.json invalid: {exc}")
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any], allowed: frozenset[str]) -> "Policy":
+    def from_dict(cls, data: dict[str, Any], allowed: frozenset[str]) -> Policy:
         if data.get("format") != FORMAT:
             raise ValueError(f"format {data.get('format')!r}, expected {FORMAT}")
         exam = data.get("exam") or None
@@ -139,7 +139,7 @@ class Policy:
 
             return datetime.datetime.fromtimestamp(now, ZoneInfo(self.timezone))
         except Exception:  # noqa: BLE001 - unknown zone or no tzdata: UTC, never an error
-            return datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+            return datetime.datetime.fromtimestamp(now, datetime.UTC)
 
     def active_categories(self, now: float) -> list[str]:
         """The categories in force at ``now``: those without a schedule always, the others

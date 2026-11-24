@@ -507,6 +507,8 @@ def build_lock(cache_dir: Path) -> Iterator[None]:
 
 
 def is_building(cache_dir: Path) -> bool:
+    if not cache_dir.is_dir():
+        return False
     try:
         with build_lock(cache_dir):
             return False
