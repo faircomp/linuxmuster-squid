@@ -122,6 +122,12 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     German block page naming the reason; HTTPS still shows a certificate
     warning. Nothing changes for an instance until you set its filter
     ("lmnsquid filter <name> ...", API /v1/instances/<name>/filter).
+  * A list that cannot be downloaded or fails its checks (too few entries,
+    shrinking by half) no longer stops the catalog update: it keeps its
+    last good version (or stays out) and is listed with the reason in
+    "lmnsquid catalog status" and the WebUI; after 7 days it is a warning.
+    Lists no instance uses any more leave the catalog and the download
+    cache.
   * Own lists: own sources (https URL, checked like the packaged ones) and
     own categories with a hand-entered domain list that applies within
     seconds ("lmnsquid catalog own ...", API /v1/catalog/custom).

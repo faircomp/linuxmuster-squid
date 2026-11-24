@@ -199,7 +199,9 @@ acceptance list in `deployment-gpo.md`.
   TLD lists, UT1 archive mapping, the packaged configuration: categories, variants with one
   default, warnings on strict levels, excluded UT1 categories, profiles, licences; only needed
   sources downloaded; streaming build under a memory bound via tracemalloc, `min_entries`, shrink
-  stop per feed, atomic publish keeping one previous, the update run with its fallbacks, lock,
+  per source with fallback to the last good download (the rest is built; problems with "since";
+  a source that never had data is left out and its youth category fails closed; unused sources
+  leave catalog and cache), atomic publish keeping one previous, the update run with its fallbacks, lock,
   status with variants/sources/counts, conditional GET / 304 / cached download, http redirect
   refused), `test_filterdecision.py` (rule order, variants choose the sources, own categories,
   schedules in local time, fail-closed, broken `filter.json`, ignored `exam` keys of an older

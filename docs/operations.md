@@ -335,9 +335,15 @@ journalctl -u linuxmuster-squid-catalog.service         # the nightly runs
   nothing when every source answered "unchanged" and neither the selection nor the configuration
   changed (`"unchanged": true` in the result; it still counts for the age check). Downloads are
   conditional (ETag / If-Modified-Since), UT1 rate-limits, so do not run it more often.
-- **Safety:** a source that cannot be downloaded falls back to its last download; a source with
-  fewer entries than its `min_entries` or a list that shrinks by more than half stops the build
-  and the **active catalog stays** (`status` shows `last_run.state: failed` and the error). The
+- **Safety, per source:** a source that cannot be downloaded or read, has fewer entries than its
+  `min_entries` or would shrink by more than half is built from its **last good download** (or
+  left out if it never had one); every other list is updated as usual. `lmnsquid catalog status`
+  (warnings at the end), `GET /v1/catalog` (`problems`) and the WebUI name such sources with the
+  reason and since when; after 7 days it is a warning. A youth protection category without any
+  list in the catalog refuses requests (fail-closed). Only if no source can be used at all does
+  the run fail and the **active catalog stays** (`last_run.state: failed`).
+- Sources no instance uses any more leave the catalog at the next run, and their downloads leave
+  the cache. The
   previous version stays on disk (`catalog-<time>.sqlite`); rollback by hand:
   `ln -sfn catalog-<older>.sqlite /var/lib/linuxmuster-squid/catalog/current.sqlite`.
 - `status`, `lmnsquid status` and the WebUI warn when the catalog is **older than 7 days**.

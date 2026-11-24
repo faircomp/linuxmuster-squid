@@ -558,10 +558,17 @@ noauth allow line, so categories apply to noauth domains too (ADR-016 amended);
 marked `fail_closed` (the five youth protection categories) is active, every request except
 exceptions and the protected list is refused (block page "Filterkatalog nicht
 verfügbar"); with only other categories the filter opens. A hand-broken `filter.json` also
-refuses. The helper never answers `BH` (squid would skip the deny line). A failed update keeps the
-active catalog: a download error falls back to the previous download, a source below its
-`min_entries` or a feed shrinking by more than half stops the build; `status` reports the age,
-older than 7 days is a warning.
+refuses. The helper never answers `BH` (squid would skip the deny line). **One bad source does not stop the others** (lab retest 2026-11-24: an own source with 0 entries
+failed every run): each source is parsed and checked on its own; one that cannot be downloaded,
+cannot be read, has fewer than `min_entries` or would shrink a feed by more than half is built
+from its **last good download** (kept per source in the cache), or left out if it never had one,
+and the rest of the catalog is rebuilt and activated. A refused download is forgotten, so the
+next run downloads it in full instead of getting a 304. `GET /v1/catalog`, `lmnsquid catalog
+status` and the WebUI list such sources with the reason and since when; after 7 days it is a
+warning (`problems_old`, instance problem `catalog_lists_old`). A youth protection category of
+which no list ever reached the catalog fails closed like a missing catalog. Only when no source
+at all can be used does the run fail and the active catalog stay; `status` reports its age, older
+than 7 days is a warning.
 **SafeSearch** through squid's `hosts_file`, no decryption: Google (187 country domains of
 `google.com/supported_domains`, pinned in the package, `www.`, bare and `images.`), YouTube
 restricted strict/moderate, Bing, DuckDuckGo. The control plane resolves the services' addresses
