@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -229,6 +230,266 @@ def noauth_reload(ctx: typer.Context) -> None:
     """Apply the list without a restart; fails if the instance's image ignores the list."""
     with _get_client() as c:
         _emit(c.post(f"/v1/instances/{ctx.obj}/noauth/reload"))
+
+
+allowlist_app = typer.Typer(
+    help="Per-instance exceptions (ADR-022): a listed domain and its subdomains are let through "
+    "although the instance's blocklist or a filter category names them. Not in exam mode. "
+    "Changes take effect after `reload`.",
+    no_args_is_help=True,
+)
+app.add_typer(allowlist_app, name="allowlist")
+
+
+@allowlist_app.callback()
+def _allowlist(ctx: typer.Context, name: str = typer.Argument(..., help="instance name")) -> None:
+    """Manage the exceptions of one instance: list | add <domain> | remove <domain> | reload."""
+    ctx.obj = name
+
+
+@allowlist_app.command("list")
+def allowlist_list(ctx: typer.Context) -> None:
+    """Show the exceptions."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/allowlist"))
+
+
+@allowlist_app.command("add")
+def allowlist_add(ctx: typer.Context, domain: str) -> None:
+    """Except a domain and all its subdomains (then `reload`)."""
+    with _get_client() as c:
+        _emit(c.post(f"/v1/instances/{ctx.obj}/allowlist", json={"domain": domain}))
+
+
+@allowlist_app.command("remove")
+def allowlist_remove(ctx: typer.Context, domain: str) -> None:
+    """Remove an exception (then `reload`)."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/instances/{ctx.obj}/allowlist/{quote(domain, safe='')}"))
+
+
+@allowlist_app.command("reload")
+def allowlist_reload(ctx: typer.Context) -> None:
+    """Apply the exceptions without a restart; fails if the instance's image ignores them."""
+    with _get_client() as c:
+        _emit(c.post(f"/v1/instances/{ctx.obj}/allowlist/reload"))
+
+
+catalog_app = typer.Typer(
+    help="The host-wide category catalog of the filter (ADR-022): UT1 (CC BY-SA 4.0) and "
+    "HaGeZi (GPL-3.0) lists, downloaded on this host, rebuilt nightly by a systemd timer.",
+    no_args_is_help=True,
+)
+app.add_typer(catalog_app, name="catalog")
+
+
+@catalog_app.command("status")
+def catalog_status() -> None:
+    """Age, size, categories, sources and licences, the last update run and the profiles."""
+    with _get_client() as c:
+        _emit(c.get("/v1/catalog"))
+
+
+@catalog_app.command("update")
+def catalog_update(
+    wait: bool = typer.Option(False, "--wait", help="wait for the build and show its result"),
+) -> None:
+    """Download the sources and build a new catalog (in the background, about a minute)."""
+    with _get_client() as c:
+        resp = c.post("/v1/catalog/update")
+        if not wait or resp.status_code >= 400:
+            _emit(resp)
+            return
+        for _ in range(1800):
+            time.sleep(2)
+            info = c.get("/v1/catalog")
+            if info.status_code >= 400 or not info.json().get("building"):
+                break
+        if info.status_code >= 400:
+            _emit(info)
+        last = info.json().get("last_run", {})
+        typer.echo(json.dumps(last, indent=2, ensure_ascii=False))
+        if last.get("state") != "ok":
+            raise typer.Exit(1)
+
+
+@catalog_app.command("lookup")
+def catalog_lookup(domain: str) -> None:
+    """The categories and sources that list a domain (independent of an instance)."""
+    with _get_client() as c:
+        _emit(c.get("/v1/catalog/lookup", params={"domain": domain}))
+
+
+filter_app = typer.Typer(
+    help="Per-instance filter (ADR-022): categories, schedules, SafeSearch, exam mode, "
+    '"why is X blocked?" and statistics. Changes apply at once to a running instance.',
+    no_args_is_help=True,
+)
+app.add_typer(filter_app, name="filter")
+
+
+@filter_app.callback()
+def _filter(ctx: typer.Context, name: str = typer.Argument(..., help="instance name")) -> None:
+    """Manage the filter of one instance."""
+    ctx.obj = name
+
+
+@filter_app.command("show")
+def filter_show(ctx: typer.Context) -> None:
+    """Show categories, schedules, SafeSearch and the exam mode."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter"))
+
+
+def _put_settings(c: httpx.Client, name: str, settings: dict[str, Any]) -> None:
+    _emit(c.put(f"/v1/instances/{name}/filter", json=settings))
+
+
+def _current(c: httpx.Client, name: str) -> dict[str, Any]:
+    resp = c.get(f"/v1/instances/{name}/filter")
+    if resp.status_code >= 400:
+        _emit(resp)
+    return dict(resp.json()["settings"])
+
+
+@filter_app.command("set")
+def filter_set(
+    ctx: typer.Context,
+    category: list[str] = typer.Option(
+        [], "--category", help="category id (repeat); replaces the active set"
+    ),
+    add: list[str] = typer.Option([], "--add", help="activate a category (repeat)"),
+    remove: list[str] = typer.Option([], "--remove", help="deactivate a category (repeat)"),
+    none: bool = typer.Option(False, "--none", help="deactivate every category"),
+    google: Optional[bool] = typer.Option(None, help="SafeSearch for Google search"),
+    youtube: Optional[str] = typer.Option(
+        None, help="YouTube restricted mode: off|strict|moderate"
+    ),
+    bing: Optional[bool] = typer.Option(None, help="SafeSearch for Bing"),
+    duckduckgo: Optional[bool] = typer.Option(None, help="SafeSearch for DuckDuckGo"),
+) -> None:
+    """Change categories and SafeSearch; only what you pass changes. Ids: `catalog status`."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        cats: list[str] = [] if none else (list(category) or list(settings["categories"]))
+        cats += [x for x in add if x not in cats]
+        cats = [x for x in cats if x not in remove]
+        settings["categories"] = cats
+        settings["schedules"] = {k: v for k, v in settings["schedules"].items() if k in cats}
+        safe = settings["safesearch"]
+        for key, value in (
+            ("google", google),
+            ("youtube", youtube),
+            ("bing", bing),
+            ("duckduckgo", duckduckgo),
+        ):
+            if value is not None:
+                safe[key] = value
+        _put_settings(c, ctx.obj, settings)
+
+
+@filter_app.command("profile")
+def filter_profile(
+    ctx: typer.Context, profile: str = typer.Argument(..., help="students | teachers")
+) -> None:
+    """Apply a profile: its categories and SafeSearch replace the current ones."""
+    with _get_client() as c:
+        catalog = c.get("/v1/catalog")
+        if catalog.status_code >= 400:
+            _emit(catalog)
+        profiles = catalog.json().get("profiles", {})
+        if profile not in profiles:
+            typer.secho(
+                f"unknown profile {profile!r}; known: {', '.join(profiles)}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(1)
+        chosen = profiles[profile]
+        _put_settings(
+            c,
+            ctx.obj,
+            {
+                "categories": chosen["categories"],
+                "schedules": {},
+                "safesearch": chosen.get("safesearch", {}),
+            },
+        )
+
+
+@filter_app.command("schedule")
+def filter_schedule(
+    ctx: typer.Context,
+    category: str,
+    days: str = typer.Option(..., help="e.g. mo,tu,we,th,fr"),
+    start: str = typer.Option(..., "--from", help="HH:MM"),
+    end: str = typer.Option(..., "--to", help="HH:MM"),
+    replace: bool = typer.Option(False, help="replace the category's windows instead of adding"),
+) -> None:
+    """Block an active category only inside time windows (local time of the proxy host)."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        window = {
+            "days": [d.strip() for d in days.split(",") if d.strip()],
+            "start": start,
+            "end": end,
+        }
+        windows = [] if replace else list(settings["schedules"].get(category, []))
+        settings["schedules"][category] = [*windows, window]
+        _put_settings(c, ctx.obj, settings)
+
+
+@filter_app.command("unschedule")
+def filter_unschedule(ctx: typer.Context, category: str) -> None:
+    """Block the category all the time again (drop its windows)."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        settings["schedules"].pop(category, None)
+        _put_settings(c, ctx.obj, settings)
+
+
+@filter_app.command("exam-start")
+def filter_exam_start(
+    ctx: typer.Context,
+    minutes: int = typer.Option(..., help="duration; the exam mode ends by itself"),
+    allow: list[str] = typer.Option([], "--allow", help="reachable domain (repeat)"),
+    school_server: bool = typer.Option(
+        True, help="also allow the school's AD domain (the realm in lower case)"
+    ),
+) -> None:
+    """Exam mode: only the allowed domains, at once, until the time is up. Domains without
+    proxy login (noauth) are NOT reachable in exam mode."""
+    with _get_client() as c:
+        domains = list(allow)
+        if school_server:
+            inst = c.get(f"/v1/instances/{ctx.obj}")
+            if inst.status_code >= 400:
+                _emit(inst)
+            domains.append(str(inst.json()["realm"]).lower())
+        _emit(
+            c.post(f"/v1/instances/{ctx.obj}/exam", json={"minutes": minutes, "allowed": domains})
+        )
+
+
+@filter_app.command("exam-stop")
+def filter_exam_stop(ctx: typer.Context) -> None:
+    """End the exam mode now."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/instances/{ctx.obj}/exam"))
+
+
+@filter_app.command("lookup")
+def filter_lookup(ctx: typer.Context, domain: str) -> None:
+    """Why is a domain blocked (or not) for this instance: rule, category, list entry, source."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter/lookup", params={"domain": domain}))
+
+
+@filter_app.command("stats")
+def filter_stats(ctx: typer.Context, days: int = typer.Option(30)) -> None:
+    """Filtered requests per day and category (no users, no addresses)."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter/stats", params={"days": days}))
 
 
 @app.command()

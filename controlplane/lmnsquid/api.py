@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
+import sys
+import time
 from importlib.metadata import version as dist_version
 from typing import Any
 
@@ -15,9 +18,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from . import catalog as catalog_mod
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
 from .docker_service import DockerService, KeytabMissing, keytab_problem
+from .filters import ExamStart, FilterSettings, FilterStore, allowed_list, explain, parse_stats
+from .filters import summary as filter_summary
+from .blocklist import normalize_domain
 from .models import (
     DEFAULT_IMAGE,
     BlocklistEntry,
@@ -39,6 +46,19 @@ audit = logging.getLogger("lmnsquid.audit")
 _NAME_PARAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{1,62}$")
 
 
+def spawn_catalog_update() -> None:
+    """Start ``lmnsquid-catalog update`` detached (it takes about a minute, ADR-022).
+
+    The build takes its own lock and writes its result to ``status.json`` of the cache
+    directory, which ``GET /v1/catalog`` reports; its output goes to the journal.
+    """
+    subprocess.Popen(
+        [sys.executable, "-m", "lmnsquid.catalog", "update"],
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def create_app(
     settings: Settings,
     store: Store,
@@ -50,7 +70,12 @@ def create_app(
     verify = make_verify_token(settings)
     blocklist = Blocklist(settings.blocklists_dir)
     noauth = noauth_list(settings.blocklists_dir)
+    allowed = allowed_list(settings.blocklists_dir)
+    filters = FilterStore(settings.blocklists_dir, settings.filter_timezone)
+    catalog_paths = catalog_mod.paths_from_settings(settings)
     app = FastAPI(title="linuxmuster-squid control plane")
+    # Replaceable in tests: starts the catalog build in the background.
+    app.state.spawn_catalog_update = spawn_catalog_update
 
     @app.exception_handler(DockerException)
     async def _docker_unreachable(_request: Request, exc: DockerException) -> JSONResponse:
@@ -94,17 +119,73 @@ def create_app(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
             ) from exc
 
-    def _status(inst: Instance) -> dict[str, Any]:
+    def _catalog_config() -> catalog_mod.Config:
+        try:
+            return catalog_mod.load_config(settings.catalog_config)
+        except (catalog_mod.CatalogError, OSError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"catalog configuration unusable ({settings.catalog_config}): {exc}",
+            ) from exc
+
+    def _catalog_brief() -> dict[str, Any]:
+        info = catalog_mod.status(catalog_paths)
+        return {"available": info["available"], "old": info.get("old", False)}
+
+    def _status(inst: Instance, catalog_brief: dict[str, Any] | None = None) -> dict[str, Any]:
         """Container state plus what keeps the definition from running (additive fields).
 
         ``problem`` is ``"keytab"`` (with ``problem_detail``) when the keytab is not a usable
-        file in secrets_dir, else ``None``.
+        file in secrets_dir, else ``None``. ``filter`` summarises the category filter.
         """
         result = docker.status(inst.name)
         problem = keytab_problem(docker.secrets_dir, inst.keytab_secret)
         result["problem"] = "keytab" if problem else None
         result["problem_detail"] = problem
+        result["filter"] = filter_summary(
+            filters.read(inst.name), catalog_brief or _catalog_brief(), time.time()
+        )
         return result
+
+    def _apply_filter(name: str) -> dict[str, Any]:
+        """Make the running squid use the written filter files now (reconfigure, which also
+        empties squid's cache of helper answers, measured with squid 6.14)."""
+        catalog_mod.write_protected(catalog_paths.catalog_dir, settings.protected_file)
+        try:
+            if not docker.filter_active(name):
+                return {
+                    "applied": False,
+                    "reason": "image",
+                    "detail": f"the data-plane image of {name!r} has no category filter yet; "
+                    "the settings are stored and take effect once the instance runs an image "
+                    "with it (lmnsquid update)",
+                }
+            result = docker.reload(name)
+        except LookupError as exc:
+            return {
+                "applied": False,
+                "reason": "not_running",
+                "detail": f"{exc}; the settings take effect when it starts",
+            }
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+            ) from exc
+        return {"applied": True, "notices": result.get("notices", [])}
+
+    def _filter_view(name: str) -> dict[str, Any]:
+        data = filters.read(name)
+        now = time.time()
+        exam = (data or {}).get("exam") or None
+        return {
+            "name": name,
+            "configured": data is not None,
+            "broken": bool(data and data.get("broken")),
+            "settings": filters.settings(name).model_dump(),
+            "exam": None if not exam else {**exam, "active": float(exam.get("until", 0)) > now},
+            "timezone": (data or {}).get("timezone") or filters.timezone,
+            "summary": filter_summary(data, _catalog_brief(), now),
+        }
 
     def _ensure(inst: Instance) -> dict[str, Any]:
         """Create (or re-create) the container of a stored definition, health-gated."""
@@ -167,7 +248,8 @@ def create_app(
     @app.get("/v1/status", dependencies=auth)
     def all_status() -> list[dict[str, Any]]:
         """Container state of every stored instance in one call (overview of the WebUI plugin)."""
-        return [_status(inst) for inst in store.list()]
+        brief = _catalog_brief()
+        return [_status(inst, brief) for inst in store.list()]
 
     @app.get("/v1/schema", dependencies=auth)
     async def schema() -> dict[str, Any]:
@@ -178,7 +260,43 @@ def create_app(
         return {
             "instance": Instance.model_json_schema(),
             "instance_patch": InstancePatch.model_json_schema(),
+            "filter_settings": FilterSettings.model_json_schema(),
+            "exam_start": ExamStart.model_json_schema(),
         }
+
+    # ------------------------------------------------- category catalog (ADR-022)
+    @app.get("/v1/catalog", dependencies=auth)
+    def get_catalog() -> dict[str, Any]:
+        """Catalog state (age, sizes, last run), categories with groups, sources, licences,
+        and the profiles."""
+        return catalog_mod.status(catalog_paths, _catalog_config())
+
+    @app.post("/v1/catalog/update", dependencies=auth, status_code=status.HTTP_202_ACCEPTED)
+    def update_catalog() -> dict[str, Any]:
+        """Start a catalog build in the background; ``GET /v1/catalog`` shows its result."""
+        if catalog_mod.is_building(catalog_paths.cache_dir):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="a catalog build is already running"
+            )
+        audit.info("catalog update started")
+        app.state.spawn_catalog_update()
+        return {"started": True}
+
+    @app.get("/v1/catalog/lookup", dependencies=auth)
+    def catalog_lookup(domain: str) -> dict[str, Any]:
+        """The categories and sources that list ``domain`` (or a parent of it)."""
+        config = _catalog_config()
+        labels = {c["id"]: c["label"] for c in config.categories}
+        host = _domain_param(domain)
+        result = explain(
+            host,
+            None,
+            filters.lists.root / "-none-",
+            catalog_paths.catalog_dir,
+            labels,
+            time.time(),
+        )
+        return {k: result[k] for k in ("host", "listed_in", "sources")}
 
     # ---------------------------------------------------- write-only secrets (ADR-020)
     @app.put(
@@ -385,6 +503,155 @@ def create_app(
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
             ) from exc
+
+    # ------------------------------------------- category filter per instance (ADR-022)
+    def _domain_param(domain: str) -> str:
+        try:
+            return normalize_domain(domain)[1:]
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            ) from exc
+
+    @app.get("/v1/instances/{name}/filter", dependencies=auth)
+    def get_filter(name: str) -> dict[str, Any]:
+        _require(name)
+        return _filter_view(name)
+
+    @app.put("/v1/instances/{name}/filter", dependencies=auth)
+    def put_filter(name: str, body: FilterSettings) -> dict[str, Any]:
+        """Set categories, schedules and SafeSearch; applied at once to a running instance."""
+        _require(name)
+        config = _catalog_config()
+        unknown = [c for c in body.categories if c not in config.category_ids]
+        if unknown:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"unknown categories: {', '.join(unknown)}",
+            )
+        filters.write(name, body, config.fail_closed)
+        audit.info(
+            "filter set name=%s categories=%s safesearch=%s",
+            name,
+            ",".join(body.categories) or "-",
+            body.safesearch.model_dump(),
+        )
+        return {**_filter_view(name), **_apply_filter(name)}
+
+    @app.post("/v1/instances/{name}/exam", dependencies=auth)
+    def start_exam(name: str, body: ExamStart) -> dict[str, Any]:
+        """Exam mode: only ``allowed`` (and their subdomains) until ``minutes`` from now.
+
+        Refused (409, nothing stored) unless the instance runs an image with the filter: an
+        exam mode that silently does nothing must not exist.
+        """
+        _require(name)
+        try:
+            if not docker.filter_active(name):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"the data-plane image of {name!r} has no exam mode yet "
+                    "(lmnsquid update)",
+                )
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+            ) from exc
+        until = time.time() + body.minutes * 60
+        filters.set_exam(
+            name, _catalog_config().fail_closed, {"until": until, "allowed": body.allowed}
+        )
+        audit.info(
+            "exam start name=%s minutes=%d allowed=%s", name, body.minutes, ",".join(body.allowed)
+        )
+        return {**_filter_view(name), **_apply_filter(name)}
+
+    @app.delete("/v1/instances/{name}/exam", dependencies=auth)
+    def stop_exam(name: str) -> dict[str, Any]:
+        _require(name)
+        if filters.read(name) is None:
+            return {**_filter_view(name), "applied": True}
+        filters.set_exam(name, _catalog_config().fail_closed, None)
+        audit.info("exam stop name=%s", name)
+        return {**_filter_view(name), **_apply_filter(name)}
+
+    @app.get("/v1/instances/{name}/filter/lookup", dependencies=auth)
+    def filter_lookup(name: str, domain: str) -> dict[str, Any]:
+        """Why ``domain`` is or is not blocked for this instance ("Warum ist X gesperrt?")."""
+        _require(name)
+        host = _domain_param(domain)
+        labels = {c["id"]: c["label"] for c in _catalog_config().categories}
+        return explain(
+            host,
+            filters.read(name),
+            filters.lists.dir_for(name),
+            catalog_paths.catalog_dir,
+            labels,
+            time.time(),
+        )
+
+    @app.get("/v1/instances/{name}/filter/stats", dependencies=auth)
+    def filter_stats(name: str, days: int = 30) -> dict[str, Any]:
+        """Filtered requests per day and category, without users or addresses."""
+        _require(name)
+        if not 1 <= days <= 3650:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="days must be between 1 and 3650",
+            )
+        try:
+            text = docker.filter_stats(name)
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+            ) from exc
+        return {"name": name, **parse_stats(text, days, time.time())}
+
+    # ---------------------------------------------- exceptions (allowed.domains)
+    @app.get("/v1/instances/{name}/allowlist", dependencies=auth)
+    async def get_allowlist(name: str) -> dict[str, Any]:
+        _require(name)
+        return {"name": name, "domains": allowed.read(name)}
+
+    @app.post("/v1/instances/{name}/allowlist", dependencies=auth)
+    async def add_allowed_domain(name: str, entry: BlocklistEntry) -> dict[str, Any]:
+        """Except ``entry.domain`` and its subdomains from blocklist and categories (after
+        ``reload``); not from the exam mode."""
+        _require(name)
+        domains = allowed.add(name, entry.domain)
+        audit.info("allowlist add name=%s domain=%s", name, entry.domain)
+        return {"name": name, "domains": domains}
+
+    @app.delete("/v1/instances/{name}/allowlist/{domain}", dependencies=auth)
+    async def remove_allowed_domain(name: str, domain: str) -> dict[str, Any]:
+        _require(name)
+        try:
+            domains = allowed.remove(name, domain)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            ) from exc
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"{domain!r} is not on the exception list of {name!r}",
+            ) from exc
+        audit.info("allowlist remove name=%s domain=%s", name, domain)
+        return {"name": name, "domains": domains}
+
+    @app.post("/v1/instances/{name}/allowlist/reload", dependencies=auth)
+    def reload_allowlist(name: str) -> dict[str, Any]:
+        """Apply the exceptions now; 409 when the image does not know them."""
+        _require(name)
+        audit.info("allowlist reload name=%s", name)
+        result = _apply_filter(name)
+        if not result["applied"]:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=result["detail"])
+        return {"name": name, "reloaded": True, "notices": result["notices"]}
 
     # ----------------------------------------------------------- lifecycle ops
     # start/restart of an instance WITHOUT a container (never created, its creation failed, e.g.

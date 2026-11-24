@@ -315,6 +315,11 @@ def control_plane(tmp_path: Path, token: str) -> Iterator[dict[str, Any]]:
         instances_dir=str(tmp_path / "instances"),
         secrets_dir=str(tmp_path / "secrets"),
         blocklists_dir=str(tmp_path / "blocklists"),
+        catalog_dir=str(tmp_path / "catalog"),
+        catalog_cache_dir=str(tmp_path / "catalog-cache"),
+        catalog_config=str(tmp_path / "catalog.yml"),
+        protected_file=str(tmp_path / "protected.domains"),
+        filter_timezone="Europe/Berlin",
     )
     store = Store(settings.instances_dir)
     docker = cp.FakeDockerService(

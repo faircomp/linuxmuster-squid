@@ -191,3 +191,69 @@ def test_cli_edit_and_version(patch_client: None, instance_data: dict[str, Any])
 
     v = runner.invoke(cli.app, ["version"])
     assert v.exit_code == 0 and "version" in v.output
+
+
+def test_cli_filter_catalog_and_allowlist(
+    patch_client: None,
+    client: Any,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Any,
+) -> None:
+    import json as _json
+    from pathlib import Path
+
+    client.post("/v1/instances", json=instance_data, headers=auth_headers)
+    name = "default-school-teachers"
+    r = runner.invoke(cli.app, ["filter", name, "profile", "students"])
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert "porn" in data["categories"] and data["safesearch"]["youtube"] == "strict"
+    r = runner.invoke(
+        cli.app,
+        ["filter", name, "set", "--add", "games", "--remove", "dating", "--youtube", "moderate"],
+    )
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert "games" in data["categories"] and "dating" not in data["categories"]
+    assert data["safesearch"]["youtube"] == "moderate" and data["safesearch"]["google"] is True
+    r = runner.invoke(
+        cli.app,
+        [
+            "filter",
+            name,
+            "schedule",
+            "games",
+            "--days",
+            "mo,tu",
+            "--from",
+            "08:00",
+            "--to",
+            "13:00",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert data["schedules"]["games"][0]["start"] == "08:00"
+    assert runner.invoke(cli.app, ["filter", name, "unschedule", "games"]).exit_code == 0
+    r = runner.invoke(
+        cli.app, ["filter", name, "exam-start", "--minutes", "30", "--allow", "moodle.example.org"]
+    )
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert data["exam"]["allowed"] == ["example.lan", "moodle.example.org"]  # + the realm
+    assert runner.invoke(cli.app, ["filter", name, "exam-stop"]).exit_code == 0
+    assert runner.invoke(cli.app, ["filter", name, "profile", "nope"]).exit_code == 1
+    assert runner.invoke(cli.app, ["filter", name, "set", "--add", "nope"]).exit_code == 1
+    assert runner.invoke(cli.app, ["filter", name, "set", "--none"]).exit_code == 0
+    r = runner.invoke(cli.app, ["filter", name, "lookup", "example.org"])
+    assert r.exit_code == 0 and '"rule": "none"' in r.output
+    assert runner.invoke(cli.app, ["filter", name, "show"]).exit_code == 0
+    assert runner.invoke(cli.app, ["filter", name, "stats"]).exit_code == 0
+    assert runner.invoke(cli.app, ["allowlist", name, "add", "wiki.example"]).exit_code == 0
+    assert ".wiki.example" in runner.invoke(cli.app, ["allowlist", name, "list"]).output
+    assert runner.invoke(cli.app, ["allowlist", name, "reload"]).exit_code == 0
+    assert runner.invoke(cli.app, ["allowlist", name, "remove", "wiki.example"]).exit_code == 0
+    r = runner.invoke(cli.app, ["catalog", "status"])
+    assert r.exit_code == 0 and '"available": false' in r.output
+    assert runner.invoke(cli.app, ["catalog", "lookup", "a.example"]).exit_code == 0

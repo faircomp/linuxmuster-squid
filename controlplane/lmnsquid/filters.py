@@ -1,0 +1,450 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Filter settings of one instance: categories, schedules, SafeSearch, exceptions, exam mode.
+
+Everything lives in the instance's list directory (``<blocklists_dir>/<name>/``, mounted
+read-only at ``/etc/squid/lists``, ADR-014), so no container spec changes for it:
+
+* ``filter.json``: what the helper reads (``lmnsquid.filterdecision``), written atomically by
+  this module only. No file = the instance has no filter (the state of every instance after
+  the upgrade: nothing changes until an admin sets categories).
+* ``allowed.domains``: the admin's exceptions, managed like the blocklist.
+* ``safesearch.hosts``: ``<address> <name>`` lines for squid's ``hosts_file``; the addresses of
+  the SafeSearch services are resolved here, at every change and every container (re)creation;
+  a failed lookup keeps the last known address.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import tempfile
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, field_validator, model_validator
+
+from . import catalog as catalog_mod
+from . import filterdecision as fd
+from .blocklist import Blocklist, normalize_domain
+
+FILTER_FILE = "filter.json"
+ALLOWED_FILE = "allowed.domains"
+SAFESEARCH_FILE = "safesearch.hosts"
+EXAM_MAX_MINUTES = 12 * 60
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$|^24:00$")
+
+# The documented SafeSearch services (work/linuxmuster-squid/recherche-filterlisten.md, 3.1).
+GOOGLE_VIP = "forcesafesearch.google.com"
+YOUTUBE_VIP = {"strict": "restrict.youtube.com", "moderate": "restrictmoderate.youtube.com"}
+YOUTUBE_HOSTS = (
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtubei.googleapis.com",
+    "youtube.googleapis.com",
+    "www.youtube-nocookie.com",
+)
+BING_VIP = "strict.bing.com"
+BING_HOSTS = ("www.bing.com", "bing.com")
+DDG_VIP = "safe.duckduckgo.com"
+DDG_HOSTS = ("duckduckgo.com", "www.duckduckgo.com")
+# Last resort when neither a lookup nor an earlier one gave an address (Google's documented
+# example address); Bing and DuckDuckGo document no fixed address, so they get none.
+FALLBACK = {
+    GOOGLE_VIP: "216.239.38.120",
+    "restrict.youtube.com": "216.239.38.120",
+    "restrictmoderate.youtube.com": "216.239.38.119",
+}
+
+
+def allowed_list(root: str) -> Blocklist:
+    """The exceptions of the instances under ``root`` (same format as the blocklist)."""
+    return Blocklist(root, ALLOWED_FILE, normalize_domain)
+
+
+def google_domains() -> list[str]:
+    text = (catalog_mod.DATA_DIR / "google-domains.txt").read_text(encoding="utf-8")
+    return [line.strip() for line in text.splitlines() if line.strip() and line[0] != "#"]
+
+
+def host_timezone() -> str:
+    """The proxy host's zone name (schedules are local school time)."""
+    try:
+        name = Path("/etc/timezone").read_text(encoding="utf-8").strip()
+        if name:
+            return name
+    except OSError:
+        pass
+    try:
+        target = os.readlink("/etc/localtime")
+        if "zoneinfo/" in target:
+            return target.split("zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    return "UTC"
+
+
+# ------------------------------------------------------------------------------- models
+class Window(BaseModel):
+    """A time window of a schedule: the category blocks only inside it (local time)."""
+
+    days: list[Literal["mo", "tu", "we", "th", "fr", "sa", "su"]]
+    start: str
+    end: str
+
+    @field_validator("days")
+    @classmethod
+    def _v_days(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("at least one day")
+        return [d for d in fd.DAYS if d in v]
+
+    @field_validator("start", "end")
+    @classmethod
+    def _v_time(cls, v: str) -> str:
+        if not _TIME_RE.match(v):
+            raise ValueError("time as HH:MM")
+        return v
+
+    @model_validator(mode="after")
+    def _v_order(self) -> "Window":
+        if fd._minutes(self.start) >= fd._minutes(self.end):
+            raise ValueError("start must be before end")
+        return self
+
+
+class SafeSearch(BaseModel):
+    google: bool = False
+    youtube: Literal["off", "strict", "moderate"] = "off"
+    bing: bool = False
+    duckduckgo: bool = False
+
+    @property
+    def on(self) -> bool:
+        return self.google or self.youtube != "off" or self.bing or self.duckduckgo
+
+
+class FilterSettings(BaseModel):
+    """Body of ``PUT /v1/instances/{name}/filter`` (the exam mode has its own endpoint)."""
+
+    categories: list[str] = []
+    schedules: dict[str, list[Window]] = {}
+    safesearch: SafeSearch = SafeSearch()
+
+    @model_validator(mode="after")
+    def _v_schedules(self) -> "FilterSettings":
+        self.categories = list(dict.fromkeys(self.categories))
+        for category, windows in self.schedules.items():
+            if category not in self.categories:
+                raise ValueError(f"schedule for {category!r}, which is not an active category")
+            if len(windows) > 20:
+                raise ValueError("at most 20 windows per category")
+        self.schedules = {k: v for k, v in self.schedules.items() if v}
+        return self
+
+
+class ExamStart(BaseModel):
+    """Body of ``POST /v1/instances/{name}/exam``: only ``allowed`` is reachable until the end."""
+
+    minutes: int
+    allowed: list[str] = []
+
+    @field_validator("minutes")
+    @classmethod
+    def _v_minutes(cls, v: int) -> int:
+        if not 1 <= v <= EXAM_MAX_MINUTES:
+            raise ValueError(f"minutes must be between 1 and {EXAM_MAX_MINUTES}")
+        return v
+
+    @field_validator("allowed")
+    @classmethod
+    def _v_allowed(cls, v: list[str]) -> list[str]:
+        if len(v) > 200:
+            raise ValueError("at most 200 domains")
+        return sorted({normalize_domain(d)[1:] for d in v})
+
+
+# ------------------------------------------------------------------------------- store
+Resolver = Callable[[str], str | None]
+
+
+def resolve_ipv4(name: str) -> str | None:
+    try:
+        infos = socket.getaddrinfo(name, 443, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    return str(infos[0][4][0]) if infos else None
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    fd_, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd_, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+class FilterStore:
+    """Read and write the filter files of the instances under ``root``."""
+
+    def __init__(
+        self,
+        root: str,
+        timezone: str | None = None,
+        resolver: Resolver = resolve_ipv4,
+    ) -> None:
+        self.lists = Blocklist(root)  # for dir_for/ensure (name check, modes)
+        self.allowed = allowed_list(root)
+        self.timezone = timezone or host_timezone()
+        self.resolver = resolver
+
+    def path(self, name: str) -> Path:
+        return self.lists.dir_for(name) / FILTER_FILE
+
+    def read(self, name: str) -> dict[str, Any] | None:
+        try:
+            data = json.loads(self.path(name).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return {"broken": True}
+        return data if isinstance(data, dict) else {"broken": True}
+
+    def settings(self, name: str) -> FilterSettings:
+        data = self.read(name) or {}
+        if data.get("broken"):
+            return FilterSettings()
+        return FilterSettings.model_validate(
+            {k: data.get(k) for k in ("categories", "schedules", "safesearch") if k in data}
+        )
+
+    def write(
+        self,
+        name: str,
+        settings: FilterSettings,
+        fail_closed: set[str],
+        exam: dict[str, Any] | None | Literal["keep"] = "keep",
+    ) -> dict[str, Any]:
+        """Write ``filter.json`` and ``safesearch.hosts``; return what was written."""
+        self.lists.ensure(name)
+        previous = self.read(name) or {}
+        if exam == "keep":
+            exam = previous.get("exam") if not previous.get("broken") else None
+        if exam and float(exam.get("until", 0)) <= time.time():
+            exam = None  # an expired exam is cleared on the next write
+        resolved, hosts = self.safesearch_hosts(settings.safesearch, previous.get("resolved"))
+        data = {
+            "format": fd.FORMAT,
+            "categories": settings.categories,
+            "schedules": {k: [w.model_dump() for w in v] for k, v in settings.schedules.items()},
+            "safesearch": settings.safesearch.model_dump(),
+            "fail_closed": sorted(fail_closed & set(settings.categories)),
+            "timezone": self.timezone,
+            "exam": exam,
+            "resolved": resolved,
+            "updated": time.time(),
+        }
+        directory = self.lists.dir_for(name)
+        _atomic_write(directory / SAFESEARCH_FILE, hosts)
+        _atomic_write(directory / FILTER_FILE, json.dumps(data, indent=1) + "\n")
+        return data
+
+    def refresh_safesearch(self, name: str) -> bool:
+        """Resolve the SafeSearch addresses again (container (re)creation); True if changed."""
+        data = self.read(name)
+        if not data or data.get("broken"):
+            return False
+        safesearch = SafeSearch.model_validate(data.get("safesearch") or {})
+        if not safesearch.on:
+            return False
+        resolved, hosts = self.safesearch_hosts(safesearch, data.get("resolved"))
+        target = self.lists.dir_for(name) / SAFESEARCH_FILE
+        try:
+            unchanged = target.read_text(encoding="utf-8") == hosts
+        except OSError:
+            unchanged = False
+        if unchanged:
+            return False
+        data["resolved"] = resolved
+        _atomic_write(target, hosts)
+        _atomic_write(self.path(name), json.dumps(data, indent=1) + "\n")
+        return True
+
+    def safesearch_hosts(
+        self, safesearch: SafeSearch, known: dict[str, str] | None
+    ) -> tuple[dict[str, str], str]:
+        """(resolved VIP addresses, content of safesearch.hosts) for ``safesearch``."""
+        known = dict(known or {})
+        resolved: dict[str, str] = {}
+
+        def address(vip: str) -> str | None:
+            found = self.resolver(vip) or known.get(vip) or FALLBACK.get(vip)
+            if found:
+                resolved[vip] = found
+            return found
+
+        lines: list[str] = []
+        if safesearch.google:
+            ip = address(GOOGLE_VIP)
+            if ip:
+                for domain in google_domains():
+                    lines += [f"{ip} {domain}", f"{ip} www.{domain}", f"{ip} images.{domain}"]
+        if safesearch.youtube != "off":
+            ip = address(YOUTUBE_VIP[safesearch.youtube])
+            if ip:
+                lines += [f"{ip} {host}" for host in YOUTUBE_HOSTS]
+        for on, vip, hosts in (
+            (safesearch.bing, BING_VIP, BING_HOSTS),
+            (safesearch.duckduckgo, DDG_VIP, DDG_HOSTS),
+        ):
+            if on:
+                ip = address(vip)
+                if ip:
+                    lines += [f"{ip} {host}" for host in hosts]
+        # One address per name in squid's hosts_file: a later line would replace an earlier one.
+        seen: set[str] = set()
+        unique: list[str] = []
+        for line in lines:
+            host = line.split()[1]
+            if host not in seen:
+                seen.add(host)
+                unique.append(line)
+        return resolved, "".join(f"{line}\n" for line in unique)
+
+    def set_exam(
+        self, name: str, fail_closed: set[str], exam: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        return self.write(name, self.settings(name), fail_closed, exam)
+
+
+# ------------------------------------------------------------------------------- views
+def summary(
+    data: dict[str, Any] | None, catalog_info: dict[str, Any], now: float
+) -> dict[str, Any]:
+    """The per-instance filter state for status lists (additive fields of /v1/status)."""
+    if data is None:
+        return {"configured": False, "categories": 0, "exam_until": None, "problem": None}
+    if data.get("broken"):
+        return {"configured": True, "categories": 0, "exam_until": None, "problem": "broken"}
+    exam = data.get("exam") or {}
+    until = float(exam["until"]) if exam.get("until") and float(exam["until"]) > now else None
+    problem = None
+    if data.get("categories"):
+        if not catalog_info.get("available"):
+            problem = (
+                "catalog_missing_fail_closed" if data.get("fail_closed") else "catalog_missing"
+            )
+        elif catalog_info.get("old"):
+            problem = "catalog_old"
+    return {
+        "configured": True,
+        "categories": len(data.get("categories") or []),
+        "safesearch": (data.get("safesearch") or {}),
+        "exam_until": until,
+        "problem": problem,
+    }
+
+
+def explain(
+    host: str,
+    data: dict[str, Any] | None,
+    directory: Path,
+    catalog_dir: Path,
+    labels: dict[str, str],
+    now: float,
+) -> dict[str, Any]:
+    """Why ``host`` is (not) blocked for the instance whose list directory is ``directory``."""
+    name = fd.host_of(host)
+    blocked_own = fd.listed(name, fd.read_domains(str(directory / "blocked.domains")))
+    noauth = fd.listed(name, fd.read_domains(str(directory / "noauth.domains")))
+    allowed = fd.read_domains(str(directory / ALLOWED_FILE))
+    if data is None:
+        policy = fd.Policy(allowed=allowed)
+    elif data.get("broken"):
+        policy = fd.Policy(allowed=allowed, broken="filter.json unreadable")
+    else:
+        policy = fd.Policy.from_dict(data, allowed)
+    current = catalog_dir / catalog_mod.CURRENT
+    cat: fd.Catalog | None = None
+    error = ""
+    try:
+        cat = fd.Catalog(str(current))
+    except Exception as exc:  # noqa: BLE001 - reported as "catalog unavailable"
+        error = "no catalog" if not current.exists() else str(exc)
+    fd.PROTECTED_FILE = str(catalog_dir / "protected.domains")
+    try:
+        verdict = fd.decide(name, policy, cat, now, error)
+        listed_in: list[dict[str, Any]] = []
+        if cat is not None:
+            cmask, smask, hits = cat.lookup(name)
+            listed_in = [
+                {
+                    "category": cid,
+                    "label": labels.get(cid, cid),
+                    "active": cid in policy.categories,
+                    "entries": sorted(n for n, c in hits.items() if c & (1 << bit)),
+                }
+                for cid, bit in cat.bits.items()
+                if cmask & (1 << bit)
+            ]
+            sources = [
+                {"id": sid, "name": sname, "license": lic}
+                for bit, (sid, sname, lic) in cat.sources.items()
+                if smask & (1 << bit)
+            ]
+        else:
+            sources = []
+    finally:
+        if cat is not None:
+            cat.close()
+    blocked = bool(blocked_own and verdict.decision != fd.EXCEPTION) or verdict.blocked
+    if blocked_own and verdict.decision == fd.EXCEPTION:
+        rule = "exception"  # an exception beats the own blocklist (squid.conf)
+    elif verdict.blocked:
+        rule = verdict.decision
+    elif blocked_own:
+        rule = "blocklist"
+    else:
+        rule = verdict.decision
+    return {
+        "host": name,
+        "blocked": blocked,
+        "rule": rule,
+        "category": verdict.category,
+        "category_label": labels.get(verdict.category or "", verdict.category),
+        "entry": verdict.entry or blocked_own,
+        "detail": verdict.detail,
+        "own_blocklist": blocked_own,
+        "noauth": noauth,
+        "listed_in": listed_in,
+        "sources": sources,
+        "exam_active": policy.exam_active(now),
+        "active_categories": policy.active_categories(now),
+    }
+
+
+def parse_stats(text: str, days: int, now: float) -> dict[str, Any]:
+    """``<YYYY-MM-DD> <category> <count>`` lines -> per day and in total, newest day first."""
+    first = time.strftime("%Y-%m-%d", time.localtime(now - (days - 1) * 86400))
+    per_day: dict[str, dict[str, int]] = {}
+    total: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) != 3 or not parts[2].isdigit() or parts[0] < first:
+            continue
+        day, category, count = parts[0], parts[1], int(parts[2])
+        per_day.setdefault(day, {})[category] = per_day.get(day, {}).get(category, 0) + count
+        total[category] = total.get(category, 0) + count
+    return {
+        "days": [{"date": d, "categories": per_day[d]} for d in sorted(per_day, reverse=True)],
+        "total": total,
+    }

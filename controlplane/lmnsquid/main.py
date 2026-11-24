@@ -60,6 +60,8 @@ def main() -> None:
         settings.log_max_size,
         settings.log_max_file,
         settings.blocklists_dir,
+        catalog_dir=settings.catalog_dir,
+        filter_timezone=settings.filter_timezone,
     )
     reconciler = Reconciler(store, docker)
     updater = Updater(store, docker, reconciler)
