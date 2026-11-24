@@ -702,3 +702,297 @@ msgstr "Ohne diese Option enthält die Keytab auch den bisherigen Schlüssel, da
 
 msgid "Optional: the keytab, new instances and disabling the service account use it."
 msgstr "Optional: Keytab, neue Instanzen und das Deaktivieren des Dienstkontos verwenden ihn."
+
+msgid "A domain listed here and its subdomains are reachable although the blocklist or a filter category names them. Not during the exam mode."
+msgstr "Eine hier eingetragene Domain und ihre Subdomains sind erreichbar, auch wenn die Sperrliste oder eine Filterkategorie sie nennt. Nicht im Prüfungsmodus."
+
+msgid "Applied to every chosen instance."
+msgstr "Auf alle gewählten Instanzen angewendet."
+
+msgid "Apply"
+msgstr "Anwenden"
+
+msgid "Apply a profile:"
+msgstr "Vorlage anwenden:"
+
+msgid "Apply the filter to other instances"
+msgstr "Filter auf weitere Instanzen anwenden"
+
+msgid "Apply to other instances"
+msgstr "Auf weitere Instanzen anwenden"
+
+msgid "Bing"
+msgstr "Bing"
+
+msgid "Block only at these times"
+msgstr "Nur zu diesen Zeiten sperren"
+
+msgid "Catalog"
+msgstr "Katalog"
+
+msgid "Catalog update started; it takes about a minute. Reload the catalog state afterwards."
+msgstr "Katalog-Aktualisierung gestartet; sie dauert etwa eine Minute. Danach den Katalogstatus neu laden."
+
+msgid "Categories:"
+msgstr "Kategorien:"
+
+msgid "Changed: save to apply"
+msgstr "Geändert: zum Übernehmen speichern"
+
+msgid "Check"
+msgstr "Prüfen"
+
+msgid "Choose every instance with this role"
+msgstr "Alle Instanzen mit dieser Rolle wählen"
+
+msgid "DuckDuckGo"
+msgstr "DuckDuckGo"
+
+msgid "Duration (minutes)"
+msgstr "Dauer (Minuten)"
+
+msgid "End exam mode now"
+msgstr "Prüfungsmodus jetzt beenden"
+
+msgid "Exam mode"
+msgstr "Prüfungsmodus"
+
+msgid "Exam mode active until"
+msgstr "Prüfungsmodus aktiv bis"
+
+msgid "Exam mode ended."
+msgstr "Prüfungsmodus beendet."
+
+msgid "Exam mode is active."
+msgstr "Prüfungsmodus ist aktiv."
+
+msgid "Exceptions"
+msgstr "Ausnahmen"
+
+msgid "Exceptions: tab \"Exceptions\". Block page for HTTP only; HTTPS shows a certificate warning."
+msgstr "Ausnahmen: Reiter „Ausnahmen“. Sperrseite nur bei HTTP; bei HTTPS erscheint eine Zertifikatswarnung."
+
+msgid "Filter"
+msgstr "Filter"
+
+msgid "Filter categories, SafeSearch, exam mode"
+msgstr "Filterkategorien, SafeSearch, Prüfungsmodus"
+
+msgid "Filter not set up yet."
+msgstr "Filter noch nicht eingerichtet."
+
+msgid "Filter per school"
+msgstr "Filter je Schule"
+
+msgid "Filter per school and group"
+msgstr "Filter je Schule und Gruppe"
+
+msgid "Filter saved and active on the proxy."
+msgstr "Filter gespeichert und auf dem Proxy aktiv."
+
+msgid "Filter saved, but this instance runs an image without the category filter: it takes effect after \"Update image\"."
+msgstr "Filter gespeichert, aber diese Instanz läuft mit einem Image ohne Kategorienfilter: er wirkt erst nach „Image aktualisieren“."
+
+msgid "Filter saved. The instance is not running: it takes effect when it starts."
+msgstr "Filter gespeichert. Die Instanz läuft nicht: er wirkt, sobald sie startet."
+
+msgid "Fri"
+msgstr "Fr"
+
+msgid "Google search"
+msgstr "Google-Suche"
+
+msgid "Last 30 days"
+msgstr "Letzte 30 Tage"
+
+msgid "Last update failed:"
+msgstr "Letzte Aktualisierung fehlgeschlagen:"
+
+msgid "Listed in categories"
+msgstr "Gelistet in Kategorien"
+
+msgid "Matching entry"
+msgstr "Passender Eintrag"
+
+msgid "Mon"
+msgstr "Mo"
+
+msgid "No catalog: requests are refused (youth protection fails closed). Update the catalog."
+msgstr "Kein Katalog: Anfragen werden abgelehnt (Jugendschutz sperrt im Fehlerfall). Katalog aktualisieren."
+
+msgid "No catalog: the categories do not work yet. Update the catalog."
+msgstr "Kein Katalog: die Kategorien wirken noch nicht. Katalog aktualisieren."
+
+msgid "No filtered requests in this period."
+msgstr "Keine gefilterten Anfragen in diesem Zeitraum."
+
+msgid "No proxy instances."
+msgstr "Keine Proxy-Instanzen."
+
+msgid "Not applied everywhere, see the list."
+msgstr "Nicht überall angewendet, siehe Liste."
+
+msgid "Only the listed domains (and their subdomains) are reachable through this instance until the time is up; it ends by itself. Domains without proxy login are blocked too."
+msgstr "Bis zum Ablauf sind über diese Instanz nur die eingetragenen Domains (und ihre Subdomains) erreichbar; der Modus endet von selbst. Domains ohne Proxy-Anmeldung sind ebenfalls gesperrt."
+
+msgid "Reachable domains (one per line)"
+msgstr "Erreichbare Domains (eine pro Zeile)"
+
+msgid "Reachable:"
+msgstr "Erreichbar:"
+
+msgid "Reload catalog state"
+msgstr "Katalogstatus neu laden"
+
+msgid "Result"
+msgstr "Ergebnis"
+
+msgid "SafeSearch"
+msgstr "SafeSearch"
+
+msgid "Sat"
+msgstr "Sa"
+
+msgid "Save filter"
+msgstr "Filter speichern"
+
+msgid "Search engines without SafeSearch are now blocked too (recommended). Uncheck the category if you do not want that."
+msgstr "Suchmaschinen ohne SafeSearch werden jetzt ebenfalls gesperrt (empfohlen). Kategorie abwählen, wenn das nicht gewünscht ist."
+
+msgid "Sources"
+msgstr "Quellen"
+
+msgid "Start exam mode"
+msgstr "Prüfungsmodus starten"
+
+msgid "Start the exam mode now? Until it ends only the listed domains are reachable through this instance, for every user, also for domains without proxy login."
+msgstr "Prüfungsmodus jetzt starten? Bis zum Ende sind über diese Instanz nur die eingetragenen Domains erreichbar, für alle Benutzer, auch bei Domains ohne Proxy-Anmeldung."
+
+msgid "Statistics"
+msgstr "Statistik"
+
+msgid "Sun"
+msgstr "So"
+
+msgid "Template: school server only"
+msgstr "Vorlage: nur Schulserver"
+
+msgid "The catalog is older than 7 days: check the nightly update."
+msgstr "Der Katalog ist älter als 7 Tage: nächtliche Aktualisierung prüfen."
+
+msgid "The exam mode is not copied."
+msgstr "Der Prüfungsmodus wird nicht übertragen."
+
+msgid "The proxy connects to the SafeSearch address of the service; the certificate stays valid, nothing is decrypted. Search engines that cannot be forced are in the category \"Search engines without SafeSearch\"."
+msgstr "Der Proxy verbindet zur SafeSearch-Adresse des Dienstes; das Zertifikat bleibt gültig, nichts wird entschlüsselt. Suchmaschinen, bei denen sich SafeSearch nicht erzwingen lässt, stehen in der Kategorie „Suchmaschinen ohne SafeSearch“."
+
+msgid "This instance blocks only its own blocklist. Apply a profile, check it and save."
+msgstr "Diese Instanz sperrt nur ihre eigene Sperrliste. Vorlage anwenden, prüfen und speichern."
+
+msgid "Thu"
+msgstr "Do"
+
+msgid "Tue"
+msgstr "Di"
+
+msgid "Update catalog now"
+msgstr "Katalog jetzt aktualisieren"
+
+msgid "Wed"
+msgstr "Mi"
+
+msgid "Why is a site blocked?"
+msgstr "Warum ist eine Seite gesperrt?"
+
+msgid "YouTube"
+msgstr "YouTube"
+
+msgid "active"
+msgstr "aktiv"
+
+msgid "allowed: exception of this instance"
+msgstr "erlaubt: Ausnahme dieser Instanz"
+
+msgid "allowed: on the list of the running exam"
+msgstr "erlaubt: auf der Liste der laufenden Prüfung"
+
+msgid "allowed: on the protected list (never blocked by a category)"
+msgstr "erlaubt: auf der Schutzliste (nie durch eine Kategorie gesperrt)"
+
+msgid "blocked: exam mode (only the exam domains are reachable)"
+msgstr "gesperrt: Prüfungsmodus (nur die Prüfungsdomains sind erreichbar)"
+
+msgid "blocked: filter category"
+msgstr "gesperrt: Filterkategorie"
+
+msgid "blocked: own blocklist of this instance"
+msgstr "gesperrt: eigene Sperrliste dieser Instanz"
+
+msgid "blocked: the catalog is missing or broken and a youth protection category is active (fail-closed)"
+msgstr "gesperrt: der Katalog fehlt oder ist defekt und eine Jugendschutz-Kategorie ist aktiv (fail-closed)"
+
+msgid "categories"
+msgstr "Kategorien"
+
+msgid "domains"
+msgstr "Domains"
+
+msgid "e.g. moodle.school.example"
+msgstr "z. B. moodle.schule.example"
+
+msgid "exam until"
+msgstr "Prüfung bis"
+
+msgid "filter problem"
+msgstr "Filterproblem"
+
+msgid "filter.json on the proxy host is damaged: requests are refused. Save the filter again."
+msgstr "filter.json auf dem Proxy-Host ist beschädigt: Anfragen werden abgelehnt. Filter erneut speichern."
+
+msgid "filtered requests per category, without users or addresses"
+msgstr "gefilterte Anfragen je Kategorie, ohne Benutzer oder Adressen"
+
+msgid "missing"
+msgstr "fehlt"
+
+msgid "not active"
+msgstr "nicht aktiv"
+
+msgid "not available"
+msgstr "nicht verfügbar"
+
+msgid "not blocked by the filter"
+msgstr "nicht durch den Filter gesperrt"
+
+msgid "not set up"
+msgstr "nicht eingerichtet"
+
+msgid "off"
+msgstr "aus"
+
+msgid "problem"
+msgstr "Problem"
+
+msgid "restricted (moderate)"
+msgstr "eingeschränkt (moderat)"
+
+msgid "restricted (strict)"
+msgstr "eingeschränkt (streng)"
+
+msgid "saved, image without the filter"
+msgstr "gespeichert, Image ohne Filter"
+
+msgid "saved, instance not running"
+msgstr "gespeichert, Instanz läuft nicht"
+
+msgid "suggested"
+msgstr "empfohlen"
+
+msgid "time window"
+msgstr "Zeitfenster"
+
+msgid "until"
+msgstr "bis"
+
+msgid "update running"
+msgstr "Aktualisierung läuft"

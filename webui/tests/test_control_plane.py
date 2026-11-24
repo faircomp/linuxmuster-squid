@@ -172,3 +172,65 @@ def test_unknown_instance_is_404(webui: WebUI, cp: dict[str, Any]) -> None:
     add(webui, "a", cp["url"], cp["fingerprint"])
     status, body = webui.call("GET", "/api/lmn/squid/a/instances/nope-teachers")
     assert (status, body["error"], body["status"]) == (404, "http", 404)
+
+
+def test_filter_through_the_plugin(webui: WebUI, cp: dict[str, Any]) -> None:
+    """Category filter (ADR-022): catalog, settings, exam mode, lookup, stats, bulk."""
+    add(webui, "a", cp["url"], cp["fingerprint"])
+    base = "/api/lmn/squid/a/instances"
+    for role in ("students", "teachers"):
+        assert webui.call("POST", base, {**INSTANCE, "role": role})[0] == 200
+    status, catalog = webui.call("GET", "/api/lmn/squid/a/catalog")
+    assert status == 200 and catalog["profiles"]["students"]["categories"]
+    assert catalog["available"] is False
+    flt = f"{base}/default-school-students/filter"
+    status, view = webui.call("GET", flt)
+    assert (status, view["configured"]) == (200, False)
+    status, body = webui.call(
+        "PUT", flt, {"categories": ["porn"], "safesearch": {"google": True}, "junk": 1}
+    )
+    assert status == 200 and body["applied"] is True, body
+    assert body["settings"]["categories"] == ["porn"]
+    status, body = webui.call("PUT", flt, {"categories": ["nope"]})
+    assert status == 422
+    # exam mode
+    exam = f"{base}/default-school-students/exam"
+    status, body = webui.call("POST", exam, {"minutes": 30, "allowed": ["moodle.example"]})
+    assert status == 200 and body["exam"]["active"], body
+    assert webui.call("POST", exam, {"minutes": 30, "allowed": "x"})[0] == 422
+    status, body = webui.call("DELETE", exam)
+    assert status == 200 and body["exam"] is None
+    # lookup and statistics
+    status, body = webui.call("GET", f"{flt}/lookup", query={"domain": "example.org"})
+    # porn is active and there is no catalog yet: fail-closed, and the lookup says so
+    assert status == 200 and body["rule"] == "catalog_unavailable" and body["blocked"]
+    seen = len(cp["recorder"].seen)
+    assert webui.call("GET", f"{flt}/lookup", query={"domain": "a b"})[0] == 422
+    assert len(cp["recorder"].seen) == seen
+    status, body = webui.call("GET", f"{flt}/stats", query={"days": "7"})
+    assert status == 200 and body["total"] == {}
+    # exceptions use the list endpoints
+    lst = f"{base}/default-school-students/allowlist"
+    assert webui.call("POST", lst, {"domain": "wiki.example"})[1]["domains"] == [".wiki.example"]
+    assert webui.call("POST", f"{lst}/reload")[0] == 200
+    # bulk: both instances plus one on an unknown connection, each with its own result
+    targets = [
+        {"conn": "a", "name": "default-school-students"},
+        {"conn": "a", "name": "default-school-teachers"},
+        {"conn": "zz", "name": "default-school-teachers"},
+        {"conn": "a", "name": ".."},
+    ]
+    status, body = webui.call(
+        "POST",
+        "/api/lmn/squid/filter/bulk",
+        {"targets": targets, "settings": {"categories": ["security", "doh"]}},
+    )
+    assert status == 200
+    assert [r["ok"] for r in body["results"]] == [True, True, False, False]
+    status, view = webui.call("GET", f"{base}/default-school-teachers/filter")
+    assert view["settings"]["categories"] == ["security", "doh"]
+    assert webui.call("POST", "/api/lmn/squid/filter/bulk", {"targets": []})[0] == 422
+    assert (
+        webui.call("POST", "/api/lmn/squid/filter/bulk", {"targets": targets, "settings": "x"})[0]
+        == 422
+    )

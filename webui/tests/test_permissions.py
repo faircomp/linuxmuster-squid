@@ -74,6 +74,16 @@ ENDPOINTS = [
     ("POST", "/api/lmn/squid/setup/start", {"password": "x"}),
     ("GET", "/api/lmn/squid/jobs/0123456789abcdef", None),
     ("POST", "/api/lmn/squid/a/keytab", {}),
+    ("GET", "/api/lmn/squid/a/catalog", None),
+    ("POST", "/api/lmn/squid/a/catalog/update", None),
+    ("GET", "/api/lmn/squid/a/instances/s-teachers/filter", None),
+    ("PUT", "/api/lmn/squid/a/instances/s-teachers/filter", {"categories": []}),
+    ("POST", "/api/lmn/squid/a/instances/s-teachers/exam", {"minutes": 5}),
+    ("DELETE", "/api/lmn/squid/a/instances/s-teachers/exam", None),
+    ("GET", "/api/lmn/squid/a/instances/s-teachers/filter/lookup", None),
+    ("GET", "/api/lmn/squid/a/instances/s-teachers/filter/stats", None),
+    ("GET", "/api/lmn/squid/a/instances/s-teachers/allowlist", None),
+    ("POST", "/api/lmn/squid/filter/bulk", {"targets": []}),
 ]
 
 

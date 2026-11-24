@@ -730,7 +730,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var base = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name);
         var done = function (resp) { d.loading = false; d.data = resp.data || {}; };
         var failed = function (resp) { d.loading = false; d.error = $scope.errorText(resp); };
-        if (tab === 'status') {
+        if (tab === 'filter') {
+            loadFilterTab(d);
+        } else if (tab === 'status') {
             $http.get(base + '/status').then(done, failed);
         } else if (tab === 'logs' || tab === 'access') {
             var params = {tail: d.logQuery.tail};
@@ -776,6 +778,386 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             var notices = (resp.data && resp.data.notices) || [];
             notify.success(gettext('The proxy re-read its lists.') + (notices.length ? ' ' + notices.join(' ') : ''));
         }, function (resp) { d.error = $scope.errorText(resp); });
+    };
+
+    // ------------------------------------------------ category filter (ADR-022)
+    var DAY_IDS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
+    $scope.dayIds = DAY_IDS;
+    $scope.dayNames = {mo: gettext('Mon'), tu: gettext('Tue'), we: gettext('Wed'), th: gettext('Thu'), fr: gettext('Fri'), sa: gettext('Sat'), su: gettext('Sun')};
+    $scope.catalogs = {};
+
+    // The catalog of one proxy server, with its categories grouped for the page.
+    function loadCatalog(connName) {
+        return $http.get(API + '/' + enc(connName) + '/catalog', {ignoreLoadingBar: true}).then(function (resp) {
+            var info = resp.data || {};
+            info.grouped = (info.groups || []).map(function (g) {
+                return {group: g, categories: (info.categories || []).filter(function (c) { return c.group === g.id; })};
+            }).filter(function (g) { return g.categories.length; });
+            $scope.catalogs[connName] = info;
+            return info;
+        });
+    }
+    // "Reload catalog state" in the filter tab: the new state, the admin's checks kept.
+    $scope.refreshCatalog = function () {
+        var d = $scope.detail;
+        loadCatalog(d.conn.name).then(function (info) {
+            if (d.filter) {
+                d.filter.catalog = info;
+            }
+        }, fail);
+    };
+
+    // The profile that fits an instance's role: students for pupils, teachers for staff.
+    $scope.suggestedProfile = function (inst) {
+        var role = String((inst && inst.role) || '').toLowerCase();
+        if (/student|schueler|schuler|pupil/.test(role)) {
+            return 'students';
+        }
+        if (/teacher|lehrer|staff/.test(role)) {
+            return 'teachers';
+        }
+        return null;
+    };
+
+    function filterForm(view, catalog) {
+        var settings = view.settings || {categories: [], schedules: {}, safesearch: {}};
+        var checked = {};
+        (settings.categories || []).forEach(function (c) { checked[c] = true; });
+        var schedules = {};
+        Object.keys(settings.schedules || {}).forEach(function (c) {
+            schedules[c] = settings.schedules[c].map(function (w) {
+                var days = {};
+                (w.days || []).forEach(function (day) { days[day] = true; });
+                return {days: days, start: w.start, end: w.end};
+            });
+        });
+        return {
+            view: view,
+            catalog: catalog,
+            checked: checked,
+            schedules: schedules,
+            safesearch: angular.copy(settings.safesearch || {google: false, youtube: 'off', bing: false, duckduckgo: false}),
+            exam: {minutes: 45, allowedText: ''},
+            lookup: {domain: '', result: null},
+            stats: null,
+            dirty: false
+        };
+    }
+
+    function loadFilterTab(d) {
+        var base = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name);
+        $http.get(base + '/filter').then(function (resp) {
+            var view = resp.data || {};
+            return loadCatalog(d.conn.name).then(function (catalog) {
+                d.loading = false;
+                d.filter = filterForm(view, catalog);
+            });
+        }).then(null, function (resp) {
+            d.loading = false;
+            d.error = $scope.errorText(resp);
+        });
+    }
+
+    function filterBody(f) {
+        var cats = ((f.catalog && f.catalog.categories) || []).map(function (c) { return c.id; }).filter(function (id) { return f.checked[id]; });
+        var schedules = {};
+        cats.forEach(function (id) {
+            var windows = (f.schedules[id] || []).map(function (w) {
+                return {days: DAY_IDS.filter(function (day) { return w.days[day]; }), start: w.start, end: w.end};
+            });
+            if (windows.length) {
+                schedules[id] = windows;
+            }
+        });
+        return {categories: cats, schedules: schedules, safesearch: angular.copy(f.safesearch)};
+    }
+    $scope.filterBody = filterBody;
+
+    $scope.filterChanged = function () {
+        $scope.detail.filter.dirty = true;
+    };
+
+    $scope.applyProfile = function (id) {
+        var f = $scope.detail.filter;
+        var profile = ((f.catalog && f.catalog.profiles) || {})[id];
+        if (!profile) {
+            return;
+        }
+        f.checked = {};
+        (profile.categories || []).forEach(function (c) { f.checked[c] = true; });
+        f.schedules = {};
+        f.safesearch = angular.copy(profile.safesearch || {google: false, youtube: 'off', bing: false, duckduckgo: false});
+        f.dirty = true;
+    };
+
+    function safesearchOn(s) {
+        return !!(s && (s.google || (s.youtube && s.youtube !== 'off') || s.bing || s.duckduckgo));
+    }
+    $scope.safesearchOn = safesearchOn;
+
+    // SafeSearch on: "search engines without SafeSearch" is pre-selected (decision 6).
+    $scope.safesearchChanged = function () {
+        var f = $scope.detail.filter;
+        f.dirty = true;
+        if (safesearchOn(f.safesearch) && !f.checked.nosafesearch) {
+            f.checked.nosafesearch = true;
+            notify.warning(gettext('Search engines without SafeSearch are now blocked too (recommended). Uncheck the category if you do not want that.'));
+        }
+    };
+
+    $scope.addWindow = function (catId) {
+        var f = $scope.detail.filter;
+        f.schedules[catId] = (f.schedules[catId] || []).concat([{days: {mo: true, tu: true, we: true, th: true, fr: true}, start: '07:45', end: '13:15'}]);
+        f.dirty = true;
+    };
+    $scope.removeWindow = function (catId, index) {
+        var f = $scope.detail.filter;
+        f.schedules[catId].splice(index, 1);
+        f.dirty = true;
+    };
+
+    function applyResult(data) {
+        if (data.applied) {
+            notify.success(gettext('Filter saved and active on the proxy.'));
+        } else if (data.reason === 'not_running') {
+            notify.warning(gettext('Filter saved. The instance is not running: it takes effect when it starts.'));
+        } else if (data.reason === 'image') {
+            notify.warning(gettext('Filter saved, but this instance runs an image without the category filter: it takes effect after "Update image".'));
+        }
+    }
+
+    $scope.saveFilter = function () {
+        var d = $scope.detail;
+        var f = d.filter;
+        d.error = null;
+        f.busy = true;
+        var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/filter';
+        $http.put(url, filterBody(f)).then(function (resp) {
+            f.busy = false;
+            applyResult(resp.data || {});
+            d.filter = filterForm(resp.data, f.catalog);
+            $scope.loadServer(d.conn.name);
+        }, function (resp) {
+            f.busy = false;
+            d.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.catalogUpdate = function (connName) {
+        post(API + '/' + enc(connName) + '/catalog/update').then(function () {
+            notify.success(gettext('Catalog update started; it takes about a minute. Reload the catalog state afterwards.'));
+            var info = $scope.catalogs[connName];
+            if (info) {
+                info.building = true;
+            }
+        }, fail);
+    };
+
+    // ------------------------------------------------------- exam mode
+    $scope.examServerTemplate = function () {
+        var d = $scope.detail;
+        var domain = String(d.inst.realm || '').toLowerCase();
+        var lines = String(d.filter.exam.allowedText || '').split(/[\s,]+/).filter(function (x) { return x; });
+        if (domain && lines.indexOf(domain) < 0) {
+            lines.unshift(domain);
+        }
+        d.filter.exam.allowedText = lines.join('\n');
+    };
+
+    $scope.examStart = function () {
+        var d = $scope.detail;
+        var f = d.filter;
+        d.error = null;
+        var allowed = String(f.exam.allowedText || '').split(/[\s,]+/).filter(function (x) { return x; });
+        var text = gettext('Start the exam mode now? Until it ends only the listed domains are reachable through this instance, for every user, also for domains without proxy login.');
+        messagebox.show({text: text, positive: gettext('Start exam mode'), negative: gettext('Cancel')}).then(function () {
+            f.busy = true;
+            var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/exam';
+            post(url, {minutes: parseInt(f.exam.minutes, 10), allowed: allowed}).then(function (resp) {
+                f.busy = false;
+                notify.success(gettext('Exam mode is active.'));
+                f.view = resp.data;
+                $scope.loadServer(d.conn.name);
+            }, function (resp) {
+                f.busy = false;
+                d.error = $scope.errorText(resp);
+            });
+        });
+    };
+
+    $scope.examStop = function () {
+        var d = $scope.detail;
+        var f = d.filter;
+        var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/exam';
+        f.busy = true;
+        del(url).then(function (resp) {
+            f.busy = false;
+            notify.success(gettext('Exam mode ended.'));
+            f.view = resp.data;
+            $scope.loadServer(d.conn.name);
+        }, function (resp) {
+            f.busy = false;
+            d.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.timeText = function (ts) {
+        if (!ts) {
+            return '–';
+        }
+        var t = new Date(ts * 1000);
+        var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+        return pad(t.getDate()) + '.' + pad(t.getMonth() + 1) + '.' + t.getFullYear() + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+    };
+
+    // ---------------------------------------------- "why is X blocked?" and statistics
+    $scope.lookupDomain = function () {
+        var d = $scope.detail;
+        var f = d.filter;
+        f.lookup.result = null;
+        f.lookup.error = null;
+        if (!String(f.lookup.domain || '').trim()) {
+            return;
+        }
+        var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/filter/lookup';
+        $http.get(url, {params: {domain: String(f.lookup.domain).trim()}}).then(function (resp) {
+            f.lookup.result = resp.data;
+        }, function (resp) {
+            f.lookup.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.ruleText = function (rule) {
+        var texts = {
+            exam: gettext('blocked: exam mode (only the exam domains are reachable)'),
+            exam_allowed: gettext('allowed: on the list of the running exam'),
+            exception: gettext('allowed: exception of this instance'),
+            protected: gettext('allowed: on the protected list (never blocked by a category)'),
+            category: gettext('blocked: filter category'),
+            catalog_unavailable: gettext('blocked: the catalog is missing or broken and a youth protection category is active (fail-closed)'),
+            blocklist: gettext('blocked: own blocklist of this instance'),
+            none: gettext('not blocked by the filter')
+        };
+        return texts[rule] || rule;
+    };
+
+    $scope.loadStats = function (days) {
+        var d = $scope.detail;
+        var f = d.filter;
+        var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/filter/stats';
+        $http.get(url, {params: {days: days || 30}}).then(function (resp) {
+            var data = resp.data || {};
+            var total = data.total || {};
+            var labels = {};
+            ((f.catalog && f.catalog.categories) || []).forEach(function (c) { labels[c.id] = c.label; });
+            var max = 0;
+            Object.keys(total).forEach(function (k) { max = Math.max(max, total[k]); });
+            f.stats = {
+                days: data.days || [],
+                bars: Object.keys(total).sort(function (a, b) { return total[b] - total[a]; }).map(function (k) {
+                    return {id: k, label: labels[k] || $scope.ruleText(k), count: total[k], width: max ? Math.round(100 * total[k] / max) : 0};
+                })
+            };
+        }, function (resp) {
+            d.error = $scope.errorText(resp);
+        });
+    };
+
+    // ------------------------------------------------- the same settings on several instances
+    $scope.openBulk = function () {
+        var d = $scope.detail;
+        var rows = [];
+        $scope.connections.forEach(function (conn) {
+            ((($scope.servers[conn.name] || {}).instances) || []).forEach(function (inst) {
+                rows.push({conn: conn, inst: inst, selected: conn.name === d.conn.name && inst.name === d.inst.name});
+            });
+        });
+        $scope.bulk = {settings: filterBody(d.filter), rows: rows, role: d.inst.role, results: null};
+    };
+    $scope.closeBulk = function () { $scope.bulk = null; };
+    $scope.bulkSelectRole = function () {
+        var b = $scope.bulk;
+        b.rows.forEach(function (r) { r.selected = r.inst.role === b.role; });
+    };
+    $scope.bulkSelected = function () {
+        return (($scope.bulk && $scope.bulk.rows) || []).filter(function (r) { return r.selected; }).length;
+    };
+    $scope.runBulk = function () {
+        var b = $scope.bulk;
+        var targets = b.rows.filter(function (r) { return r.selected; }).map(function (r) {
+            return {conn: r.conn.name, name: r.inst.name};
+        });
+        if (!targets.length) {
+            return;
+        }
+        b.busy = true;
+        b.error = null;
+        post(API + '/filter/bulk', {targets: targets, settings: b.settings}).then(function (resp) {
+            b.busy = false;
+            b.results = (resp.data && resp.data.results) || [];
+            var failed = b.results.filter(function (r) { return !r.ok; }).length;
+            if (failed) {
+                notify.warning(gettext('Not applied everywhere, see the list.'));
+            } else {
+                notify.success(gettext('Applied to every chosen instance.'));
+            }
+            $scope.connections.forEach(function (c) { $scope.loadServer(c.name); });
+        }, function (resp) {
+            b.busy = false;
+            b.error = $scope.errorText(resp);
+        });
+    };
+    $scope.bulkResultText = function (r) {
+        if (!r.ok) {
+            return (r.message || r.error || '') + (r.detail ? ' ' + (typeof r.detail === 'string' ? r.detail : angular.toJson(r.detail)) : '');
+        }
+        if (r.applied) {
+            return gettext('active');
+        }
+        return r.reason === 'image' ? gettext('saved, image without the filter') : gettext('saved, instance not running');
+    };
+
+    // ------------------------------------------------- overview "filter per school / group"
+    $scope.openFilterOverview = function () {
+        var rows = [];
+        $scope.connections.forEach(function (conn) {
+            ((($scope.servers[conn.name] || {}).instances) || []).forEach(function (inst) {
+                rows.push({conn: conn, inst: inst, filter: (inst.state && inst.state.filter) || null});
+            });
+        });
+        rows.sort(function (a, b) {
+            var s = schoolOrder(a.inst.school, b.inst.school);
+            return s || (a.inst.role < b.inst.role ? -1 : (a.inst.role > b.inst.role ? 1 : 0));
+        });
+        $scope.filterOverview = {rows: rows};
+        $scope.connections.forEach(function (conn) {
+            loadCatalog(conn.name).then(null, function () { return null; });
+        });
+    };
+    $scope.closeFilterOverview = function () { $scope.filterOverview = null; };
+    $scope.openFilterFromOverview = function (row) {
+        $scope.filterOverview = null;
+        $scope.openDetail(row.conn, row.inst, 'filter');
+    };
+
+    $scope.filterText = function (inst) {
+        var flt = inst && inst.state && inst.state.filter;
+        if (!flt) {
+            return '–';
+        }
+        if (!flt.configured) {
+            return gettext('not set up');
+        }
+        return flt.categories + ' ' + gettext('categories');
+    };
+    $scope.filterProblemText = function (problem) {
+        var texts = {
+            catalog_missing_fail_closed: gettext('No catalog: requests are refused (youth protection fails closed). Update the catalog.'),
+            catalog_missing: gettext('No catalog: the categories do not work yet. Update the catalog.'),
+            catalog_old: gettext('The catalog is older than 7 days: check the nightly update.'),
+            broken: gettext('filter.json on the proxy host is damaged: requests are refused. Save the filter again.')
+        };
+        return texts[problem] || problem;
     };
 
     // ------------------------------------- set up a new proxy host (D0-D2, ADR-021)
