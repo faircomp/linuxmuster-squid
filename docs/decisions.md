@@ -319,7 +319,11 @@ service refuses to start with a sentence in the journal, exit 2): the listener i
 network on purpose. The plain listener keeps its old rule (a non-loopback `bind_host` only
 warns), so existing configurations do not stop. Missing/unreadable certificate or key, a bad
 port, a clash with the plain listener or a bad allowlist entry also refuse the start; a
-group/world-readable key warns. **Certificate:** self-signed (EC P-256, 10 years, CN/SAN = the
+group/world-readable key warns. **Amendment (2026-11-24):** a TLS listener that passes these checks
+but cannot start at run time (its address is no longer on the host after a renumbering, the
+port is taken, the key does not load) no longer stops the service: the error goes to the
+journal, `/v1/health` reports `"tls": "failed: <reason>"` (else `"ok"`), and the loopback
+listener keeps the CLI and the package scripts working. **Certificate:** self-signed (EC P-256, 10 years, CN/SAN = the
 host's FQDN), made **once** by the postinst on every installation (`openssl`, already a
 dependency), key 0600, never overwritten; clients pin its SHA-256 fingerprint, printed by
 `lmnsquid tls fingerprint` (= `openssl x509 -noout -fingerprint -sha256`). A CA-issued
@@ -376,9 +380,23 @@ list (no shell), into a private directory on `/run` (tmpfs), read into memory an
 It goes to the control plane with `PUT /v1/secrets/<name>`: write-only (name checked like
 `keytab_secret`, at most 64 KiB, `0600` as `lmnsquid`, atomic replace, audit log with name and
 size only; `GET` answers only `exists` and `mtime`, there is no read path). It is written under
-every keytab name the host's instances use (default `proxy.keytab`), and every instance of the
-host is restarted, since a new export changes the KVNO (missing containers are created, see
-the start rule of 7.3.11). **Why:** the key leaves the DC only over the TLS connection whose
+every keytab name the host's instances use (default `proxy.keytab`), and the instances of the
+host are restarted **one after another**, each counted only when its status is healthy within
+180 s (missing containers are created, see the start rule of 7.3.11); the job names every
+instance that did not come back. **Rotation (2026-11-24):** an export alone changes nothing in
+AD (same key, same KVNO; `keytab-and-dns.md`), so a leaked keytab could never be revoked. For an
+account that exists already the button therefore sets a new random password first
+(`samba-tool user setpassword --random-password`, KVNO + 1, `provision-keytab.sh
+--rotate-keep-previous`): older keytabs get no tickets any more; the new keytab also carries the
+previous key so service tickets clients already hold keep working until they expire. The
+option "invalidate the previous key at once" (`--rotate`) leaves it out, for a suspected
+compromise (clients with a ticket must log in again). **Account reuse:** an existing
+`squid-<host>` account is used only if its description is the plugin's marker and it is not
+privileged (adminCount, membership in an admin/operator group); otherwise the job refuses, so
+no foreign or privileged account's key ends up in a container. **Remove:** deleting a
+connection can disable the account (optional, default off, again only the plugin's account);
+accounts and SPNs are never deleted automatically and survive `apt-get purge` of the plugin.
+**Why:** the key leaves the DC only over the TLS connection whose
 certificate the admin pinned, never via a workstation, a shell history or an SSH copy; the
 token holder could already replace the whole host, so a write-only secret path adds no power.
 **Price:** the WebUI process creates AD accounts and SPNs; that is the global administrator's
@@ -398,8 +416,8 @@ console), with that key as the only known host key and `RejectPolicy` (never
 server, the browser only confirms the fingerprint, and a confirmation is used once within 15
 minutes. **Credentials:** root or a sudo user with a password; the password reaches the job
 process on stdin only and `sudo -S -k -p ''` reads it from the SSH channel; never in a
-command line, a file, the environment, a log or an answer to the browser (aj 2.2.17 does not
-log request bodies; they pass gate → worker in memory). The job's progress file is scrubbed of
+command line, a file, the environment, a log or an answer to the browser (aj does not log
+request bodies, see "Logging" below; they pass gate → worker in memory). The job's progress file is scrubbed of
 the passwords and the API token as a second line of defence. **Fixed steps** in the package,
 every input checked against a pattern and passed through `shlex.quote`: preflight (Ubuntu
 24.04, amd64, RAM ≥ 2 GB, disk ≥ 3 GB, clock), time from the DC (timesyncd or chrony), DNS on
@@ -412,8 +430,33 @@ the keytab (ADR-020). Every step is idempotent, so a failed setup is simply star
 **No residual access:** no key is generated or copied, temp files are removed, `sudo -K` drops
 a cached credential, the SSH session is closed; afterwards only the token and the pinned TLS
 connection remain (as for a host connected by hand). **Jobs** run detached from the WebUI
-worker (`start_new_session`), progress in `/run/lmn_squid/jobs/<id>.json` (0600), one job per
-target (flock). **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
+worker, progress in `/run/lmn_squid/jobs/<id>.json` (0600). **Hardening (2026-11-24):** the
+runner is started with `systemd-run --pipe --collect` as the transient unit
+`lmn-squid-job-<id>` outside the WebUI's cgroup (fallback without systemd: a child in its own
+session), so a WebUI restart or upgrade does not kill a setup; SIGTERM and an overall limit of
+90 min end a job cleanly (running step failed with the reason); a job whose state says
+`running` while its locks are free lost its process and is shown as failed ("abgebrochen").
+One flock per host key (address and FQDN), shared by setup and keytab jobs; the lock file names
+the job, a refused start answers 409 with that job's id and the page shows its progress again
+(`GET /jobs` after a reload). On the target a `settle` step waits for cloud-init and finishes an
+interrupted dpkg run; `settle`, `docker` and `package` run as transient units
+`lmn-squid-setup-<step>` polled over SSH, so a dropped session never leaves dpkg half done and
+a new run waits for a unit still working; `apt-get update` is retried while the lists lock is
+held; dpkg keeps changed conffiles (`--force-confdef --force-confold`); a working Docker
+(docker-ce or docker.io) is left alone and apt never removes packages (`--no-remove`); the .deb
+is copied into a root-only directory and checked and installed from there; cloud-init keeps the
+host name (`preserve_hostname`); the preflight refuses an address that is not on the target;
+the `tls` step checks the listener itself and shows the journal on failure; every SSH channel
+has a read timeout, the transport a keepalive, SFTP a timeout; the script's stdin is
+`/dev/null`, so a password sudo did not read cannot reach a command. The pre-release version of
+the API (`7.3.11rc1`) is compared with the package's (`7.3.11~rc1`) by the rule of
+`controlplane/setup.py`. **Browser requests:** aj has no CSRF protection (verified in aj 2.2.16
+on the lab server: no token, session cookie without SameSite, JSON parsed whatever the
+Content-Type, no CORS headers), so every state-changing endpoint of the plugin requires
+`Content-Type: application/json` and a same-origin `Origin`/`Referer` when the browser sends
+one (aj's `trusted_domains` are accepted as well). **Logging (verified 2026-11-24, aj 2.2.16 on
+the lab server):** aj logs per request only method, path, status and size, never the body, so
+the passwords of `setup/start` do not reach a log. **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
 memory; Ansible would need ansible-core and sshpass on the DC and the password in a file or
 the environment. **Price:** threat model T19 (password over the network, TOFU) and T20.
 

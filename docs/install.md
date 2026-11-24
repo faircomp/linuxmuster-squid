@@ -29,13 +29,26 @@ set up from the WebUI: *Squid proxy → Add proxy server → Set up a new VM (SS
 3. SSH user (root or a sudo user) and password → *Fetch the SSH host key* → compare the
    SHA256 fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VM's
    console → tick → *Start the setup*.
-4. The steps run in the background (time and DNS on the DC, `/etc/hosts`, docker.io, this
+4. The steps run in the background (wait for cloud-init and running package jobs, time and
+   DNS on the DC, `/etc/hosts`, Docker (an existing docker-ce or docker.io is kept), this
    release's `linuxmuster-squid` from the plugin package, TLS listener for the school server
    only, connection with pinned certificate, keytab). Then *New proxy instance*.
 
-The password is used once and never stored; no SSH key is left on the VM. The manual way below
-does the same by hand; for an existing host connected by hand the *Keytab* button of the
-server creates and sends the keytab (ADR-020).
+The password is used once and never stored; no SSH key is left on the VM. The setup keeps
+running when the browser tab is closed or the WebUI restarts; reopening *Squid proxy* shows a
+running job with *Show progress*. A failed setup can simply be started again: every step is
+idempotent, and the package steps wait for an apt/dpkg run of an earlier attempt that is still
+working on the VM. The manual way below does the same by hand; for an existing host connected
+by hand the *Keytab* button of the server creates and sends the keytab (ADR-020).
+
+**Keytab button = new key.** For an existing service account it sets a new random password
+(the key version goes up): a copy of the old keytab, e.g. on a retired VM's disk, gets no
+tickets any more. The instances of the host are restarted one after another, each until it is
+healthy. By default the new keytab keeps the previous key as well, so clients do not lose SSO
+until their tickets expire; tick *invalidate the previous key at once* after a compromise
+(clients with a ticket then must log in again). The plugin only uses an account
+`squid-<host>` it created itself (description "linuxmuster-squid proxy service account") and
+never a privileged one.
 
 ## 1. Prerequisites (proxy host)
 
@@ -275,13 +288,23 @@ gh release download -R faircomp/linuxmuster-squid -p 'linuxmuster-squid-webui_*.
 apt-get install -y ./linuxmuster-squid-webui_<version>_all.deb
 ```
 The postinst merges the plugin's permissions (`merge-permissions.py`), writes them to LDAP
-(`sophomorix-ui`, takes a moment) and restarts the WebUI. **Log out and in again**, then open
+(`sophomorix-ui`: it rewrites every user whose permission list changes, which can take a few
+minutes on a large school; webui7's own updates do the same) and restarts the WebUI; if the
+WebUI does not come back it prints a WARNING with the command to look at. **Log out and in again**, then open
 *Squid proxy* and *Add proxy server*: a name (`schule-a`), the URL `https://10.0.0.5:8443`, the
 token and the fingerprint, optionally the schools the server belongs to (for the filter only).
 *Test connection* checks reachability and token. The connections are stored in
 `/etc/linuxmuster-squid-webui/config.yml` (0600 root); the token is never shown again.
 Removing the package removes the page and its permissions; `apt-get purge` also removes the
-connection list.
+connection list. **AD objects stay:** the service accounts `squid-<host>` and their SPNs that
+the plugin created are not removed by removing a connection or the package (*Remove
+connection* can disable the account, optionally). Delete them by hand when the host is gone:
+`samba-tool user delete squid-<host>` (removes the SPN with it).
+
+If the TLS listener cannot start (the address is no longer on the host, the port is taken),
+the service keeps running on 127.0.0.1 for the CLI: `lmnsquid health` shows
+`"tls": "failed: …"` and the journal says why; the WebUI cannot reach the host until it is
+fixed.
 
 ## 10. Updates
 

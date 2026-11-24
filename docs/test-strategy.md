@@ -49,6 +49,22 @@ from the caller's PATH.
   early); the job runner bootstraps without the WebUI; the endpoints refuse an unconfirmed or
   different host key and a failed precheck; the secrets endpoint is write-only. The real
   end-to-end run on a fresh VM is a lab test.
+- **Hardening of setup, jobs and keytab (`webui/tests/test_jobs.py`, `test_remote.py`,
+  `test_csrf.py`, `test_connections.py`; `controlplane/tests/test_tls.py`, `test_secrets.py`):**
+  a runner killed with SIGKILL is reported as aborted, SIGTERM and the time limit end a job
+  cleanly, a runner that cannot start leaves a failed job, the systemd-run command line, one
+  lock per host shared by setup and keytab (the 409 names the running job), clean-up of
+  `.json`/`.log`/`.lock`; the remote scripts run for real under `/bin/sh` with stubbed apt,
+  dpkg, docker, systemctl, cloud-init (working Docker untouched, apt lists lock retried,
+  `--no-remove`, interrupted dpkg finished, TLS step shows the journal), detached steps (wait,
+  failure, lost unit, timeout), the sudo password cannot reach the script's stdin, missing exit
+  status and SFTP timeouts, pre-release version comparison, allowlist 403 apart from a bad
+  token; keytab rotation flags, foreign/privileged accounts refused, health-gated restarts one
+  by one, a keytab job does not undo a concurrent edit, disabling the account on remove;
+  cross-site requests (text/plain, foreign/`null` Origin, foreign Referer) refused on every
+  state-changing endpoint; a YAML error, one bad entry, the format version; the control plane
+  keeps its loopback API when the TLS listener cannot bind, and the secret size limit holds
+  while reading. `provision_keytab_smoke.sh` case I (rotation, KVNOs) needs the e2e Samba DC.
 - **Lock files:** `bash packaging/lock-deps.sh --gate`, the first step of the fast tier and of
   every package build (`packaging/build-venv.sh`), before anything from a lock is installed
   anywhere: every line is one uv writes; `packaging/requirements-uv.lock` pins uv and nothing

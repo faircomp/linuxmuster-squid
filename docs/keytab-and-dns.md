@@ -57,6 +57,19 @@ file; the control plane does **not** provision it itself (least privilege).
   → `msktutil --auto-update` or re-export; re-export service-account keytabs on a
   password change. After rotation, recreate the instance (re-mount the secret) or
   `restart` it.
+- **Rotation of the proxy's service account (revoking a keytab):** exporting again does
+  **not** revoke anything (same key, see below). `provision-keytab.sh <fqdn> <account> <out>
+  --rotate` sets a new random password first (`samba-tool user setpassword --random-password`,
+  KVNO + 1) and exports only the new key: every older copy of the keytab gets no tickets any
+  more, and clients holding a service ticket of the old KVNO fail until they get a new one
+  (log off/on or `klist purge`). `--rotate-keep-previous` exports the current key first and
+  appends the new one, so the keytab holds both KVNOs and tickets already issued keep working
+  until they expire (default ticket lifetime 10 h); the old key then still decrypts and could
+  forge tickets for this proxy until the next rotation, but cannot obtain tickets (no kinit).
+  The WebUI's *Keytab* button uses `--rotate-keep-previous` for an existing account and
+  `--rotate` when "invalidate at once" is ticked; a newly created account needs no rotation.
+  **Not verified on a real DC yet** (scripts/tests/provision_keytab_smoke.sh, case I, runs on
+  the e2e Samba DC).
 
 ## KVNO & SPN pitfalls (verified)
 

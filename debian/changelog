@@ -41,6 +41,43 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     used by the WebUI plugin to deliver keytabs. "lmnsquid tls enable
     --bind-host <ip> --allow <school server>" turns the TLS listener on in
     config.yml without hand editing.
+  * WebUI plugin, keytab button: for an existing service account it now
+    sets a new random password before the export (new key version), so a
+    leaked copy of the old keytab gets no tickets any more. The new keytab
+    keeps the previous key until issued tickets expire; tick "invalidate
+    the previous key at once" after a compromise. Instances are restarted
+    one after another and count only when healthy. An existing account
+    squid-<host> is used only if the plugin created it and it is not
+    privileged. Removing a connection can disable the account in AD
+    (optional); accounts and SPNs are never deleted automatically.
+  * WebUI plugin, setup of a new VM: waits for cloud-init and finishes an
+    interrupted dpkg run first, retries apt-get update while apt is busy,
+    keeps an existing Docker (docker-ce or docker.io) instead of replacing
+    it, runs the package steps as systemd units on the VM so a dropped SSH
+    session never leaves dpkg half done, keeps changed config files, keeps
+    the host name against cloud-init, checks that the address is on the
+    VM, and says why the TLS listener did not start. Release candidates
+    (7.3.N~rcM) no longer fail the version check. Starting the setup again
+    after any failure is safe.
+  * WebUI plugin, jobs: setup and keytab jobs run outside the WebUI's
+    service (systemd-run), so restarting or upgrading the WebUI no longer
+    kills them; a job whose process died is shown as failed instead of
+    running forever; one job per proxy host at a time, and a page reloaded
+    during a job finds it again ("Show progress").
+  * WebUI plugin, security: requests that change something must come from
+    the plugin's own page (JSON content type, same origin), since the
+    WebUI core has no CSRF protection. Changing the address or the
+    certificate fingerprint of a connection needs the token again.
+  * WebUI plugin: a damaged connection file gives a German message with
+    file and line instead of an error page; one invalid entry no longer
+    blocks the others and can be removed from the page. The file now
+    carries a format version. The package depends on samba-common-bin and
+    ldb-tools (samba-tool, ldbsearch; present on every linuxmuster server)
+    and warns when the WebUI does not come back after its restart.
+  * Control plane: a TLS listener that cannot start (address gone, port
+    taken) no longer stops the service; the loopback API keeps running and
+    "lmnsquid health" shows "tls": "failed: <reason>". PUT /v1/secrets
+    enforces its 64 KiB limit while reading the body.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
