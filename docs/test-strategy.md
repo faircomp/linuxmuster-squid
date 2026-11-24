@@ -208,7 +208,16 @@ acceptance list in `deployment-gpo.md`.
   node checks of the filter logic). Measured in the real image with squid 6.14 (local Docker):
   block page with reason, notes in `filter.log` also for cached answers, reconfigure empties the
   helper cache, SafeSearch CONNECT to the VIP with a valid certificate, SNI terminate, fail-closed
-  and catalog swap without reconfigure. Lab plan: `work/tasks/squid-filterkategorien.md`.
+  and catalog swap without reconfigure. **E2E** (`squid-filter`, squid7, a small real catalog made
+  by `scripts/tests/make_test_catalog.py` with the production builder): category → 403 with the
+  German block page and its reason, subdomain and second category, not listed → 200, exception
+  beats the category, no ticket → 407, student → 403, a noauth domain in a category → 403 without
+  ticket, HTTPS CONNECT to a category name → squid's 403 inside TLS, SNI in a category behind an
+  allowed CONNECT → cut (counter-check: SNI not listed → handshake); exam mode applied by a
+  reconfigure (exception refused, listed + noauth allowed) and **ending by itself** after its
+  time plus squid's 60 s cache, without a reconfigure; fail-closed while the catalog is missing
+  (exception still 200), back after it returns; `filter.log` holds day and category only. Lab
+  plan: `work/tasks/squid-filterkategorien.md`.
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke
