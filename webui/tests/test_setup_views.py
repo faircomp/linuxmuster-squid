@@ -32,8 +32,11 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         lambda: site_mod.Site("10.0.0.1", "lmn.lan", "LMN.LAN", "server"),
     )
 
-    def spawn(kind: str, target: str, steps: Any, payload: dict[str, Any]) -> str:
+    def spawn(
+        kind: str, target: str, steps: Any, payload: dict[str, Any], locks: Any = None
+    ) -> str:
         seen["spawned"].append((kind, target, dict(payload)))
+        seen["locks"] = locks
         return "0123456789abcdef"
 
     monkeypatch.setattr(views.jobs, "spawn", spawn)
@@ -70,6 +73,7 @@ def test_start_needs_a_confirmed_host_key(webui: WebUI, setup: dict[str, Any]) -
     assert (status, body) == (200, {"job": "0123456789abcdef"})
     kind, target, payload = setup["spawned"][0]
     assert (kind, target) == ("setup", "10.0.0.5")
+    assert setup["locks"] == ["10.0.0.5", "proxy.lmn.lan"]  # shared with keytab jobs (M8)
     # the key the WebUI fetched, not one from the browser; the password only to the job
     assert (payload["keytype"], payload["key"]) == ("ssh-ed25519", "AAAAC3Nz")
     assert payload["password"] == PASSWORD and payload["serverip"] == "10.0.0.1"
@@ -113,8 +117,8 @@ def test_job_state_is_read_from_the_job_dir(
     webui: WebUI, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = jobs.create("setup", "10.0.0.5", sshsetup.STEPS, str(tmp_path))
-    original = jobs.load
-    monkeypatch.setattr(views.jobs, "load", lambda j: original(j, str(tmp_path)))
+    original = jobs.status
+    monkeypatch.setattr(views.jobs, "status", lambda j: original(j, str(tmp_path)))
     status, body = webui.call("GET", f"/api/lmn/squid/jobs/{job}")
     assert status == 200 and body["steps"][0]["id"] == "ssh"
     assert webui.call("GET", "/api/lmn/squid/jobs/0000000000000000")[0] == 404

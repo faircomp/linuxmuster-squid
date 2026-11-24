@@ -6,16 +6,30 @@ One keytab per proxy host (ADR-008): a service account per host with the SPN HTT
 exported by the package's ``provision-keytab.sh`` (the checked logic: SPN conflict checks
 incl. the host/ alias, idempotent SPN add, fresh export), called with an argument list,
 never through a shell. The export lands in a private directory on /run (tmpfs), is read into
-memory, sent with ``PUT /v1/secrets/<name>`` and deleted. A new export changes the key version
-(KVNO), so every instance of the host is restarted afterwards.
+memory, sent with ``PUT /v1/secrets/<name>`` and deleted.
+
+Exporting alone changes nothing in AD (same key, same KVNO). For an account that exists
+already the button therefore **rotates** the key: ``samba-tool user setpassword
+--random-password`` before the export raises the KVNO, so a keytab that leaked (an old VM disk,
+a compromised host) can no longer get tickets. By default the new keytab also carries the
+previous key, so the service tickets clients already hold stay valid until they expire (up to
+10 h) instead of failing at once; ``drop_old`` leaves it out (after a compromise). Afterwards
+every instance of the host is restarted one by one and counts only when it reports healthy.
+
+An existing account is reused only if this plugin made it (its description is :data:`MARKER`)
+and it is not privileged (adminCount, membership in an admin/operator group): otherwise its
+long-term key would end up in a container on another machine.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -26,8 +40,34 @@ PROVISION_SCRIPT = "/usr/share/linuxmuster-squid-webui/provision-keytab.sh"
 RUN_DIR = "/run/lmn_squid"  # same as runtime.RUN_DIR
 DEFAULT_SECRET = "proxy.keytab"
 SAM_MAX = 20  # sAMAccountName length limit of AD
+MARKER = "linuxmuster-squid proxy service account"
+# Built-in privileged groups of AD/Samba; besides these every group whose name ends in
+# "admins" or "operators" (Domain Admins, DnsAdmins, global-admins, ...) counts as privileged.
+PRIVILEGED_GROUPS = frozenset(
+    {
+        "administrators",
+        "domain admins",
+        "enterprise admins",
+        "schema admins",
+        "account operators",
+        "server operators",
+        "backup operators",
+        "print operators",
+        "group policy creator owners",
+        "domain controllers",
+        "enterprise domain controllers",
+        "read-only domain controllers",
+        "cert publishers",
+    }
+)
+RESTART_TIMEOUT = 180.0  # per instance: squid start, kinit, first health check
+POLL = 3.0
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
+
+
+class KeytabError(RuntimeError):
+    """A keytab step failed; the message says why in words for the admin."""
 
 
 def account_name(fqdn: str) -> str:
@@ -49,10 +89,71 @@ def run_cmd(argv: list[str]) -> "subprocess.CompletedProcess[str]":
     return subprocess.run(argv, capture_output=True, text=True, timeout=120)
 
 
+def parse_ldif(text: str) -> dict[str, list[str]]:
+    """Attributes of one LDIF record (``samba-tool user show``): folded lines joined,
+    ``attr:: <base64>`` decoded."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        if line.startswith(" ") and lines:
+            lines[-1] += line[1:]
+        else:
+            lines.append(line)
+    attrs: dict[str, list[str]] = {}
+    for line in lines:
+        if ":" not in line or line.startswith("#"):
+            continue
+        key, _, value = line.partition(":")
+        if value.startswith(":"):
+            try:
+                value = base64.b64decode(value[1:].strip()).decode("utf-8", "replace")
+            except ValueError:
+                value = ""
+        attrs.setdefault(key.strip().lower(), []).append(value.strip())
+    return attrs
+
+
+def _group_cn(dn: str) -> str:
+    match = re.match(r"(?i)^cn=((?:\\.|[^,])+)", dn.strip())
+    return match.group(1).replace("\\", "").lower() if match else ""
+
+
+def refuse_reason(attrs: dict[str, list[str]]) -> str:
+    """Why an existing account must not be reused ("" if it may)."""
+    if MARKER not in attrs.get("description", []):
+        return f"es trägt nicht die Beschreibung „{MARKER}“ (also nicht von diesem Plugin angelegt)"
+    if any(v.strip() not in ("", "0") for v in attrs.get("admincount", [])):
+        return "es ist geschützt (adminCount=1)"
+    for dn in attrs.get("memberof", []):
+        cn = _group_cn(dn)
+        if cn in PRIVILEGED_GROUPS or cn.endswith("admins") or cn.endswith("operators"):
+            return f"es ist Mitglied der privilegierten Gruppe „{cn}“"
+    return ""
+
+
+def account_attrs(account: str, run: Runner = run_cmd) -> dict[str, list[str]] | None:
+    """The account's description, adminCount and groups; None if it does not exist."""
+    res = run(
+        [
+            "samba-tool",
+            "user",
+            "show",
+            account,
+            "--attributes=description,adminCount,memberOf,userAccountControl",
+        ]
+    )
+    if res.returncode != 0:
+        return None
+    return parse_ldif(res.stdout)
+
+
 def ensure_account(account: str, run: Runner = run_cmd) -> str:
-    """Create the service account if absent (random password nobody knows), no expiry."""
+    """Create the service account if absent (random password nobody knows), no expiry.
+
+    Returns "angelegt" or "vorhanden"; refuses an existing account that is not ours.
+    """
     created = ""
-    if run(["samba-tool", "user", "show", account]).returncode != 0:
+    attrs = account_attrs(account, run)
+    if attrs is None:
         res = run(
             [
                 "samba-tool",
@@ -60,36 +161,67 @@ def ensure_account(account: str, run: Runner = run_cmd) -> str:
                 "create",
                 account,
                 "--random-password",
-                "--description=linuxmuster-squid proxy service account",
+                f"--description={MARKER}",
             ]
         )
         if res.returncode != 0:
-            raise RuntimeError(f"samba-tool user create {account}: {res.stderr.strip()[-500:]}")
+            raise KeytabError(f"samba-tool user create {account}: {res.stderr.strip()[-500:]}")
         created = "angelegt"
+    else:
+        reason = refuse_reason(attrs)
+        if reason:
+            raise KeytabError(
+                f"Das Konto {account} gibt es schon, aber {reason}. Es wird nicht verwendet: "
+                "seinen Schlüssel bekäme der Proxy. Konto umbenennen oder löschen, oder die "
+                "Keytab von Hand erzeugen (docs/install.md, Abschnitt 3)."
+            )
     # A password that expires would kill SSO later (KDC_ERR_KEY_EXP), keytab-and-dns.md.
     res = run(["samba-tool", "user", "setexpiry", account, "--noexpiry"])
     if res.returncode != 0:
-        raise RuntimeError(f"samba-tool user setexpiry {account}: {res.stderr.strip()[-500:]}")
+        raise KeytabError(f"samba-tool user setexpiry {account}: {res.stderr.strip()[-500:]}")
     return created or "vorhanden"
 
 
+def disable_account(account: str, run: Runner = run_cmd) -> str:
+    """Disable the service account of a removed connection, only if this plugin made it."""
+    attrs = account_attrs(account, run)
+    if attrs is None:
+        return f"Dienstkonto {account} gibt es nicht (nichts zu tun)"
+    reason = refuse_reason(attrs)
+    if reason:
+        raise KeytabError(f"Dienstkonto {account} nicht deaktiviert: {reason}")
+    res = run(["samba-tool", "user", "disable", account])
+    if res.returncode != 0:
+        raise KeytabError(f"samba-tool user disable {account}: {res.stderr.strip()[-500:]}")
+    return f"Dienstkonto {account} deaktiviert (SPN und Konto bleiben, löschen von Hand)"
+
+
+ROTATE_MODES = {"": [], "keep": ["--rotate-keep-previous"], "drop": ["--rotate"]}
+
+
 def export(
-    fqdn: str, account: str, run: Runner = run_cmd, run_dir: str | None = None
+    fqdn: str,
+    account: str,
+    run: Runner = run_cmd,
+    run_dir: str | None = None,
+    rotate: str = "",
 ) -> tuple[bytes, str]:
     """Export the keytab with provision-keytab.sh into tmpfs; return (bytes, script output).
 
-    The file never stays on disk: it is read and the private directory removed at once.
+    ``rotate``: "" (export the current key), "keep" (new key, previous one kept in the keytab)
+    or "drop" (new key only). The file never stays on disk: it is read and the private
+    directory removed at once.
     """
     work = tempfile.mkdtemp(prefix="keytab-", dir=secure_dir(run_dir or RUN_DIR))
     out = Path(work) / DEFAULT_SECRET
     try:
-        res = run(["/bin/bash", PROVISION_SCRIPT, fqdn, account, str(out)])
+        res = run(["/bin/bash", PROVISION_SCRIPT, fqdn, account, str(out), *ROTATE_MODES[rotate]])
         log = (res.stdout + res.stderr).strip()
         if res.returncode != 0:
-            raise RuntimeError(f"provision-keytab.sh: {log[-1500:]}")
+            raise KeytabError(f"provision-keytab.sh: {log[-1500:]}")
         data = out.read_bytes()
         if not data:
-            raise RuntimeError("provision-keytab.sh hat eine leere Keytab geschrieben")
+            raise KeytabError("provision-keytab.sh hat eine leere Keytab geschrieben")
         return data, log
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -106,13 +238,44 @@ def deliver(client: ControlPlaneClient, data: bytes, names: list[str]) -> None:
         client.request("PUT", f"/v1/secrets/{name}", raw=data)
 
 
-def restart_instances(client: ControlPlaneClient, instances: list[dict[str, Any]]) -> list[str]:
-    """Start (create) or restart every instance so it reads the new keytab; return failures."""
+def wait_healthy(
+    client: ControlPlaneClient,
+    name: str,
+    timeout: float = RESTART_TIMEOUT,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
+    """ "" once the instance runs and is healthy (or has no health check); else why not."""
+    deadline = clock() + timeout
+    last = "kein Status"
+    while True:
+        state = client.request("GET", instance_path(name, "status")) or {}
+        health = state.get("health")
+        if state.get("running") and health in ("healthy", None):
+            return ""
+        last = f"läuft: {'ja' if state.get('running') else 'nein'}, Health: {health or '–'}"
+        if health == "unhealthy" or clock() >= deadline:
+            return f"nach {timeout:.0f}s nicht gesund ({last})"
+        sleep(POLL)
+
+
+def restart_instances(
+    client: ControlPlaneClient,
+    instances: list[dict[str, Any]],
+    timeout: float = RESTART_TIMEOUT,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[str]:
+    """Restart (or create) the instances one after another, each health-gated, so they read
+    the new keytab; return one line per instance that did not come back healthy."""
     failed = []
     for inst in instances:
         name = str(inst.get("name"))
         try:
             client.request("POST", instance_path(name, "restart"), timeouts=LONG)
+            why = wait_healthy(client, name, timeout, sleep, clock)
         except Exception as exc:  # noqa: BLE001 - reported per instance, the others go on
-            failed.append(f"{name}: {getattr(exc, 'message', exc)}")
+            why = str(getattr(exc, "message", exc))
+        if why:
+            failed.append(f"{name}: {why}")
     return failed

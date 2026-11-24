@@ -7,6 +7,14 @@ Every endpoint carries ``@authorize`` (the WebUI permission) AND ``@global_admin
 administrator or teacher gets 403 even if a permission was granted to their role by hand.
 Every endpoint of a proxy server names its connection in the path; an unknown connection is
 404, never another server.
+
+aj (the WebUI core) has no CSRF token and its session cookie has no SameSite attribute, and it
+parses a body as JSON whatever its Content-Type. A cross-site form or ``fetch`` with
+``Content-Type: text/plain`` is a "simple request" that carries the cookie (browsers without
+Lax-by-default). Every state-changing endpoint therefore requires ``Content-Type:
+application/json`` (which a cross-site page can only send after a CORS preflight, which aj
+never answers) and, if the browser names an Origin (or else a Referer), that it is this
+WebUI's own address (:func:`check_same_origin`).
 """
 
 from __future__ import annotations
@@ -38,7 +46,10 @@ from .connections import (
     CONFIG_PATH,
     NAME_RE,
     RESERVED_NAMES,
+    BrokenEntry,
+    Connection,
     ConnectionConfigError,
+    ConnectionFileError,
     ConnectionStore,
 )
 
@@ -69,20 +80,95 @@ def require_global_admin(context: Any) -> None:
         raise SecurityError("lm:squid (globaladministrator only)")
 
 
+STATE_CHANGING = ("POST", "PUT", "PATCH", "DELETE")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_of(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of an Origin or Referer value; None if it is not an http(s) URL."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return None
+    return parts.scheme, parts.hostname.lower(), port or _DEFAULT_PORTS[parts.scheme]
+
+
+def _trusted_origins() -> list[str]:
+    """aj's own ``trusted_domains`` (full origins, configured by the admin), if any."""
+    try:
+        import aj
+
+        found = aj.config.data.get("trusted_domains") or []
+    except Exception:  # noqa: BLE001 - tests and older aj have no config: none trusted
+        return []
+    return [str(d) for d in found if isinstance(d, str)]
+
+
+def check_same_origin(http_context: Any) -> None:
+    """Refuse a state-changing request that a page of another site could have sent.
+
+    1. ``Content-Type`` must be ``application/json``: a cross-site page cannot send that
+       without a CORS preflight, which aj does not answer.
+    2. If the browser sends ``Origin`` (every current browser does for POST/PUT/PATCH/DELETE),
+       it must be this WebUI (scheme, host and port of the request's ``Host``) or one of aj's
+       ``trusted_domains``; without ``Origin`` a ``Referer``, if present, must match the same
+       way. ``Origin: null`` (sandboxed frame, privacy redirect) is refused.
+    """
+    env = getattr(http_context, "env", None) or {}
+    ctype = str(env.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        raise EndpointReturn(
+            415,
+            {
+                "error": "content_type",
+                "message": "Content-Type application/json required for this request",
+            },
+        )
+    scheme = "https" if env.get("SSL") or env.get("wsgi.url_scheme") == "https" else "http"
+    own = _origin_of(f"{scheme}://{env.get('HTTP_HOST') or ''}")
+    allowed = {own} | {_origin_of(t) for t in _trusted_origins()}
+    allowed.discard(None)
+    for header in ("HTTP_ORIGIN", "HTTP_REFERER"):
+        value = env.get(header)
+        if value is None or value == "":
+            continue
+        if _origin_of(str(value)) not in allowed:
+            raise EndpointReturn(
+                403,
+                {"error": "origin", "message": f"request from another site refused ({header[5:]})"},
+            )
+        return
+
+
 def global_admin_only(fx: Callable[..., Any]) -> Callable[..., Any]:
-    """Server-side role check plus translation of plugin errors into HTTP answers."""
+    """Server-side role check, same-origin check of state-changing requests, and translation
+    of plugin errors into HTTP answers."""
 
     @wraps(fx)
     def wrapper(self: Any, http_context: Any, **kwargs: Any) -> Any:
         require_global_admin(self.context)
+        if str(getattr(http_context, "method", "")).upper() in STATE_CHANGING:
+            check_same_origin(http_context)
         try:
             return fx(self, http_context, **kwargs)
         except ControlPlaneError as exc:
             raise EndpointReturn(exc.http_status(), exc.as_dict()) from None
+        except ConnectionFileError as exc:
+            raise EndpointReturn(500, {"error": "config", "message": exc.message}) from None
         except ConnectionConfigError as exc:
             raise EndpointReturn(
-                422, {"error": "invalid", "field": exc.field, "message": exc.message}
+                422,
+                {"error": "invalid", "field": exc.field, "code": exc.code, "message": exc.message},
             ) from None
+        except jobs.JobBusy as exc:
+            raise EndpointReturn(
+                409, {"error": "busy", "message": str(exc), "job": exc.job}
+            ) from None
+        except jobs.JobError as exc:
+            raise EndpointReturn(500, {"error": "job", "message": str(exc)}) from None
 
     wrapper.global_admin_only = True  # type: ignore[attr-defined]
     return wrapper
@@ -118,12 +204,15 @@ class Handler(HttpPlugin):
 
     # ------------------------------------------------------------------ helpers
     def _client(self, conn: str) -> ControlPlaneClient:
+        return ControlPlaneClient(self._connection(conn))
+
+    def _connection(self, conn: str) -> Connection:
         found = self.store.get(conn)
         if found is None:
             raise EndpointReturn(
                 404, {"error": "unknown_connection", "message": f"no connection {conn!r}"}
             )
-        return ControlPlaneClient(found)
+        return found
 
     def _audit(self, what: str, **fields: Any) -> None:
         # Never the token: fields are connection/instance names, domains and flags only.
@@ -142,9 +231,8 @@ class Handler(HttpPlugin):
         fqdn = str(body.get("fqdn") or "").strip().lower()
         name = str(body.get("name") or "")
         # a setup started again for the same connection may find it already created
-        hosts = [
-            urlsplit(c.url).hostname or "" for c in self.store.load().values() if c.name != name
-        ] + [c.fqdn for c in self.store.load().values() if c.name != name and c.fqdn]
+        conns = [c for c in self.store.load().values() if c.name != name]
+        hosts = [urlsplit(c.url).hostname or "" for c in conns] + [c.fqdn for c in conns if c.fqdn]
         return precheck.run(
             str(body.get("school") or ""),
             fqdn,
@@ -259,9 +347,9 @@ class Handler(HttpPlugin):
                     },
                 )
             try:
-                job = jobs.spawn("setup", ip, sshsetup.STEPS, payload)
-            except jobs.JobError as exc:
-                raise EndpointReturn(409, {"error": "busy", "message": str(exc)}) from None
+                job = jobs.spawn(
+                    "setup", ip, sshsetup.STEPS, payload, locks=[ip, str(payload["fqdn"])]
+                )
             finally:
                 payload.clear()
             _HOSTKEYS.pop(ip, None)
@@ -273,12 +361,20 @@ class Handler(HttpPlugin):
             body.pop("password", None)
             body.pop("sudo_password", None)
 
+    @get(PREFIX + r"/jobs")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_jobs(self, http_context: Any) -> Any:
+        """The jobs of the last day, running ones first: a reloaded page finds them again."""
+        return jobs.list_jobs()
+
     @get(PREFIX + r"/jobs/(?P<job>[0-9a-f]{16})")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_job(self, http_context: Any, job: str = "") -> Any:
-        state = jobs.load(job)
+        state = jobs.status(job)
         if state is None:
             raise EndpointReturn(404, {"error": "unknown_job", "message": job})
         return state
@@ -288,20 +384,23 @@ class Handler(HttpPlugin):
     @endpoint(api=True)
     @global_admin_only
     def handle_keytab(self, http_context: Any, conn: str = "") -> Any:
-        """D2: (re)create the host's keytab on this DC and send it; restarts the instances."""
-        found = self.store.get(conn)
-        if found is None:
-            raise EndpointReturn(404, {"error": "unknown_connection", "message": conn})
-        fqdn = str(_body(http_context).get("fqdn") or found.fqdn).strip().lower()
+        """D2: a new key for the host's service account on this DC, sent to the host; restarts
+        the instances one by one (health-gated)."""
+        found = self._connection(conn)
+        body = _body(http_context)
+        fqdn = str(body.get("fqdn") or found.fqdn).strip().lower()
         if not precheck.FQDN_RE.match(fqdn):
             raise EndpointReturn(422, {"error": "invalid", "field": "fqdn", "message": "FQDN"})
-        try:
-            job = jobs.spawn(
-                "keytab", conn, sshsetup.KEYTAB_STEPS, {"connection": conn, "fqdn": fqdn}
-            )
-        except jobs.JobError as exc:
-            raise EndpointReturn(409, {"error": "busy", "message": str(exc)}) from None
-        self._audit("keytab", conn=conn, fqdn=fqdn, job=job)
+        drop_old = bool(body.get("drop_old_key", False))
+        host = urlsplit(found.url).hostname or conn
+        job = jobs.spawn(
+            "keytab",
+            conn,
+            sshsetup.KEYTAB_STEPS,
+            {"connection": conn, "fqdn": fqdn, "drop_old_key": drop_old},
+            locks=[host, fqdn],
+        )
+        self._audit("keytab", conn=conn, fqdn=fqdn, drop_old_key=drop_old, job=job)
         return {"job": job}
 
     # -------------------------------------------------------------- connections
@@ -310,7 +409,8 @@ class Handler(HttpPlugin):
     @endpoint(api=True)
     @global_admin_only
     def handle_connections(self, http_context: Any) -> Any:
-        return [c.public() for c in self.store.load().values()]
+        """Every entry of the file; a broken one with ``broken`` and ``problem``."""
+        return [item.public() for item in self.store.items()]
 
     @post(PREFIX + r"/connections")
     @authorize(PERM_CHANGE)
@@ -337,10 +437,35 @@ class Handler(HttpPlugin):
     @endpoint(api=True)
     @global_admin_only
     def handle_connection_remove(self, http_context: Any, conn: str = "") -> Any:
-        if not self.store.remove(conn):
+        """Forget the connection; with ``disable_account=1`` also disable the host's service
+        account in AD (only one this plugin created). The proxy host is not changed."""
+        disable = str((http_context.query or {}).get("disable_account", "")).lower() in (
+            "1",
+            "true",
+        )
+        removed = self.store.remove(conn)
+        if removed is None:
             raise EndpointReturn(404, {"error": "unknown_connection", "message": conn})
-        self._audit("connection remove", conn=conn)
-        return {"removed": conn}
+        self._audit("connection remove", conn=conn, disable_account=disable)
+        answer: dict[str, Any] = {"removed": conn}
+        if disable:
+            answer["account"] = self._disable_account(removed)
+        return answer
+
+    def _disable_account(self, removed: Connection | BrokenEntry) -> dict[str, Any]:
+        if not isinstance(removed, Connection) or not removed.fqdn:
+            return {
+                "ok": False,
+                "message": "FQDN des Proxys unbekannt: Dienstkonto nicht deaktiviert "
+                "(von Hand: samba-tool user disable squid-<host>)",
+            }
+        account = keytab_mod.account_name(removed.fqdn)
+        try:
+            text = keytab_mod.disable_account(account)
+        except keytab_mod.KeytabError as exc:
+            return {"ok": False, "account": account, "message": str(exc)}
+        self._audit("service account disabled", account=account, fqdn=removed.fqdn)
+        return {"ok": True, "account": account, "message": text}
 
     # ------------------------------------------------------------ per server
     @get(PREFIX + "/" + CONN + r"/test")

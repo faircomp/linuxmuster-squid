@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import types
+import re
 from pathlib import Path
 from typing import Any
 
@@ -33,25 +34,32 @@ def test_account_name_fits_ad_and_is_stable() -> None:
     assert long != keytab.account_name("averyveryverylonghostnamf.lmn.lan")
 
 
-class FakeSamba:
-    """samba-tool and provision-keytab.sh as argument lists, recorded."""
+OURS = f"dn: CN=squid-proxy,CN=Users,DC=lmn,DC=lan\ndescription: {keytab.MARKER}\n"
 
-    def __init__(self, user_exists: bool = False, fail: str = "") -> None:
+
+class FakeSamba:
+    """samba-tool and provision-keytab.sh as argument lists, recorded.
+
+    ``show``: the LDIF ``samba-tool user show`` prints for an existing account (None = absent).
+    """
+
+    def __init__(self, user_exists: bool = False, fail: str = "", show: str | None = None) -> None:
         self.calls: list[list[str]] = []
-        self.user_exists = user_exists
+        self.show = show if show is not None else (OURS if user_exists else None)
         self.fail = fail
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         assert isinstance(argv, list) and all(isinstance(a, str) for a in argv)
         self.calls.append(argv)
-        rc = 0
         if argv[:3] == ["samba-tool", "user", "show"]:
-            rc = 0 if self.user_exists else 255
+            if self.show is None:
+                return subprocess.CompletedProcess(argv, 255, "", "ERROR: Unable to find user")
+            return subprocess.CompletedProcess(argv, 0, self.show, "")
         if argv[:2] == ["/bin/bash", keytab.PROVISION_SCRIPT]:
             if self.fail == "provision":
                 return subprocess.CompletedProcess(argv, 1, "", "FATAL: host/x on PROXY$")
             Path(argv[4]).write_bytes(b"\x05\x02KEYTABBYTES")
-        return subprocess.CompletedProcess(argv, rc, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
 
 
 def test_ensure_account_creates_with_random_password_and_no_expiry() -> None:
@@ -59,6 +67,7 @@ def test_ensure_account_creates_with_random_password_and_no_expiry() -> None:
     assert keytab.ensure_account("squid-proxy", samba) == "angelegt"
     assert samba.calls[1][:4] == ["samba-tool", "user", "create", "squid-proxy"]
     assert "--random-password" in samba.calls[1]
+    assert f"--description={keytab.MARKER}" in samba.calls[1]
     assert samba.calls[2] == ["samba-tool", "user", "setexpiry", "squid-proxy", "--noexpiry"]
     samba = FakeSamba(user_exists=True)
     assert keytab.ensure_account("squid-proxy", samba) == "vorhanden"
@@ -116,9 +125,18 @@ def test_spawn_passes_secrets_on_stdin_only(
         def close(self) -> None:
             pass
 
+        def poll(self) -> None:
+            return None
+
     monkeypatch.setattr(jobs.subprocess, "Popen", FakePopen)
     job = jobs.spawn(
-        "setup", "10.0.0.5", [("a", "A")], {"password": PASSWORD}, job_dir=str(tmp_path)
+        "setup",
+        "10.0.0.5",
+        [("a", "A")],
+        {"password": PASSWORD},
+        job_dir=str(tmp_path),
+        systemd_run=None,
+        settle=0.0,
     )
     assert PASSWORD not in " ".join(seen["argv"])
     assert "env" not in seen["kw"]
@@ -176,10 +194,14 @@ def test_runner_bootstraps_without_the_webui(tmp_path: Path) -> None:
 # ------------------------------------------------------------------- SSH setup with fakes
 class FakeChannel:
     def __init__(self, host: "FakeHost") -> None:
+        import threading
+
         self.host = host
         self.stdin = b""
         self.out = b""
         self.status = 0
+        self.status_event = threading.Event()
+        self.status_event.set()
 
     def settimeout(self, t: float) -> None:
         pass
@@ -212,25 +234,52 @@ class FakeChannel:
 class FakeHost:
     """The target VM: answers the fixed scripts like a fresh Ubuntu 24.04 would."""
 
-    def __init__(self, version: str, fingerprint: str, os_line: str = "ubuntu 24.04") -> None:
+    def __init__(
+        self, version: str, fingerprint: str, os_line: str = "ubuntu 24.04", ipok: str = "yes"
+    ) -> None:
         self.version = version
         self.fingerprint = fingerprint
         self.os_line = os_line
+        self.ipok = ipok
         self.log: list[tuple[str, bytes]] = []
         self.files: dict[str, str] = {}
         self.closed = False
+        self.keepalive = 0
+        # detached steps: units started, their exit codes and output, units "still busy"
+        self.units: list[str] = []
+        self.unit_rc: dict[str, int] = {}
+        self.unit_out: dict[str, str] = {}
+        self.busy_polls: dict[str, int] = {}
 
     def answer(self, command: str, stdin: bytes) -> tuple[int, str]:
         if command.startswith("sudo ") and stdin != (SUDO + "\n").encode():
             return 1, "sudo: wrong password"
+        unit = re.search(r"lmn-squid-setup-([a-z]+)\.service", command)
+        if unit and "systemd-run --unit=" in command:
+            self.units.append(unit.group(1))
+            return 0, ""
+        if unit and "rc=$(cat" in command:
+            step = unit.group(1)
+            if self.busy_polls.get(step, 0) > 0:
+                self.busy_polls[step] -= 1
+                return 0, "state=active\n"
+            return 0, f"rc={self.unit_rc.get(step, 0)}\nstate=inactive\n"
+        if unit and "is-active" in command:
+            return 0, "inactive\n"
+        log = re.search(r"tail -c 3500 /run/lmn-squid-setup.status/([a-z]+)\.log", command)
+        if log:
+            return 0, self.unit_out.get(log.group(1), f"{log.group(1)} ok\n")
         if "os-release" in command:
-            return 0, f"os={self.os_line}\narch=amd64\nmem=4000\ndisk=20000\ntime=1700000000\n"
+            return 0, (
+                f"os={self.os_line}\narch=amd64\nmem=4000\ndisk=20000\ntime=1700000000\n"
+                f"ip=127.0.0.1\nipok={self.ipok}\n"
+            )
         if "NTPSynchronized" in command:
             return 0, "server=10.0.0.1\nsynced=yes\noffset=+1.2ms\n"
         if "mktemp -d" in command:
             return 0, "/tmp/lmn-squid-setup.AbCdEf12\n"
-        if "dpkg-query" in command:
-            return 0, f"...\n{self.version}"
+        if "${Version}" in command:
+            return 0, self.version
         if "tls fingerprint" in command:
             return 0, self.fingerprint + "\n"
         if "api_token" in command:
@@ -240,6 +289,12 @@ class FakeHost:
     # paramiko.SSHClient surface used by sshsetup
     def get_transport(self) -> "FakeHost":
         return self
+
+    def set_keepalive(self, seconds: int) -> None:
+        self.keepalive = seconds
+
+    def get_channel(self) -> FakeChannel:
+        return FakeChannel(self)
 
     def open_session(self, timeout: float = 0) -> FakeChannel:
         return FakeChannel(self)
@@ -324,10 +379,13 @@ def test_full_setup_against_a_real_control_plane(
         package_dir=package_dir(tmp_path, version),
         keytab_runner=samba,
         now=lambda: 1700000000,
+        sleep=lambda s: None,
     )
     state = jobs.load(job, str(tmp_path / "jobs"))
     assert state is not None
     assert state["status"] == "ok", json.dumps(state["steps"], indent=1)
+    # the long package steps ran as transient units on the target, the transport has a keepalive
+    assert host.units == ["settle", "docker", "package"] and host.keepalive > 0
     assert [s["status"] for s in state["steps"]] == ["ok"] * len(sshsetup.STEPS)
     # the connection exists, pinned, and its token works
     conn = store.get("proxy")
@@ -339,8 +397,10 @@ def test_full_setup_against_a_real_control_plane(
     for command, stdin in host.log:
         assert PASSWORD not in command and SUDO not in command and TOKEN not in command
         if command.startswith("sudo "):
-            assert command.startswith("sudo -S -k -p '' -- /bin/sh -c ")
+            assert command.startswith("sudo -S -k -p '' -- /bin/sh -c 'exec </dev/null; ")
             assert stdin == (SUDO + "\n").encode()
+        else:
+            assert command.startswith("/bin/sh -c 'exec </dev/null; ")
     text = json.dumps(state)
     for secret in (PASSWORD, SUDO, TOKEN):
         assert secret not in text
@@ -353,7 +413,8 @@ def test_full_setup_against_a_real_control_plane(
     commands = [c for c, _ in host.log]
     assert any("sha256sum -c" in c for c in commands)
     assert any("rm -rf /tmp/lmn-squid-setup.AbCdEf12" in c for c in commands)
-    assert any(c.endswith("'sudo -K'") for c in commands)
+    assert any(c.endswith("; sudo -K'") for c in commands)
+    assert any("rm -rf /run/lmn-squid-setup /run/lmn-squid-setup.status" in c for c in commands)
     assert any("--bind-host 127.0.0.1 --port" in c and "--allow 10.0.0.1" in c for c in commands)
     assert host.closed
 
@@ -361,14 +422,16 @@ def test_full_setup_against_a_real_control_plane(
 def run_failing(tmp_path: Path, host: FakeHost, **kw: Any) -> dict[str, Any]:
     job = jobs.create("setup", "127.0.0.1", sshsetup.STEPS, str(tmp_path / "jobs"))
     rep = jobs.Reporter(job, str(tmp_path / "jobs"))
+    samba = kw.pop("samba", None)
     sshsetup.run_setup(
         payload(**kw),
         rep,
         connect_fn=lambda *a: host,
         store=ConnectionStore(str(tmp_path / "c.yml")),
         package_dir=package_dir(tmp_path, "7.3.10"),
-        keytab_runner=FakeSamba(),
+        keytab_runner=samba or FakeSamba(),
         now=lambda: 1700000000,
+        sleep=lambda s: None,
     )
     state = jobs.load(job, str(tmp_path / "jobs"))
     assert state is not None
@@ -392,7 +455,7 @@ def test_wrong_sudo_password_fails_without_leaking(tmp_path: Path) -> None:
     state = run_failing(tmp_path, host, sudo_password="nope-nope")
     assert state["status"] == "failed"
     failed = [s for s in state["steps"] if s["status"] == "failed"]
-    assert failed[0]["id"] == "time"
+    assert failed[0]["id"] == "settle"  # the first step that needs root
     assert "nope-nope" not in json.dumps(state)
 
 

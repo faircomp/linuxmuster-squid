@@ -152,15 +152,32 @@ from lmn_squid import views  # noqa: E402
 from lmn_squid.connections import ConnectionStore  # noqa: E402
 
 
-class HttpContext:
-    """The parts of aj.http.HttpContext the plugin uses."""
+# What the plugin's own page sends (AngularJS $http on https://server.lmn.lan).
+SAME_ORIGIN = {
+    "CONTENT_TYPE": "application/json;charset=utf-8",
+    "HTTP_HOST": "server.lmn.lan",
+    "HTTP_ORIGIN": "https://server.lmn.lan",
+    "SSL": True,
+}
 
-    def __init__(self, method: str, path: str, body: Any = None, query: dict | None = None):
+
+class HttpContext:
+    """The parts of aj.http.HttpContext the plugin uses (``env`` = the WSGI environment)."""
+
+    def __init__(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        query: dict | None = None,
+        env: dict | None = None,
+    ):
         self.method = method.upper()
         self.path = path
         self.body = json.dumps(body).encode() if body is not None else b""
         self.query = query or {}
         self.status: int | None = None
+        self.env = dict(SAME_ORIGIN if env is None else env)
 
     def json_body(self) -> Any:
         return json.loads(self.body.decode("utf-8"))
@@ -202,9 +219,14 @@ class WebUI:
         self.context.profile = {"activeSchool": "default-school"}
 
     def call(
-        self, method: str, path: str, body: Any = None, query: dict | None = None
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        query: dict | None = None,
+        env: dict | None = None,
     ) -> tuple[int, Any]:
-        ctx = HttpContext(method, path, body, query)
+        ctx = HttpContext(method, path, body, query, env)
         try:
             out = self.handler.handle(ctx)
         except AJ.SecurityError:  # aj.routing: respond_forbidden

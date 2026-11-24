@@ -29,6 +29,8 @@ INSTANCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{1,62}$")
 # normalizes and validates it again.
 DOMAIN_RE = re.compile(r"^\.?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*\.?$")
 MAX_BODY = 16 * 1024 * 1024
+# The answer of the control plane's ClientAllowlist (controlplane/lmnsquid/tls.py).
+ALLOWLIST_DETAIL = "client address not allowed"
 
 SHORT = (3.0, 10.0)  # connect, read: overview, status, lists -- never block the page long
 LONG = (5.0, 900.0)  # create/patch/update/rollback/reconcile: health-gated, may take minutes
@@ -38,7 +40,8 @@ class ControlPlaneError(Exception):
     """A request that did not succeed, in words an admin can act on.
 
     ``kind``: ``unreachable``, ``timeout``, ``fingerprint``, ``tls``, ``auth`` (the control
-    plane refused the token), ``http`` (any other error status) or ``invalid`` (bad input
+    plane refused the token), ``allowlist`` (its TLS listener refused this client's address,
+    ``tls_allowed_clients``), ``http`` (any other error status) or ``invalid`` (bad input
     caught before sending).
     """
 
@@ -205,6 +208,15 @@ class ControlPlaneClient:
                 data = raw.decode("utf-8", "replace")[:2000]
         if resp.status >= 400:
             detail = data.get("detail") if isinstance(data, dict) else data
+            if resp.status == 403 and detail == ALLOWLIST_DETAIL:
+                raise ControlPlaneError(
+                    "allowlist",
+                    f"{self.conn.url}: the proxy host refuses this server's address "
+                    "(tls_allowed_clients); allow the address the school server uses there: "
+                    "lmnsquid tls enable --bind-host <proxy address> --allow <address>",
+                    resp.status,
+                    detail,
+                )
             if resp.status in (401, 403):
                 raise ControlPlaneError(
                     "auth",

@@ -48,7 +48,7 @@ function harness(routes, stored) {
     const $http = {
         get: (u) => respond('GET', u), post: (u, b) => respond('POST', u, b),
         put: (u, b) => respond('PUT', u, b), patch: (u, b) => respond('PATCH', u, b),
-        delete: (u) => respond('DELETE', u),
+        delete: (u, c) => respond('DELETE', u, c),
     };
     const store = Object.assign({}, stored);
     const $window = {localStorage: {
@@ -216,5 +216,47 @@ w.routes['GET /api/lmn/squid/proxy/schema'] = {status: 200, data: SCHEMA};
 ws.createInstance('proxy', 'one');
 assert.deepStrictEqual([ws.instForm.data.realm, ws.instForm.data.visible_hostname, ws.instForm.data.keytab_secret, ws.instForm.data.school],
     ['LMN.LAN', 'proxy.lmn.lan', 'proxy.keytab', 'one']);
+
+// state-changing requests always carry JSON (the server refuses anything else)
+const hz = harness({
+    'GET /api/lmn/squid/connections': {status: 200, data: [
+        {name: 'a', display_name: 'A', url: 'https://a:8443', fingerprint: 'ab'.repeat(32), schools: [], token_set: true},
+        {name: '_1', display_name: 'Bad_Name', broken: true, problem: 'name: ...', schools: []},
+    ]},
+    'GET /api/lmn/squid/a/overview': {status: 200, data: {version: '7.3.10', instances: [inst('default-school', 'teachers', 3128)]}},
+    'GET /api/lmn/squid/jobs': {status: 200, data: [{id: 'fedcba9876543210', kind: 'setup', target: '10.0.0.7', status: 'running'}]},
+    'POST /api/lmn/squid/a/instances/default-school-teachers/restart': {status: 200, data: {}},
+    'DELETE /api/lmn/squid/connections/a': {status: 200, data: {removed: 'a', account: {ok: true, message: 'deaktiviert'}}},
+    'POST /api/lmn/squid/a/keytab': {status: 409, data: {error: 'busy', job: '0123456789abcdef', message: 'busy'}},
+    'GET /api/lmn/squid/jobs/0123456789abcdef': {status: 200, data: {status: 'running', steps: []}},
+});
+const hzs = hz.scope;
+assert.deepStrictEqual(hzs.connections.map((c) => c.name), ['a']);           // broken ones apart
+assert.deepStrictEqual(hzs.brokenConnections.map((c) => c.name), ['_1']);
+assert.strictEqual(hzs.runningJobs[0].id, 'fedcba9876543210');               // found after a reload
+hzs.action(hzs.connections[0], hzs.servers.a.instances[0], 'restart');
+assert.deepStrictEqual(hz.bodies[hz.calls.indexOf('POST /api/lmn/squid/a/instances/default-school-teachers/restart')], {});
+hzs.removeConnection(hzs.connections[0]);
+hzs.removeConnDialog.disable.account = true;
+hzs.confirmRemoveConnection();
+const delIdx = hz.calls.indexOf('DELETE /api/lmn/squid/connections/a?disable_account=1');
+assert.ok(delIdx >= 0, hz.calls.join('\n'));
+assert.strictEqual(hz.bodies[delIdx].headers['Content-Type'], 'application/json;charset=utf-8');
+assert.deepStrictEqual(hz.bodies[delIdx].data, {});
+// edit: a new address without the token is refused in the form already
+hzs.editConnection({name: 'a', display_name: 'A', url: 'https://a:8443', fingerprint: 'ab'.repeat(32), schools: []});
+hzs.connForm.data.url = 'https://evil.example:8443';
+hzs.saveConnection();
+assert.ok(hzs.connForm.errors.token && /token again/.test(hzs.connForm.errors.token));
+hzs.connForm.data.url = 'https://a:8443';
+hzs.connForm.data.display_name = 'A2';
+hzs.connForm.errors = {};
+hzs.saveConnection();
+assert.ok(!hzs.connForm || !hzs.connForm.errors.token);
+// keytab refused as busy: the dialog shows the running job instead
+hzs.openKeytab({name: 'a', display_name: 'A', fqdn: 'a.lmn.lan'});
+hzs.startKeytab();
+assert.strictEqual(hzs.keytabForm.jobId, '0123456789abcdef');
+assert.deepStrictEqual(hz.bodies[hz.calls.indexOf('POST /api/lmn/squid/a/keytab')], {fqdn: 'a.lmn.lan', drop_old_key: false});
 
 console.log('controller checks: ok');

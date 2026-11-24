@@ -110,5 +110,31 @@ else
 fi
 if dcx test -e /tmp/kt5.keytab; then bad "broken sam.ldb: keytab exported"; else pass "broken sam.ldb: no keytab"; fi
 
+echo "== I: rotation -> new KVNO; keep-previous holds both, --rotate only the new one =="
+kvnos(){ dcx sh -c "klist -kt $1 2>/dev/null" | awk '$1 ~ /^[0-9]+$/ {print $1}' | sort -un | tr '\n' ' '; }
+before="$(kvnos /tmp/kt1.keytab)"
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt6.keytab --rotate-keep-previous; then
+  after="$(kvnos /tmp/kt6.keytab)"
+  if [ "$(echo "$after" | wc -w)" -eq 2 ] && [ "$after" != "$before" ]; then
+    pass "keep-previous: two KVNOs ($after, before: $before)"
+  else
+    bad "keep-previous: KVNOs '$after' (before '$before')"
+  fi
+else
+  bad "--rotate-keep-previous failed"
+fi
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt7.keytab --rotate; then
+  only="$(kvnos /tmp/kt7.keytab)"
+  if [ "$(echo "$only" | wc -w)" -eq 1 ]; then pass "--rotate: one KVNO ($only)"; else bad "--rotate: KVNOs '$only'"; fi
+  if dcx sh -c 'kinit -kt /tmp/kt1.keytab ktsvc1 && kdestroy' >/dev/null 2>&1; then
+    bad "the keytab from before the rotation still gets a ticket"
+  else
+    pass "the keytab from before the rotation gets no ticket any more"
+  fi
+else
+  bad "--rotate failed"
+fi
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt8.keytab --bogus; then bad "unknown option accepted"; else pass "unknown option refused"; fi
+
 echo "== provision-keytab smoke: $fail errors =="
 exit "$fail"

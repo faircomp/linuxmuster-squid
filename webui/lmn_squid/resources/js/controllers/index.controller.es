@@ -14,8 +14,19 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     var CONN_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
     var TOKEN_RE = /^[\x21-\x7e]{16,512}$/;
     var FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+    // State-changing requests always carry a JSON body and its Content-Type: the plugin refuses
+    // anything else (views.check_same_origin), so a page of another site cannot reach it.
+    var JSON_HEADERS = {'Content-Type': 'application/json;charset=utf-8'};
+    function post(url, body) {
+        return $http.post(url, body || {});
+    }
+    function del(url) {
+        return $http.delete(url, {data: {}, headers: JSON_HEADERS});
+    }
 
     $scope.connections = [];
+    $scope.brokenConnections = [];
+    $scope.runningJobs = [];
     $scope.servers = {};
     $scope.filter = {server: '', school: ''};
     $scope.loaded = false;
@@ -52,6 +63,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.closeConnForm = function () { $scope.connForm = null; };
     $scope.closeInstForm = function () { $scope.instForm = null; };
     $scope.closeDelete = function () { $scope.deleteDialog = null; };
+    $scope.closeRemoveConn = function () { $scope.removeConnDialog = null; };
     $scope.closeDetail = function () { $scope.detail = null; };
 
     function enc(value) {
@@ -64,6 +76,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             name: gettext('Lower-case letters, digits and hyphens, at most 32 characters.'),
             url: gettext('Must be https://<address>:<port> (plain http only for 127.0.0.1).'),
             token: gettext('The token has 16 to 512 characters without spaces.'),
+            token_reentry: gettext('Enter the token again: the address or the certificate changed.'),
             fingerprint: gettext('A SHA-256 fingerprint: 64 hex digits, with or without colons.'),
             schools: gettext('School names: letters, digits and hyphens, separated by commas.'),
             display_name: gettext('At most 64 characters.'),
@@ -97,6 +110,11 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             fingerprint: gettext('The certificate of the proxy server does not match the pinned fingerprint. Nothing was sent.'),
             tls: gettext('TLS connection failed.'),
             auth: gettext('The proxy server refused the token.'),
+            allowlist: gettext('The proxy server refuses the address of this server (tls_allowed_clients). Allow the address the school server uses: lmnsquid tls enable --allow <address> on the proxy host.'),
+            content_type: gettext('Request refused: it did not come from this page.'),
+            origin: gettext('Request refused: it did not come from this page.'),
+            config: gettext('The connection file is damaged:'),
+            job: gettext('The job could not be started.'),
             unknown_connection: gettext('Unknown connection.'),
             invalid: gettext('Invalid input.'),
             precheck: gettext('The precheck failed, see the list.'),
@@ -104,8 +122,11 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             busy: gettext('A job for this target is already running.')
         };
         var text = kinds[data.error];
-        if (data.error === 'precheck' || data.error === 'hostkey' || data.error === 'busy') {
+        if (data.error === 'precheck' || data.error === 'hostkey' || data.error === 'busy' || data.error === 'origin' || data.error === 'content_type') {
             return text;
+        }
+        if (data.error === 'config' || data.error === 'job') {
+            return text + ' ' + (data.message || '');
         }
         if (!text) {
             var codes = {
@@ -138,7 +159,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var errors = {};
         var data = (resp && resp.data) || {};
         if (data.field) {
-            errors[data.field] = fieldHint(data.field) || gettext('Invalid input.');
+            errors[data.field] = (data.code && fieldHint(data.code)) || fieldHint(data.field) || gettext('Invalid input.');
         }
         if (angular.isArray(data.detail)) {
             data.detail.forEach(function (d) {
@@ -169,7 +190,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.load = function () {
         $scope.loadError = null;
         $http.get(API + '/connections').then(function (resp) {
-            $scope.connections = resp.data;
+            // entries of the file that do not validate: shown with their reason, removable
+            $scope.connections = resp.data.filter(function (c) { return !c.broken; });
+            $scope.brokenConnections = resp.data.filter(function (c) { return c.broken; });
             $scope.loaded = true;
             rebuildGroups();
             $scope.connections.forEach(function (conn) {
@@ -339,7 +362,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             gettext('Re-apply every instance definition of this server?');
         messagebox.show({text: text, positive: gettext('Run now'), negative: gettext('Cancel')}).then(function () {
             $scope.servers[conn.name].busy = true;
-            $http.post(API + '/' + enc(conn.name) + '/' + op).then(function (resp) {
+            post(API + '/' + enc(conn.name) + '/' + op).then(function (resp) {
                 $scope.servers[conn.name].busy = false;
                 var data = resp.data || {};
                 // reconcile names its failures; update-all reports per instance
@@ -369,7 +392,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var data = angular.copy(conn);
         data.schools = conn.schools.join(', ');
         data.token = '';
-        $scope.connForm = {mode: 'edit', data: data, errors: {}};
+        $scope.connForm = {mode: 'edit', data: data, errors: {}, original: {url: conn.url, fingerprint: conn.fingerprint}};
     };
 
     function checkConnection(form) {
@@ -383,10 +406,14 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             errors.url = fieldHint('url');
         }
         var token = d.token || '';
+        var fp = (d.fingerprint || '').replace(/[\s:]/g, '').toLowerCase();
         if ((form.mode === 'add' || token) && !TOKEN_RE.test(token)) {
             errors.token = fieldHint('token');
+        } else if (form.mode === 'edit' && !token && form.original &&
+                (url.replace(/\/$/, '') !== form.original.url || fp !== form.original.fingerprint)) {
+            // the stored token goes only to the server it belongs to
+            errors.token = fieldHint('token_reentry');
         }
-        var fp = (d.fingerprint || '').replace(/[\s:]/g, '').toLowerCase();
         if (fp && !FINGERPRINT_RE.test(fp)) {
             errors.fingerprint = fieldHint('fingerprint');
         }
@@ -428,16 +455,26 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     };
 
     $scope.removeConnection = function (conn) {
-        messagebox.show({
-            text: gettext('Remove the connection to this proxy server? The server and its instances are not changed.'),
-            positive: gettext('Remove connection'),
-            negative: gettext('Cancel')
-        }).then(function () {
-            $http.delete(API + '/connections/' + enc(conn.name)).then(function () {
-                delete $scope.servers[conn.name];
-                $scope.load();
-            }, fail);
-        });
+        $scope.removeConnDialog = {conn: conn, disable: {account: false}};
+    };
+
+    $scope.confirmRemoveConnection = function () {
+        var d = $scope.removeConnDialog;
+        $scope.removeConnDialog = null;
+        var url = API + '/connections/' + enc(d.conn.name);
+        if (d.disable.account) {
+            url += '?disable_account=1';
+        }
+        del(url).then(function (resp) {
+            delete $scope.servers[d.conn.name];
+            var account = resp.data && resp.data.account;
+            if (account && account.ok) {
+                notify.success(account.message);
+            } else if (account) {
+                notify.warning(account.message);
+            }
+            $scope.load();
+        }, fail);
     };
 
     $scope.testConnection = function (conn) {
@@ -638,7 +675,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var d = $scope.deleteDialog;
         $scope.deleteDialog = null;
         var url = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '?keep_logs=' + (d.keep.logs ? 'true' : 'false');
-        $http.delete(url).then(function () {
+        del(url).then(function () {
             notify.success(gettext('Instance deleted.'));
             $scope.loadServer(d.conn.name);
         }, fail);
@@ -648,7 +685,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var run = function () {
             inst.busy = true;
             var url = API + '/' + enc(conn.name) + '/instances/' + enc(inst.name) + '/' + action;
-            $http.post(url, action === 'update' ? {} : undefined).then(function (resp) {
+            post(url, {}).then(function (resp) {
                 inst.busy = false;
                 var data = resp.data || {};
                 if (action === 'update' && data.updated === false && data.failed_image) {
@@ -723,7 +760,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.removeDomain = function (domain) {
         var d = $scope.detail;
         var base = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/' + d.tab;
-        $http.delete(base + '/' + enc(domain)).then(function (resp) {
+        del(base + '/' + enc(domain)).then(function (resp) {
             d.data = resp.data;
             d.dirty = true;
         }, function (resp) { d.error = $scope.errorText(resp); });
@@ -732,7 +769,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.reloadList = function () {
         var d = $scope.detail;
         var base = API + '/' + enc(d.conn.name) + '/instances/' + enc(d.inst.name) + '/' + d.tab;
-        $http.post(base + '/reload').then(function (resp) {
+        post(base + '/reload').then(function (resp) {
             d.dirty = false;
             var notices = (resp.data && resp.data.notices) || [];
             notify.success(gettext('The proxy re-read its lists.') + (notices.length ? ' ' + notices.join(' ') : ''));
@@ -776,6 +813,38 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         };
         poll();
         poller = $interval(poll, 2000);
+    }
+
+    // A job keeps running when the page is reloaded or the tab closed: find it again.
+    $scope.loadJobs = function () {
+        $http.get(API + '/jobs', {ignoreLoadingBar: true}).then(function (resp) {
+            $scope.runningJobs = resp.data.filter(function (j) { return j.status === 'running'; });
+        }, function () {
+            $scope.runningJobs = [];
+        });
+    };
+
+    $scope.showJob = function (jobId) {
+        $scope.jobView = {jobId: jobId};
+        watchJob($scope.jobView, jobId, function () {
+            $scope.loadJobs();
+            $scope.load();
+        });
+    };
+    $scope.closeJob = function () {
+        stopPolling();
+        $scope.jobView = null;
+    };
+
+    // 409 "busy" names the job that holds the host: show its progress instead of an error.
+    function attachBusy(holder, resp) {
+        var data = (resp && resp.data) || {};
+        if (resp && resp.status === 409 && data.error === 'busy' && data.job) {
+            holder.error = $scope.errorText(resp);
+            watchJob(holder, data.job);
+            return true;
+        }
+        return false;
     }
 
     $scope.stepClass = function (status) {
@@ -885,6 +954,10 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             });
         }, function (resp) {
             w.busy = false;
+            if (attachBusy(w, resp)) {
+                w.step = 'run';
+                return;
+            }
             w.error = $scope.errorText(resp);
             if (resp.data && resp.data.precheck) {
                 w.precheck = resp.data.precheck;
@@ -902,7 +975,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
 
     // D2 on an existing connection: (re)create the keytab, send it, restart the instances.
     $scope.openKeytab = function (conn) {
-        $scope.keytabForm = {conn: conn, fqdn: conn.fqdn || '', errors: {}};
+        $scope.keytabForm = {conn: conn, fqdn: conn.fqdn || '', dropOld: false, errors: {}};
     };
     $scope.closeKeytab = function () {
         stopPolling();
@@ -912,7 +985,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var k = $scope.keytabForm;
         k.error = null;
         k.busy = true;
-        $http.post(API + '/' + enc(k.conn.name) + '/keytab', {fqdn: k.fqdn}).then(function (resp) {
+        post(API + '/' + enc(k.conn.name) + '/keytab', {fqdn: k.fqdn, drop_old_key: !!k.dropOld}).then(function (resp) {
             k.busy = false;
             watchJob(k, resp.data.job, function (job) {
                 $scope.loadServer(k.conn.name);
@@ -922,9 +995,12 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             });
         }, function (resp) {
             k.busy = false;
-            k.error = $scope.errorText(resp);
+            if (!attachBusy(k, resp)) {
+                k.error = $scope.errorText(resp);
+            }
         });
     };
 
     $scope.load();
+    $scope.loadJobs();
 });

@@ -170,8 +170,6 @@ msgstr "Instanz anlegen"
 msgid "Create the keytab of this host on the school server and send it"
 msgstr "Keytab dieses Hosts auf dem Schulserver erzeugen und übertragen"
 
-msgid "Creates the service account of this host on the school server if needed, exports its keytab, sends it over the pinned connection and restarts all instances of the host (a new export changes the key version)."
-msgstr "Legt bei Bedarf das Dienstkonto dieses Hosts auf dem Schulserver an, exportiert seine Keytab, überträgt sie über die gepinnte Verbindung und startet alle Instanzen des Hosts neu (ein neuer Export ändert die Schlüsselversion)."
 
 msgid "Data-plane image (optional)"
 msgstr "Proxy-Image (optional)"
@@ -461,8 +459,6 @@ msgstr "Verbindung entfernen"
 msgid "Remove domain"
 msgstr "Domain entfernen"
 
-msgid "Remove the connection to this proxy server? The server and its instances are not changed."
-msgstr "Verbindung zu diesem Proxy-Server entfernen? Der Server und seine Instanzen bleiben unverändert."
 
 msgid "Removes the container, its cache, its lists and its definition."
 msgstr "Entfernt den Container, seinen Cache, seine Listen und seine Definition."
@@ -655,3 +651,51 @@ msgstr "Ohne Proxy-Anmeldung"
 
 msgid "yes"
 msgstr "ja"
+
+msgid "A job is running:"
+msgstr "Ein Auftrag läuft:"
+
+msgid "Creates the service account of this host on the school server if needed, gives it a new random key (the key version goes up, an older copy of the keytab no longer gets tickets), sends the keytab over the pinned connection and restarts the instances of the host one after another, each until it is healthy."
+msgstr "Legt bei Bedarf das Dienstkonto dieses Hosts auf dem Schulserver an, gibt ihm einen neuen Zufallsschlüssel (die Schlüsselversion steigt, eine ältere Kopie der Keytab bekommt keine Tickets mehr), sendet die Keytab über die gepinnte Verbindung und startet die Instanzen des Hosts nacheinander neu, jede, bis sie gesund ist."
+
+msgid "Disable the service account in AD"
+msgstr "Dienstkonto im AD deaktivieren"
+
+msgid "Enter the token again: the address or the certificate changed."
+msgstr "Token erneut eingeben: Adresse oder Zertifikat wurden geändert."
+
+msgid "Invalid entry in the connection file:"
+msgstr "Ungültiger Eintrag in der Verbindungsdatei:"
+
+msgid "Job"
+msgstr "Auftrag"
+
+msgid "Make the previous key invalid at once (after a compromise; clients holding a ticket must log in again)"
+msgstr "Bisherigen Schlüssel sofort ungültig machen (nach einer Kompromittierung; Clients mit einem Ticket müssen sich neu anmelden)"
+
+msgid "Only the account this plugin created for the host (squid-&lt;host&gt;); its keytab then stops working. Account and SPN stay in AD until you delete them (samba-tool user delete)."
+msgstr "Nur das Konto, das dieses Plugin für den Host angelegt hat (squid-&lt;host&gt;); seine Keytab funktioniert danach nicht mehr. Konto und SPN bleiben im AD, bis Sie sie löschen (samba-tool user delete)."
+
+msgid "Remove entry"
+msgstr "Eintrag entfernen"
+
+msgid "Removes the connection from this list. The proxy server and its instances are not changed."
+msgstr "Entfernt die Verbindung aus dieser Liste. Der Proxy-Server und seine Instanzen bleiben unverändert."
+
+msgid "Request refused: it did not come from this page."
+msgstr "Anfrage abgelehnt: sie kam nicht von dieser Seite."
+
+msgid "Show progress"
+msgstr "Fortschritt anzeigen"
+
+msgid "The connection file is damaged:"
+msgstr "Die Verbindungsdatei ist beschädigt:"
+
+msgid "The job could not be started."
+msgstr "Der Auftrag konnte nicht gestartet werden."
+
+msgid "The proxy server refuses the address of this server (tls_allowed_clients). Allow the address the school server uses: lmnsquid tls enable --allow <address> on the proxy host."
+msgstr "Der Proxy-Server lehnt die Adresse dieses Servers ab (tls_allowed_clients). Die Adresse freigeben, mit der der Schulserver ankommt: lmnsquid tls enable --allow <Adresse> auf dem Proxy-Host."
+
+msgid "Without this the keytab also keeps the previous key, so tickets the clients already hold keep working until they expire."
+msgstr "Ohne diese Option enthält die Keytab auch den bisherigen Schlüssel, damit Tickets, die die Clients schon haben, bis zu ihrem Ablauf weiter funktionieren."

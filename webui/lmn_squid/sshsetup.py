@@ -13,6 +13,14 @@ paramiko from the WebUI's Python, no new dependency. Security rules (not negotia
 - A fixed step list in this file. Inputs are checked against patterns first and enter the
   remote commands through ``shlex.quote`` only; nothing the browser sends is executed.
 - Every step is idempotent, so a failed setup can simply be started again.
+
+Robustness on a freshly booted VM: a ``settle`` step waits for cloud-init and finishes an
+interrupted dpkg run; the long package steps (``settle``, ``docker``, ``package``) run on the
+target as transient systemd units (``lmn-squid-setup-<step>``) and are polled over SSH, so a
+dropped SSH session or a killed job never leaves apt/dpkg half done, and a new run first waits
+for a still running unit of an earlier one. Every SSH channel has a read timeout, the transport
+a keepalive, SFTP a timeout; a sudo password can never reach a command's stdin (``exec
+</dev/null`` first).
 """
 
 from __future__ import annotations
@@ -29,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import keytab as keytab_mod
-from .client import ControlPlaneClient
+from .client import ControlPlaneClient, ControlPlaneError
 from .connections import CONFIG_PATH, ConnectionStore, normalize_fingerprint
 from .jobs import Reporter
 
@@ -40,14 +48,23 @@ USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 PACKAGE_DIR = "/usr/share/linuxmuster-squid-webui"
 TLS_PORT = 8443
 CONNECT_TIMEOUT = 15.0
+KEEPALIVE = 15
+SFTP_TIMEOUT = 120.0
+EXIT_STATUS_WAIT = 30.0
+# Remote state of the detached steps: rc and log readable without sudo (no secrets in
+# them); the staged .deb in a root-only directory (the SSH user cannot swap it).
+STATUS_DIR = "/run/lmn-squid-setup.status"
+STAGE_DIR = "/run/lmn-squid-setup"
+POLL = 5.0
 
 STEPS: list[tuple[str, str]] = [
     ("ssh", "SSH-Verbindung mit dem bestätigten Host-Key"),
-    ("preflight", "Ziel prüfen: Ubuntu 24.04, amd64, RAM, Platte, Uhrzeit"),
+    ("preflight", "Ziel prüfen: Ubuntu 24.04, amd64, RAM, Platte, Uhrzeit, Adresse"),
+    ("settle", "Warten auf cloud-init und laufende Paketvorgänge"),
     ("time", "Uhrzeit mit dem Schulserver synchronisieren"),
     ("dns", "DNS-Server: der Schulserver"),
     ("hosts", "Hostname, /etc/hosts, cloud-init"),
-    ("docker", "docker.io installieren"),
+    ("docker", "Docker (docker.io, ein vorhandenes Docker bleibt)"),
     ("package", "linuxmuster-squid installieren (Version des Plugins, sha256 geprüft)"),
     ("tls", "TLS-Listener einschalten (nur der Schulserver darf zugreifen)"),
     ("connection", "Token und Zertifikat lesen, Verbindung anlegen und testen"),
@@ -69,9 +86,22 @@ def fingerprint(key_bytes: bytes) -> str:
     return "SHA256:" + digest.rstrip("=")
 
 
+def require_paramiko() -> Any:
+    """paramiko from the WebUI's venv (webui7 does not pin it); 3.2 brought
+    ``PKey.from_type_string``, which :func:`connect` needs."""
+    import paramiko
+
+    if not hasattr(paramiko.PKey, "from_type_string"):
+        raise RuntimeError(
+            f"paramiko {getattr(paramiko, '__version__', '?')} im Python der WebUI ist zu alt "
+            "(nötig: 3.2 oder neuer)"
+        )
+    return paramiko
+
+
 def scan_host_key(ip: str, port: int = 22, timeout: float = 10.0) -> dict[str, str]:
     """Step 1 of D1: the server's host key, nothing authenticated, nothing sent but SSH."""
-    import paramiko
+    paramiko = require_paramiko()
 
     sock = socket.create_connection((ip, port), timeout=timeout)
     transport = paramiko.Transport(sock)
@@ -90,7 +120,7 @@ def scan_host_key(ip: str, port: int = 22, timeout: float = 10.0) -> dict[str, s
 
 def connect(ip: str, user: str, password: str, keytype: str, key_b64: str) -> Any:
     """Log in with the password, accepting exactly the confirmed host key."""
-    import paramiko
+    paramiko = require_paramiko()
 
     key = paramiko.PKey.from_type_string(keytype, base64.b64decode(key_b64))
     client = paramiko.SSHClient()
@@ -117,9 +147,15 @@ class Remote:
         self.client = client
         self.user = user
         self.sudo_password = sudo_password
+        transport = client.get_transport()
+        if hasattr(transport, "set_keepalive"):
+            # a dead peer is noticed instead of a channel waiting forever (NAT, cable)
+            transport.set_keepalive(KEEPALIVE)
 
     def run(self, script: str, timeout: float = 120.0, root: bool = True) -> tuple[int, str]:
-        command = "/bin/sh -c " + shlex.quote(script)
+        # exec </dev/null first: what sudo did not read of stdin (NOPASSWD, cached
+        # credentials) can never become the input of a command in the script.
+        command = "/bin/sh -c " + shlex.quote("exec </dev/null; " + script)
         sudo = root and self.user != "root"
         if sudo:
             # -S: password from stdin, -k: always ask (so stdin is consumed the same way every
@@ -145,6 +181,9 @@ class Remote:
                 chunks.append(data)
                 if time.monotonic() > deadline:
                     raise StepFailed("", f"Zeitüberschreitung nach {timeout:.0f}s")
+            event = getattr(chan, "status_event", None)
+            if event is not None and not event.wait(EXIT_STATUS_WAIT):
+                raise StepFailed("", f"kein Exit-Status nach {EXIT_STATUS_WAIT:.0f}s")
             status = chan.recv_exit_status()
         finally:
             chan.close()
@@ -157,6 +196,79 @@ class Remote:
             raise StepFailed(step, exc.detail) from None
         if status != 0:
             raise StepFailed(step, f"Exit {status}\n{out}")
+        return out
+
+    def put(self, local: str, remote: str) -> None:
+        """SFTP upload with a timeout on its channel (a stalled network fails the step)."""
+        sftp = self.client.open_sftp()
+        try:
+            channel = sftp.get_channel() if hasattr(sftp, "get_channel") else None
+            if channel is not None:
+                channel.settimeout(SFTP_TIMEOUT)
+            sftp.put(local, remote)
+        finally:
+            sftp.close()
+
+    def detached(
+        self,
+        step: str,
+        script: str,
+        timeout: float,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> str:
+        """Run ``script`` as root in the transient unit ``lmn-squid-setup-<step>`` and poll it.
+
+        The unit survives a dropped SSH session; a unit of an earlier run that still works is
+        waited for first, so two apt runs never overlap. Returns the end of its output.
+        """
+        unit = f"lmn-squid-setup-{step}.service"
+        log, rc = f"{STATUS_DIR}/{step}.log", f"{STATUS_DIR}/{step}.rc"
+        deadline = clock() + timeout
+        active = f"systemctl is-active {unit} || true"
+        while self.must(step, active, root=False, timeout=30.0).strip() in (
+            "active",
+            "activating",
+            "deactivating",
+            "reloading",
+        ):
+            if clock() > deadline:
+                raise StepFailed(step, f"{unit} eines früheren Laufs arbeitet noch")
+            sleep(POLL)
+        inner = f"exec >{log} 2>&1 </dev/null; ( {script} ); echo $? > {rc}.tmp; mv {rc}.tmp {rc}"
+        self.must(
+            step,
+            f"set -e; install -d -m 0755 -o root -g root {STATUS_DIR}; "
+            f"systemctl reset-failed {unit} >/dev/null 2>&1 || true; rm -f {log} {rc} {rc}.tmp; "
+            f"systemd-run --unit={unit} --collect --quiet "
+            f"--description='linuxmuster-squid setup: {step}' /bin/sh -c {shlex.quote(inner)}",
+            timeout=60.0,
+        )
+        poll = (
+            f'if [ -f {rc} ]; then echo "rc=$(cat {rc})"; fi; '
+            f'echo "state=$(systemctl is-active {unit})"'
+        )
+        while True:
+            facts = parse_preflight(self.must(step, poll, root=False, timeout=30.0))
+            if "rc" in facts:
+                break
+            if facts.get("state", "").strip() not in ("active", "activating", "reloading"):
+                # ended without writing its rc: killed (reboot, OOM, systemctl stop)
+                facts = parse_preflight(self.must(step, poll, root=False, timeout=30.0))
+                if "rc" in facts:
+                    break
+                raise StepFailed(step, f"{unit} endete ohne Ergebnis (abgebrochen?)")
+            if clock() > deadline:
+                raise StepFailed(
+                    step,
+                    f"Zeitüberschreitung nach {timeout:.0f}s; {unit} arbeitet auf dem Ziel "
+                    "weiter, die Einrichtung später erneut starten (sie wartet darauf)",
+                )
+            sleep(POLL)
+        _, out = self.run(f"tail -c 3500 {log}", root=False, timeout=30.0)
+        code = facts["rc"].strip()
+        if code != "0":
+            raise StepFailed(step, f"Exit {code}\n{out}")
         return out
 
 
@@ -245,6 +357,15 @@ PREFLIGHT = (
 )
 
 
+def preflight_script(ip: str) -> str:
+    """PREFLIGHT plus whether ``ip`` is an address of the target (the TLS listener binds it)."""
+    q = shlex.quote(ip)
+    return (
+        PREFLIGHT + f"; echo ip={q}; if ip -o -4 addr show | awk '{{print $4}}' | cut -d/ -f1 "
+        f"| grep -qxF {q}; then echo ipok=yes; else echo ipok=no; fi"
+    )
+
+
 def preflight_findings(facts: dict[str, str], now: float) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the target, by install.md section 1."""
     errors, warnings = [], []
@@ -265,6 +386,11 @@ def preflight_findings(facts: dict[str, str], now: float) -> tuple[list[str], li
     skew = abs(int(facts.get("time") or 0) - int(now))
     if skew > 120:
         warnings.append(f"Uhr weicht {skew}s ab (wird im nächsten Schritt synchronisiert)")
+    if facts.get("ipok") == "no":
+        errors.append(
+            f"Die Adresse {facts.get('ip')} ist auf dem Ziel nicht eingerichtet (NAT, falsche "
+            "Adresse in der devices.csv?): der TLS-Listener kann sich nicht daran binden"
+        )
     return errors, warnings
 
 
@@ -330,11 +456,97 @@ def hosts_script(ip: str, fqdn: str, short: str) -> str:
         f"printf '%s %s %s\\n' {qip} {qfq} {qshort} >> /etc/hosts; "
         # cloud-init rewrites /etc/hosts from this template on every boot (manage_etc_hosts)
         f"if [ -f {tmpl} ]; then sed -i 's/^127\\.0\\.1\\.1\\([[:space:]]\\+{{{{fqdn}}}}\\)/{ip}\\1/' {tmpl}; fi; "
+        # and must not set the host name back from its metadata on the next boot
+        "if [ -d /etc/cloud/cloud.cfg.d ]; then printf 'preserve_hostname: true\\n' "
+        "> /etc/cloud/cloud.cfg.d/99-linuxmuster-squid.cfg; fi; "
         f"getent hosts {qfq}"
     )
 
 
-APT = "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -q"
+APT = (
+    "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 "
+    "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -q"
+)
+
+# cloud-init may still install packages or rewrite /etc/hosts and the host name right after
+# the VM booted; an interrupted dpkg run (a dropped session before this release, a power cut)
+# makes every apt-get refuse. dpkg has no lock timeout: retried while another one holds it.
+SETTLE = (
+    "set -e; if command -v cloud-init >/dev/null 2>&1; then "
+    "timeout 900 cloud-init status --wait >/dev/null 2>&1 || true; "
+    'echo "cloud-init: $(cloud-init status 2>/dev/null | head -n 1)"; fi; '
+    "for i in $(seq 1 60); do "
+    "if out=$(DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold "
+    '--configure -a 2>&1); then echo "dpkg: in Ordnung"; exit 0; fi; '
+    'case "$out" in *lock*) sleep 10 ;; *) echo "$out"; exit 1 ;; esac; done; '
+    "echo 'dpkg ist seit 10 Minuten gesperrt'; exit 1"
+)
+
+APT_UPDATE = (
+    "ok=0; for i in $(seq 1 30); do if " + APT + " update; then ok=1; break; fi; "
+    "echo 'apt-get update fehlgeschlagen, neuer Versuch in 10 s'; sleep 10; done; "
+    "[ $ok = 1 ] || { echo 'apt-get update scheitert seit 5 Minuten'; exit 1; }"
+)
+
+# A working Docker stays as it is (docker.io and docker-ce conflict: installing one removes
+# the other with every running container); --no-remove makes apt fail instead of removing.
+DOCKER = (
+    "set -e; if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then "
+    'echo "Docker vorhanden: $(docker --version)"; exit 0; fi; '
+    "if dpkg-query -W -f='${Status}\\n' docker-ce docker.io 2>/dev/null "
+    "| grep -q 'install ok installed'; then systemctl enable --now docker || true; "
+    'if docker info >/dev/null 2>&1; then echo "Docker vorhanden: $(docker --version)"; '
+    "exit 0; fi; echo 'Docker ist installiert, startet aber nicht:'; "
+    "systemctl status --no-pager -n 15 docker || true; exit 1; fi; "
+    + APT_UPDATE
+    + "; "
+    + APT
+    + " install -y --no-remove docker.io; docker --version"
+)
+
+
+def package_script(remote_deb: str, sha: str) -> str:
+    """Copy the uploaded .deb into a root-only directory, check it there, install from there.
+
+    The upload lies in a directory of the SSH user, who could swap it between a check and
+    the install; root's copy cannot be changed by that user any more.
+    """
+    staged = f"{STAGE_DIR}/{Path(remote_deb).name}"
+    return (
+        f"set -e; rm -rf {STAGE_DIR}; install -d -m 0700 -o root -g root {STAGE_DIR}; "
+        f"install -m 0600 -o root -g root {shlex.quote(remote_deb)} {shlex.quote(staged)}; "
+        f"echo {shlex.quote(f'{sha}  {staged}')} | sha256sum -c --status "
+        "|| { echo 'sha256 des Pakets stimmt nicht'; exit 1; }; "
+        + APT_UPDATE
+        + "; "
+        + APT
+        + f" install -y --no-remove {shlex.quote(staged)}"
+    )
+
+
+def tls_script(ip: str, serverip: str) -> str:
+    """Turn the TLS listener on and check that it really listens; on failure say why."""
+    qip, port = shlex.quote(ip), TLS_PORT
+    listen = shlex.quote(f"{ip}:{port}")
+    return (
+        f"set -e; lmnsquid tls enable --bind-host {qip} --port {port} "
+        f"--allow {shlex.quote(serverip)}; systemctl restart linuxmuster-squid; "
+        "ok=0; for i in $(seq 1 40); do if lmnsquid health >/dev/null 2>&1; then ok=1; break; fi; "
+        "sleep 1; done; "
+        f"if [ $ok = 1 ]; then for i in $(seq 1 15); do "
+        f'if ss -Hltn "sport = :{port}" | grep -qF {listen}; then '
+        f"echo TLS-Listener auf {listen}; exit 0; fi; sleep 1; done; "
+        f"echo 'Die API läuft, aber der TLS-Listener {ip}:{port} nicht:'; "
+        "else echo 'Die API antwortet nicht:'; fi; "
+        "journalctl -u linuxmuster-squid -n 15 --no-pager -o cat || true; "
+        "systemctl status --no-pager -n 0 linuxmuster-squid || true; exit 1"
+    )
+
+
+def api_version_matches(deb_version: str, api_version: Any) -> bool:
+    """The control plane reports the PEP 440 form of the Debian version (controlplane/setup.py
+    turns ``7.3.11~rc1`` into ``7.3.11rc1``)."""
+    return isinstance(api_version, str) and api_version == deb_version.replace("~", "")
 
 
 def run_setup(
@@ -345,6 +557,7 @@ def run_setup(
     package_dir: str = PACKAGE_DIR,
     keytab_runner: keytab_mod.Runner = keytab_mod.run_cmd,
     now: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """The fixed step list; stops at the first failed step and says which and why."""
     store = store or ConnectionStore(CONFIG_PATH)
@@ -371,23 +584,30 @@ def run_setup(
 
         current = "preflight"
         rep.set(current, "running")
-        facts = parse_preflight(remote.must(current, PREFLIGHT, root=False))
+        facts = parse_preflight(remote.must(current, preflight_script(s.ip), root=False))
         errors, warnings = preflight_findings(facts, now())
         if errors:
             raise StepFailed(current, "; ".join(errors))
         rep.set(current, "warning" if warnings else "ok", "; ".join(warnings) or str(facts))
 
+        current = "settle"
+        rep.set(current, "running")
+        rep.set(current, "ok", remote.detached(current, SETTLE, timeout=1800.0, sleep=sleep))
+
         current = "time"
         rep.set(current, "running")
         rep.set(current, *time_summary(remote.must(current, time_script(s.serverip), timeout=90.0)))
 
-        for current, script, timeout in (
-            ("dns", dns_script(s.serverip, s.domain, s.server_fqdn), 60.0),
-            ("hosts", hosts_script(s.ip, s.fqdn, s.short), 60.0),
-            ("docker", f"set -e; {APT} update && {APT} install -y docker.io", 1500.0),
+        for current, script in (
+            ("dns", dns_script(s.serverip, s.domain, s.server_fqdn)),
+            ("hosts", hosts_script(s.ip, s.fqdn, s.short)),
         ):
             rep.set(current, "running")
-            rep.set(current, "ok", remote.must(current, script, timeout=timeout))
+            rep.set(current, "ok", remote.must(current, script, timeout=60.0))
+
+        current = "docker"
+        rep.set(current, "running")
+        rep.set(current, "ok", remote.detached(current, DOCKER, timeout=1800.0, sleep=sleep))
 
         current = "package"
         rep.set(current, "running")
@@ -398,37 +618,18 @@ def run_setup(
         if not re.match(r"^/tmp/lmn-squid-setup\.[A-Za-z0-9]{8}$", remote_tmp):
             raise StepFailed(current, f"unerwartetes Temp-Verzeichnis {remote_tmp!r}")
         remote_deb = f"{remote_tmp}/{deb.name}"
-        sftp = client.open_sftp()
-        try:
-            sftp.put(str(deb), remote_deb)
-        finally:
-            sftp.close()
-        out = remote.must(
-            current,
-            f"set -e; echo {shlex.quote(f'{sha}  {remote_deb}')} | sha256sum -c --status; "
-            f"{APT} install -y {shlex.quote(remote_deb)}; "
-            "dpkg-query -W -f='${Version}' linuxmuster-squid",
-            timeout=900.0,
-        )
-        installed = out.strip().splitlines()[-1] if out.strip() else ""
+        remote.put(str(deb), remote_deb)
+        out = remote.detached(current, package_script(remote_deb, sha), timeout=1800.0, sleep=sleep)
+        installed = remote.must(
+            current, "dpkg-query -W -f='${Version}' linuxmuster-squid", root=False
+        ).strip()
         if installed != version:
             raise StepFailed(current, f"installiert ist {installed!r}, erwartet {version}\n{out}")
         rep.set(current, "ok", f"linuxmuster-squid {version} (sha256 {sha[:12]}…)")
 
         current = "tls"
         rep.set(current, "running")
-        rep.set(
-            current,
-            "ok",
-            remote.must(
-                current,
-                f"set -e; lmnsquid tls enable --bind-host {shlex.quote(s.ip)} --port {TLS_PORT} "
-                f"--allow {shlex.quote(s.serverip)}; systemctl restart linuxmuster-squid; "
-                "for i in $(seq 1 40); do lmnsquid health >/dev/null 2>&1 && exit 0; sleep 1; done; "
-                "echo 'API antwortet nicht'; exit 1",
-                timeout=120.0,
-            ),
-        )
+        rep.set(current, "ok", remote.must(current, tls_script(s.ip, s.serverip), timeout=150.0))
 
         current = "connection"
         rep.set(current, "running")
@@ -454,8 +655,19 @@ def run_setup(
         conn = store.update(s.name, data) if existing is not None else store.add(data)
         assert conn is not None
         cp = ControlPlaneClient(conn)
-        api_version = (cp.request("GET", "/v1/version") or {}).get("version")
-        if api_version != version:
+        try:
+            api_version = (cp.request("GET", "/v1/version") or {}).get("version")
+        except ControlPlaneError as exc:
+            if exc.kind == "allowlist":
+                raise StepFailed(
+                    current,
+                    f"Der Proxy lässt nur {s.serverip} zu, der Schulserver kommt offenbar mit "
+                    "einer anderen Adresse an (mehrere Netze, NAT). Auf dem Proxy "
+                    "'lmnsquid tls enable --bind-host … --allow <Adresse>' mit der Adresse aus "
+                    "'journalctl -u linuxmuster-squid' ausführen, dann erneut starten.",
+                ) from None
+            raise
+        if not api_version_matches(version, api_version):
             raise StepFailed(current, f"API meldet Version {api_version}, erwartet {version}")
         rep.set(current, "ok", f"Verbindung {s.name} → {conn.url}, Zertifikat gepinnt")
         rep.result(connection=s.name, fqdn=s.fqdn, version=version)
@@ -463,7 +675,7 @@ def run_setup(
         current = "keytab"
         if s.keytab:
             rep.set(current, "running")
-            rep.set(current, "ok", provision_and_deliver(cp, s.fqdn, keytab_runner))
+            rep.set(current, "ok", provision_and_deliver(cp, s.fqdn, keytab_runner, sleep=sleep))
         else:
             rep.set(current, "skipped", "nicht gewünscht")
 
@@ -471,6 +683,7 @@ def run_setup(
         rep.set(current, "running")
         remote.must(current, f"rm -rf {shlex.quote(remote_tmp)}", root=False)
         remote_tmp = ""
+        remote.must(current, f"rm -rf {STAGE_DIR} {STATUS_DIR}")
         # drop any cached sudo credential; nothing was installed for SSH access
         remote.run("sudo -K", root=False)
         rep.set(
@@ -498,27 +711,44 @@ def run_setup(
 
 
 def provision_and_deliver(
-    cp: ControlPlaneClient, fqdn: str, run: keytab_mod.Runner = keytab_mod.run_cmd
+    cp: ControlPlaneClient,
+    fqdn: str,
+    run: keytab_mod.Runner = keytab_mod.run_cmd,
+    drop_old: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """D2 on an existing connection: account, export, PUT to every keytab name, restarts."""
+    """D2: account, new key (an existing account is rotated), PUT to every keytab name the
+    host's instances use, then each instance restarted and waited for until healthy."""
     account = keytab_mod.account_name(fqdn)
-    state = keytab_mod.ensure_account(account, run)
-    data, _log = keytab_mod.export(fqdn, account, run)
+    try:
+        state = keytab_mod.ensure_account(account, run)
+        rotate = "" if state == "angelegt" else ("drop" if drop_old else "keep")
+        data, _log = keytab_mod.export(fqdn, account, run, rotate=rotate)
+    except keytab_mod.KeytabError as exc:
+        raise StepFailed("keytab", str(exc)) from None
     instances = cp.request("GET", "/v1/instances") or []
     names = keytab_mod.secret_names(instances)
     keytab_mod.deliver(cp, data, names)
     del data
-    failed = keytab_mod.restart_instances(cp, instances)
-    text = f"Dienstkonto {account} ({state}), Keytab als {', '.join(names)} übertragen"
+    failed = keytab_mod.restart_instances(cp, instances, sleep=sleep, clock=clock)
+    key = {
+        "": "neu",
+        "keep": "neuer Schlüssel, der vorige bleibt bis zum Ablauf ausgestellter Tickets gültig",
+        "drop": "neuer Schlüssel, der vorige ist ungültig",
+    }[rotate]
+    text = f"Dienstkonto {account} ({state}; {key}), Keytab als {', '.join(names)} übertragen"
     if instances:
-        text += f", {len(instances) - len(failed)}/{len(instances)} Instanzen neu gestartet"
+        text += (
+            f", {len(instances) - len(failed)}/{len(instances)} Instanzen neu gestartet und gesund"
+        )
     if failed:
-        raise StepFailed("keytab", text + "; fehlgeschlagen: " + "; ".join(failed))
+        raise StepFailed("keytab", text + "; nicht gesund: " + "; ".join(failed))
     return text
 
 
 KEYTAB_STEPS: list[tuple[str, str]] = [
-    ("keytab", "Keytab erzeugen, übertragen, Instanzen neu starten")
+    ("keytab", "Neuen Schlüssel erzeugen, Keytab übertragen, Instanzen einzeln neu starten")
 ]
 
 
@@ -527,6 +757,7 @@ def run_keytab(
     rep: Reporter,
     store: ConnectionStore | None = None,
     keytab_runner: keytab_mod.Runner = keytab_mod.run_cmd,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     store = store or ConnectionStore(CONFIG_PATH)
     try:
@@ -535,11 +766,19 @@ def run_keytab(
         if conn is None or not FQDN_RE.match(fqdn):
             raise ValueError("Verbindung unbekannt oder FQDN ungültig")
         rep.set("keytab", "running")
-        rep.set(
-            "keytab", "ok", provision_and_deliver(ControlPlaneClient(conn), fqdn, keytab_runner)
+        text = provision_and_deliver(
+            ControlPlaneClient(conn),
+            fqdn,
+            keytab_runner,
+            drop_old=bool(payload.get("drop_old_key")),
+            sleep=sleep,
         )
-        if not conn.fqdn:
-            store.update(conn.name, {**conn.public(), "token": "", "fqdn": fqdn})
+        rep.set("keytab", "ok", text)
+        current = store.get(conn.name)
+        if current is not None and not current.fqdn:
+            # only the field this job owns, on the connection as it is now (not the copy
+            # read at the start: the admin may have edited it meanwhile)
+            store.set_fields(conn.name, fqdn=fqdn)
         rep.finish()
     except StepFailed as exc:
         rep.set("keytab", "failed", exc.detail)
