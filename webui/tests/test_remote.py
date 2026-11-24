@@ -516,3 +516,16 @@ def test_remove_connection_with_and_without_disabling(
         "DELETE", "/api/lmn/squid/connections/b", query={"disable_account": "1"}
     )
     assert status == 200 and body["account"]["ok"] and disabled == ["squid-proxy"]
+
+
+def test_too_old_paramiko_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """L6: webui7 does not pin paramiko; PKey.from_type_string needs 3.2."""
+    import sys
+    import types
+
+    old = types.ModuleType("paramiko")
+    old.__version__ = "2.12.0"  # type: ignore[attr-defined]
+    old.PKey = type("PKey", (), {})  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "paramiko", old)
+    with pytest.raises(RuntimeError, match="paramiko 2.12.0 .* zu alt"):
+        sshsetup.connect("10.0.0.5", "admin", "pw", "ssh-ed25519", "AAAA")
