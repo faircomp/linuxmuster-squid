@@ -531,7 +531,7 @@ target category, licence note, `min_entries`, size limit up to 200 MB; validated
 checked like the packaged ones) and own categories (`own_<name>`) with a hand-entered domain list
 (`/v1/catalog/custom…`, CLI `lmnsquid catalog own …`, WebUI "Eigene Listen"). The sources live in
 `/etc/linuxmuster-squid/catalog-custom.yml`; the hand-entered lists in `custom/` next to the
-catalog, where the helper reads them directly: effective within seconds, no build, no reload.
+catalog, where the helper reads them directly: effective after up to ~60 s (squid's answer cache, ttl=60), no build, no reload.
 **Profiles:** students, primary school, teachers, staff, guest WLAN; never applied automatically;
 the WebUI and `lmnsquid filter <name> profile <id> --dry-run` show the changes before applying.
 **The helper** per instance (`lmn-filter-acl`, Python stdlib, `concurrency=100`, `ttl=60`,
@@ -571,9 +571,20 @@ at all can be used does the run fail and the active catalog stay; `status` repor
 than 7 days is a warning.
 **SafeSearch** through squid's `hosts_file`, no decryption: Google (187 country domains of
 `google.com/supported_domains`, pinned in the package, `www.`, bare and `images.`), YouTube
-restricted strict/moderate, Bing, DuckDuckGo. The control plane resolves the services' addresses
-at every change and every container creation; a failed lookup keeps the last known address
-(Google/YouTube: Google's documented address as the last resort). Measured: CONNECT
+restricted strict/moderate, Bing, DuckDuckGo, Ecosia, Brave Search (both by their documented DNS
+override). The control plane resolves the services' addresses at every change and every container
+creation; a failed lookup keeps the last known address, per instance and host-wide
+(Google/YouTube/Ecosia: the documented address as the last resort). Amendment after the cold
+check (2026-11-24): an engine switched on without any known address is blocked by the helper
+(fail closed, decision `safesearch_unavailable`) and reported as `safesearch_unresolved`;
+before, its lines were silently left out and the engine stayed reachable unfiltered. Engines
+with no forceable SafeSearch (Startpage, Qwant, …) are a packaged supplement feed of
+`nosafesearch`, since HaGeZi's list does not name them. An instance whose image lacks the
+filter (label `org.faircomp.linuxmuster-squid.filter`, e.g. after a rollback or the
+`update-all` to an older pinned image) reports `image_without_filter` instead of a healthy
+filter. A source refused by the last run neither counts as missing for `PUT …/filter` nor
+causes a rebuild when it brings the same bytes again (the fingerprint hashes content); a
+`PUT …/filter` without a change writes, reloads and starts nothing. Measured: CONNECT
 `www.google.de` goes to `216.239.38.120` with a valid certificate; the certificates of
 `strict.bing.com` and `safe.duckduckgo.com` verify too, whether their content is then filtered is
 not verified. Switching SafeSearch on pre-selects "search engines without SafeSearch".

@@ -47,7 +47,7 @@ the same AD/Kerberos infrastructure the school already operates.
   ads, telemetry, distraction, AI services, expert categories… from free lists (UT1 CC BY-SA 4.0,
   HaGeZi GPL-3.0, ShadowWhisperer, StevenBlack, Sinfonietta and others) in one host-wide SQLite
   catalog (millions of entries without slowing squid down), lists and strictness per category,
-  own lists, templates, schedules, SafeSearch (Google, YouTube, Bing, DuckDuckGo) without
+  own lists, templates, schedules, SafeSearch (Google, YouTube, Bing, DuckDuckGo, Ecosia, Brave Search) without
   decryption, exceptions, "why is X blocked?" and anonymous statistics.
 - **Control Plane:** hardened systemd service with **REST API** (FastAPI) and
   **CLI** (Typer, thin client) — creates instances, configures policies, and

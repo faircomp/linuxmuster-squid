@@ -129,14 +129,20 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     Lists no instance uses any more leave the catalog and the download
     cache.
   * Own lists: own sources (https URL, checked like the packaged ones) and
-    own categories with a hand-entered domain list that applies within
-    seconds ("lmnsquid catalog own ...", API /v1/catalog/custom).
+    own categories with a hand-entered domain list that applies after up
+    to about a minute ("lmnsquid catalog own ...", API /v1/catalog/custom).
   * SafeSearch per instance without decrypting: Google search (all country
-    domains), YouTube restricted mode (strict/moderate), Bing, DuckDuckGo.
+    domains), YouTube restricted mode (strict/moderate), Bing, DuckDuckGo,
+    Ecosia, Brave Search. An engine switched on whose SafeSearch address
+    cannot be resolved (and was never resolved before) is blocked and
+    reported, not left unfiltered. "Search engines without SafeSearch"
+    also blocks Startpage, Qwant, Mojeek, MetaGer, Yahoo/AOL search, Ask,
+    Dogpile, Yandex and Kagi (packaged supplement list).
   * Containers get the catalog directory as a read-only mount: the
     update-all of the package upgrade that brings the data-plane image with
     the filter replaces every container once (health-gated, as always).
-    Until that image is pinned, filter settings are stored without effect.
+    Until that image is pinned, filter settings are stored without effect,
+    and status, API and WebUI say so (image_without_filter).
   * WebUI plugin: tab "Filter" per instance (groups to fold with "all
     on/off" and counters, search, state on/off/time-controlled, lists per
     category with licence, entries and date, templates with preview,

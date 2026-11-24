@@ -33,6 +33,7 @@ fd.PROTECTED_FILE = os.path.join(CATALOG_DIR, "protected.domains")
 CHECK_EVERY = float(os.environ.get("LMN_FILTER_CHECK_SECONDS", "5"))
 
 TEXT = {
+    fd.SAFESEARCH_UNAVAILABLE: "SafeSearch dieser Suchmaschine ist gerade nicht erzwingbar",
     fd.CATALOG_UNAVAILABLE: "Filterkatalog nicht verfügbar (gesperrt aus Sicherheitsgründen)",
 }
 

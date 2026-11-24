@@ -156,6 +156,8 @@ class FakeDockerService:
             "running": bool(container["running"]),
             "health": container["health"],
             "image": container["image"],
+            # an image tagged "old" stands for one without the category filter (ADR-022)
+            "filter_capable": "old" not in container["image"],
         }
 
     def logs(

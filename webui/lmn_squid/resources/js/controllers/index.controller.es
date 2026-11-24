@@ -783,7 +783,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
 
     // ------------------------------------------------ category filter (ADR-022)
     var DAY_IDS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
-    var NO_SAFESEARCH = {google: false, youtube: 'off', bing: false, duckduckgo: false};
+    var NO_SAFESEARCH = {google: false, youtube: 'off', bing: false, duckduckgo: false, ecosia: false, brave: false};
     $scope.dayIds = DAY_IDS;
     $scope.dayNames = {mo: gettext('Mon'), tu: gettext('Tue'), we: gettext('Wed'), th: gettext('Thu'), fr: gettext('Fri'), sa: gettext('Sat'), su: gettext('Sun')};
     $scope.catalogs = {};
@@ -850,6 +850,18 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return out;
     }
 
+    // every category with variants gets its chosen one, else its default (so no select is empty)
+    function withDefaults(catalog, chosen) {
+        var out = {};
+        ((catalog && catalog.categories) || []).forEach(function (c) {
+            if (c.defaultVariant) {
+                out[c.id] = c.defaultVariant.id;
+            }
+        });
+        Object.keys(chosen || {}).forEach(function (k) { out[k] = chosen[k]; });
+        return out;
+    }
+
     function filterForm(view, catalog) {
         var settings = view.settings || {categories: [], variants: {}, schedules: {}, safesearch: NO_SAFESEARCH};
         var checked = {};
@@ -865,7 +877,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             view: view,
             catalog: catalog,
             checked: checked,
-            variants: angular.copy(settings.variants || {}),
+            variants: withDefaults(catalog, settings.variants),
             schedules: scheduleForm(settings.schedules),
             safesearch: angular.copy(settings.safesearch || NO_SAFESEARCH),
             ui: {query: '', open: open, info: {}},
@@ -1029,7 +1041,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var profile = f.preview.profile;
         f.checked = {};
         (profile.categories || []).forEach(function (c) { f.checked[c] = true; });
-        f.variants = angular.copy(profile.variants || {});
+        f.variants = withDefaults(f.catalog, profile.variants);
         f.schedules = {};
         f.safesearch = angular.copy(profile.safesearch || NO_SAFESEARCH);
         f.preview = null;
@@ -1283,8 +1295,12 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             return s || (a.inst.role < b.inst.role ? -1 : (a.inst.role > b.inst.role ? 1 : 0));
         });
         $scope.filterOverview = {rows: rows};
+        var fill = function () {
+            rows.forEach(function (row) { row.groups = overviewGroups(row.conn, row.filter); });
+        };
+        fill();
         $scope.connections.forEach(function (conn) {
-            loadCatalog(conn.name).then(null, function () { return null; });
+            loadCatalog(conn.name).then(fill, function () { return null; });
         });
     };
     $scope.closeFilterOverview = function () { $scope.filterOverview = null; };
@@ -1308,6 +1324,8 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             catalog_missing_fail_closed: gettext('No catalog: requests are refused (youth protection fails closed). Update the catalog.'),
             catalog_missing: gettext('No catalog: the categories do not work yet. Update the catalog.'),
             catalog_old: gettext('The catalog is older than 7 days: check the nightly update.'),
+            safesearch_unresolved: gettext('SafeSearch is on, but the SafeSearch address of a search engine is unknown: that search engine is blocked until it can be resolved.'),
+            image_without_filter: gettext('Filter configured, but the image of this instance cannot filter: nothing is blocked by categories. Update the image (Container actions → Update image).'),
             catalog_lists_old: gettext('Some lists could not be updated for more than 7 days; the last good version is in use. See the catalog state.'),
             broken: gettext('filter.json on the proxy host is damaged: requests are refused. Save the filter again.')
         };
@@ -1365,7 +1383,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var o = $scope.own;
         var domains = String(o.edit.text || '').split(/[\s,]+/).filter(function (x) { return x; });
         $http.put(API + '/' + enc(o.conn.name) + '/catalog/custom/categories/' + enc(o.edit.id) + '/domains', {domains: domains}).then(function (resp) {
-            notify.success(gettext('List saved; effective within seconds on every instance that uses it.'));
+            notify.success(gettext('List saved; effective within about a minute on every instance that uses it.'));
             o.edit = null;
             $scope.loadOwn();
             return resp;

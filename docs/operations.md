@@ -367,7 +367,9 @@ lmnsquid catalog own add-source own-list --url https://lists.example/x.txt \
 lmnsquid catalog own show
 ```
 
-An own category's domain list applies within seconds on every instance that uses it (no build).
+An own category's domain list applies on every instance that uses it without a build: at once
+for names not asked recently, after up to ~60 s for names squid has cached (the helper's answer
+cache, `ttl=60`).
 An own source (https only, at most 200 MB, formats one-domain-per-line, hosts, wildcard, adblock,
 RPZ) is downloaded and checked like the packaged ones; add only lists whose licence allows the
 school's automated use. The own sources live in `/etc/linuxmuster-squid/catalog-custom.yml`, the
@@ -429,12 +431,33 @@ lmnsquid allowlist <name> reload
 
 **SafeSearch** (no decryption): the proxy connects to the SafeSearch address of the service for
 its host names (squid `hosts_file`), the certificate stays valid. Google search (all 187 country
-domains), YouTube restricted mode strict or moderate, Bing, DuckDuckGo. The addresses are resolved
-at every change and container creation; the last known address is kept when a lookup fails.
-Search engines that cannot be forced (Ecosia, Qwant, Startpage, …) are the category
-`nosafesearch`, pre-selected when SafeSearch is switched on. Limits: clients that bypass the proxy
-bypass SafeSearch too (the firewall must block direct 443/853 and QUIC); AI answers inside the
-search are not covered; Bing/DuckDuckGo: certificate verified, the filtered content not verified.
+domains), YouTube restricted mode strict or moderate, Bing, DuckDuckGo, Ecosia
+(`strict-safe-search.ecosia.org`, Ecosia's documented DNS override) and Brave Search
+(`forcesafe.search.brave.com`, `search.brave.com` only). The addresses are resolved at every
+change and container creation; the last address that worked is kept per instance and host-wide
+(`<lists dir>/.safesearch-addresses.json`) and used when a lookup fails; Google, YouTube and
+Ecosia fall back to the address the service documents. An engine switched on for which no
+address is known at all (first change with DNS down, Bing/DuckDuckGo/Brave) is **blocked**, not
+left unfiltered: the block page says "SafeSearch dieser Suchmaschine ist gerade nicht
+erzwingbar", the instance shows the problem `safesearch_unresolved` (status, API, WebUI) naming
+the engines; the next change or container (re)creation resolves again.
+The category `nosafesearch` ("Suchmaschinen ohne SafeSearch", pre-selected when SafeSearch is
+switched on) blocks the engines that cannot be forced: HaGeZi's list (SearXNG/Whoogle instances
+and similar) plus a packaged supplement, `nosafesearch-extra.domains` (Startpage, Qwant, Mojeek,
+MetaGer, Yahoo and AOL search, Ask, Dogpile, Yandex, Kagi). Startpage documents
+`safe.startpage.com`, but it answers by host name (404 for `www.startpage.com` through that
+address), so a `hosts_file` cannot force it; Qwant documents no mechanism. Limits: clients that
+bypass the proxy bypass SafeSearch too (the firewall must block direct 443/853 and QUIC); AI
+answers inside the search are not covered; Bing/DuckDuckGo/Ecosia/Brave: certificate verified
+(2026-11-24), the filtered content not verified.
+
+**Lists can be wrong.** The categories are third-party lists; a name can sit in a category it
+does not belong to (cold check 2026-11-24: UT1 lists `bet365.com` under `malware`, so staff with
+"security only" see "Malware und Phishing" for a betting site). `lmnsquid filter <name> lookup
+<domain>` (WebUI: "Warum ist eine Seite gesperrt?") names the category, the entry and the source;
+an exception (`lmnsquid allowlist <name> add <domain>`, WebUI tab "Ausnahmen") lets the name
+through for that instance and wins over every category. Report the error to the list's
+maintainer (UT1: the contact on its homepage) so it goes away for everyone.
 
 **API** (bearer as always, schemas in `/v1/schema`): `GET /v1/catalog`, `POST /v1/catalog/update`
 (202, 409 while running), `GET /v1/catalog/lookup?domain=`, `GET /v1/catalog/custom`,

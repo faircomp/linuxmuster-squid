@@ -19,7 +19,8 @@ Inputs, all files (ADR-022):
 * the admin's own categories: ``custom/<id>.domains`` next to the catalog, with their labels in
   ``custom/categories.json``.
 
-Order: exceptions -> protected list -> categories (in the instance's order). The own blocklist
+Order: exceptions -> search engines whose SafeSearch has no address -> protected list ->
+categories (in the instance's order). The own blocklist
 (``blocked.domains``) is not decided here: squid matches it natively, as before.
 """
 
@@ -41,8 +42,9 @@ EXCEPTION = "exception"
 PROTECTED = "protected"
 CATEGORY = "category"
 CATALOG_UNAVAILABLE = "catalog_unavailable"
+SAFESEARCH_UNAVAILABLE = "safesearch_unavailable"
 NONE = "none"
-BLOCKING = (CATEGORY, CATALOG_UNAVAILABLE)
+BLOCKING = (CATEGORY, CATALOG_UNAVAILABLE, SAFESEARCH_UNAVAILABLE)
 
 
 def host_of(value: str) -> str:
@@ -105,6 +107,9 @@ class Policy:
     fail_closed: frozenset[str] = frozenset()
     timezone: str = "UTC"
     allowed: frozenset[str] = frozenset()
+    # host names of search engines with SafeSearch switched on but no address to send them to:
+    # blocked rather than reachable unfiltered
+    safesearch_block: frozenset[str] = frozenset()
     broken: str | None = None  # why filter.json could not be used (then: fail closed)
 
     @classmethod
@@ -135,6 +140,7 @@ class Policy:
             fail_closed=frozenset(str(c) for c in data.get("fail_closed") or []),
             timezone=str(data.get("timezone") or "UTC"),
             allowed=allowed,
+            safesearch_block=frozenset(str(h).lower() for h in data.get("safesearch_block") or []),
         )
 
     def _local(self, now: float) -> datetime.datetime:
@@ -288,6 +294,8 @@ def decide(
     entry = listed(host, policy.allowed, parts)
     if entry:
         return Decision(EXCEPTION, entry=entry)
+    if host in policy.safesearch_block:
+        return Decision(SAFESEARCH_UNAVAILABLE, category="safesearch", entry=host)
     active = policy.active_categories(now)
     if not active:
         return Decision(NONE)

@@ -51,13 +51,23 @@ BING_VIP = "strict.bing.com"
 BING_HOSTS = ("www.bing.com", "bing.com")
 DDG_VIP = "safe.duckduckgo.com"
 DDG_HOSTS = ("duckduckgo.com", "www.duckduckgo.com")
-# Last resort when neither a lookup nor an earlier one gave an address (Google's documented
-# example address); Bing and DuckDuckGo document no fixed address, so they get none.
+# Ecosia: "www.ecosia.org is a CNAME to strict-safe-search.ecosia.org" (support article 562,
+# 2026-02-11); Brave: "search.brave.com IN CNAME forcesafe.search.brave.com", the main name only
+# (safe.search.brave.com/help/safesearch). Certificates via both addresses verified 2026-11-24.
+ECOSIA_VIP = "strict-safe-search.ecosia.org"
+ECOSIA_HOSTS = ("www.ecosia.org", "ecosia.org")
+BRAVE_VIP = "forcesafe.search.brave.com"
+BRAVE_HOSTS = ("search.brave.com",)
+# Last resort when neither a lookup nor an earlier one gave an address: the addresses the
+# services document (Google's example; Ecosia's A record). Bing, DuckDuckGo and Brave document
+# none: without an address their search is blocked instead (see safesearch_hosts).
 FALLBACK = {
     GOOGLE_VIP: "216.239.38.120",
     "restrict.youtube.com": "216.239.38.120",
     "restrictmoderate.youtube.com": "216.239.38.119",
+    ECOSIA_VIP: "77.73.113.2",
 }
+ADDRESSES_FILE = ".safesearch-addresses.json"  # host-wide last known addresses
 
 
 def allowed_list(root: str) -> Blocklist:
@@ -118,10 +128,19 @@ class SafeSearch(BaseModel):
     youtube: Literal["off", "strict", "moderate"] = "off"
     bing: bool = False
     duckduckgo: bool = False
+    ecosia: bool = False
+    brave: bool = False
 
     @property
     def on(self) -> bool:
-        return self.google or self.youtube != "off" or self.bing or self.duckduckgo
+        return (
+            self.google
+            or self.youtube != "off"
+            or self.bing
+            or self.duckduckgo
+            or self.ecosia
+            or self.brave
+        )
 
 
 class FilterSettings(BaseModel):
@@ -219,7 +238,9 @@ class FilterStore:
         """
         self.lists.ensure(name)
         previous = self.read(name) or {}
-        resolved, hosts = self.safesearch_hosts(settings.safesearch, previous.get("resolved"))
+        resolved, hosts, unresolved = self.safesearch_hosts(
+            settings.safesearch, previous.get("resolved")
+        )
         data = {
             "format": fd.FILTER_FORMAT,
             "categories": settings.categories,
@@ -229,6 +250,9 @@ class FilterStore:
             "fail_closed": sorted(fail_closed & set(settings.categories)),
             "timezone": self.timezone,
             "resolved": resolved,
+            # enabled SafeSearch targets without any address: blocked, not left unfiltered
+            "safesearch_unresolved": sorted(unresolved),
+            "safesearch_block": sorted({h for hs in unresolved.values() for h in hs}),
             "updated": time.time(),
         }
         directory = self.lists.dir_for(name)
@@ -244,33 +268,52 @@ class FilterStore:
         safesearch = SafeSearch.model_validate(data.get("safesearch") or {})
         if not safesearch.on:
             return False
-        resolved, hosts = self.safesearch_hosts(safesearch, data.get("resolved"))
+        resolved, hosts, unresolved = self.safesearch_hosts(safesearch, data.get("resolved"))
         target = self.lists.dir_for(name) / SAFESEARCH_FILE
         try:
             unchanged = target.read_text(encoding="utf-8") == hosts
         except OSError:
             unchanged = False
-        if unchanged:
+        if unchanged and sorted(unresolved) == (data.get("safesearch_unresolved") or []):
             return False
         data["resolved"] = resolved
+        data["safesearch_unresolved"] = sorted(unresolved)
+        data["safesearch_block"] = sorted({h for hs in unresolved.values() for h in hs})
         _atomic_write(target, hosts)
         _atomic_write(self.path(name), json.dumps(data, indent=1) + "\n")
         return True
 
+    def _host_addresses(self) -> dict[str, str]:
+        try:
+            data = json.loads((self.lists.root / ADDRESSES_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
     def safesearch_hosts(
         self, safesearch: SafeSearch, known: dict[str, str] | None
-    ) -> tuple[dict[str, str], str]:
-        """(resolved VIP addresses, content of safesearch.hosts) for ``safesearch``."""
-        known = dict(known or {})
+    ) -> tuple[dict[str, str], str, dict[str, tuple[str, ...]]]:
+        """(resolved VIP addresses, content of safesearch.hosts, {engine: its host names} of the
+        enabled engines without any address) for ``safesearch``.
+
+        An address comes from a lookup now, else from the last one that worked on this host or
+        for this instance (both kept), else from the address the service documents.
+        """
+        known = {**self._host_addresses(), **dict(known or {})}
         resolved: dict[str, str] = {}
+        looked_up: dict[str, str] = {}
 
         def address(vip: str) -> str | None:
-            found = self.resolver(vip) or known.get(vip) or FALLBACK.get(vip)
+            now = self.resolver(vip)
+            if now:
+                looked_up[vip] = now
+            found = now or known.get(vip) or FALLBACK.get(vip)
             if found:
                 resolved[vip] = found
             return found
 
         lines: list[str] = []
+        unresolved: dict[str, tuple[str, ...]] = {}
         if safesearch.google:
             ip = address(GOOGLE_VIP)
             if ip:
@@ -280,14 +323,24 @@ class FilterStore:
             ip = address(YOUTUBE_VIP[safesearch.youtube])
             if ip:
                 lines += [f"{ip} {host}" for host in YOUTUBE_HOSTS]
-        for on, vip, hosts in (
-            (safesearch.bing, BING_VIP, BING_HOSTS),
-            (safesearch.duckduckgo, DDG_VIP, DDG_HOSTS),
+        for engine, on, vip, hosts in (
+            ("bing", safesearch.bing, BING_VIP, BING_HOSTS),
+            ("duckduckgo", safesearch.duckduckgo, DDG_VIP, DDG_HOSTS),
+            ("ecosia", safesearch.ecosia, ECOSIA_VIP, ECOSIA_HOSTS),
+            ("brave", safesearch.brave, BRAVE_VIP, BRAVE_HOSTS),
         ):
             if on:
                 ip = address(vip)
                 if ip:
                     lines += [f"{ip} {host}" for host in hosts]
+                else:
+                    unresolved[engine] = hosts
+        if looked_up:
+            merged = {**self._host_addresses(), **looked_up}
+            try:
+                _atomic_write(self.lists.root / ADDRESSES_FILE, json.dumps(merged, indent=1))
+            except OSError:
+                pass  # only the memory of the last addresses is lost
         # One address per name in squid's hosts_file: a later line would replace an earlier one.
         seen: set[str] = set()
         unique: list[str] = []
@@ -296,7 +349,7 @@ class FilterStore:
             if host not in seen:
                 seen.add(host)
                 unique.append(line)
-        return resolved, "".join(f"{line}\n" for line in unique)
+        return resolved, "".join(f"{line}\n" for line in unique), unresolved
 
 
 # ------------------------------------------------------------------------------- views
@@ -320,6 +373,7 @@ def summary(
         return {**empty, "configured": True, "problem": "broken"}
     cats = [str(c) for c in data.get("categories") or []]
     problem = None
+    unresolved = [str(e) for e in data.get("safesearch_unresolved") or []]
     if cats:
         if not catalog_info.get("available"):
             problem = (
@@ -329,6 +383,8 @@ def summary(
             problem = "catalog_old"
         elif catalog_info.get("problems_old"):
             problem = "catalog_lists_old"
+    if problem is None and unresolved:
+        problem = "safesearch_unresolved"
     return {
         "configured": True,
         "categories": len(cats),
@@ -338,7 +394,13 @@ def summary(
         "safesearch": data.get("safesearch") or {},
         "problem": problem,
         # why the catalog is unusable (e.g. an older format), for the WebUI's message
-        "problem_detail": catalog_info.get("error") if problem and "missing" in problem else None,
+        "problem_detail": (
+            catalog_info.get("error")
+            if problem and "missing" in problem
+            else ", ".join(unresolved)
+            if problem == "safesearch_unresolved"
+            else None
+        ),
     }
 
 

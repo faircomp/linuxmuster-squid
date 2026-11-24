@@ -8,7 +8,7 @@
   is downloaded and checked like every other one at the next catalog update.
 * The **domain list** of an own category (entered by hand) lives next to the catalog in
   ``custom/<id>.domains`` with the labels in ``custom/categories.json``: the helper in every
-  container reads them directly, so a change applies within seconds, without a catalog build.
+  container reads them directly, so a change applies after up to ~60 s (squid's answer cache), without a build.
 
 Every write is atomic (temporary file + rename) and serialised by a lock file.
 """

@@ -698,8 +698,8 @@ German ("Bundesland").
                             <i class="fas fa-child text-danger" ng:show="c.fail_closed" title="{{'youth protection' | translate}}: {{'Requests are refused while the catalog is missing' | translate}}"></i>
                             <i class="fas fa-exclamation-triangle text-warning" ng:show="c.warning || variantOf(c).warning" title="{{c.warning}} {{variantOf(c).warning}}"></i>
                             <span class="pull-right">
-                                <small class="text-muted"><span ng:show="variantOf(c).count !== null && variantOf(c).count !== undefined">{{variantOf(c).count | number}}</span><span ng:show="c.own_entries !== null && c.own_entries !== undefined">{{c.own_entries | number}}</span></small>
-                                <select class="input-sm" style="height: 24px; padding: 0 4px; max-width: 100%;" ng:show="c.variants.length > 1" ng:model="detail.filter.variants[c.id]" ng:init="detail.filter.variants[c.id] = detail.filter.variants[c.id] || c.defaultVariant.id" ng:change="variantChanged()" title="{{'Lists:' | translate}} {{variantOf(c).label}}">
+                                <small class="text-muted"><span ng:show="!c.own && variantOf(c).count !== null && variantOf(c).count !== undefined">{{variantOf(c).count | number}}</span><span ng:show="c.own">{{c.own_entries || 0 | number}}</span></small>
+                                <select class="input-sm" style="height: 24px; padding: 0 4px; max-width: 100%;" ng:show="c.variants.length > 1" ng:model="detail.filter.variants[c.id]" ng:change="variantChanged()" title="{{'Lists:' | translate}} {{variantOf(c).label}}">
                                     <option ng:repeat="v in c.variants" value="{{v.id}}">{{v.label}}{{v.default ? ' – ' + ('recommended' | translate) : ''}}</option>
                                 </select>
                                 <a ng:show="detail.filter.checked[c.id]" ng:click="addWindow(c.id)" title="{{'Block only at these times' | translate}}"><i class="fas fa-clock"></i></a>
@@ -711,7 +711,9 @@ German ("Bundesland").
                             <div class="text-muted" ng:show="c.examples.length"><span translate>Examples:</span> <code ng:repeat="x in c.examples">{{x}}</code></div>
                             <div class="text-warning" ng:show="c.warning"><i class="fas fa-exclamation-triangle"></i> {{c.warning}}</div>
                             <div class="text-warning" ng:show="variantOf(c).warning"><i class="fas fa-exclamation-triangle"></i> {{variantOf(c).warning}}</div>
-                            <div class="text-muted" ng:repeat="src in variantOf(c).sources">{{src.name}} – {{src.license}}<span ng:show="src.count !== null && src.count !== undefined">, {{src.count | number}} <span translate>entries</span></span><span ng:show="src.last_modified || src.fetched">, <span translate>as of</span> {{src.last_modified || timeText(src.fetched, detail.filter.catalog.timezone)}}</span><span ng:show="!src.in_catalog">, <span class="text-warning" translate>not downloaded yet</span></span></div>
+                            <div class="text-muted" ng:repeat="src in variantOf(c).sources">{{src.name}} – {{src.license}}<span ng:show="src.count !== null && src.count !== undefined">, {{src.count | number}} <span translate>entries</span></span>
+                                <span ng:show="src.last_modified || src.fetched">, <span translate>as of</span> {{src.last_modified || timeText(src.fetched, detail.filter.catalog.timezone)}}</span>
+                                <span ng:show="!src.in_catalog">, <span class="text-warning" translate>not downloaded yet</span></span></div>
                         </div>
                         <div ng:repeat="w in detail.filter.schedules[c.id]" class="form-inline small" style="margin: 2px 0 2px 20px;">
                             <label ng:repeat="day in dayIds" style="font-weight: normal; margin-right: 4px;"><input type="checkbox" ng:model="w.days[day]" ng:change="filterChanged()"/> {{dayNames[day] | translate}}</label>
@@ -734,7 +736,9 @@ German ("Bundesland").
                     <option value="strict" translate>restricted (strict)</option>
                 </select>
                 <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.bing" ng:change="safesearchChanged()"/> <span translate>Bing</span></label>
-                <label style="font-weight: normal;"><input type="checkbox" ng:model="detail.filter.safesearch.duckduckgo" ng:change="safesearchChanged()"/> <span translate>DuckDuckGo</span></label>
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.duckduckgo" ng:change="safesearchChanged()"/> <span translate>DuckDuckGo</span></label>
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.ecosia" ng:change="safesearchChanged()"/> <span translate>Ecosia</span></label>
+                <label style="font-weight: normal;"><input type="checkbox" ng:model="detail.filter.safesearch.brave" ng:change="safesearchChanged()"/> <span translate>Brave Search</span></label>
             </div>
             <p class="text-muted small" translate>The proxy connects to the SafeSearch address of the service; the certificate stays valid, nothing is decrypted. Search engines that cannot be forced are in the category "Search engines without SafeSearch".</p>
 
@@ -864,7 +868,10 @@ German ("Bundesland").
                 <td>{{row.conn.display_name}}</td>
                 <td>
                     <span ng:show="!row.filter.configured" class="text-muted">{{filterText(row.inst)}}</span>
-                    <div ng:repeat="g in overviewGroups(row.conn, row.filter)" class="small"><strong>{{g.group.label}}</strong> ({{g.items.length}}/{{g.total}}): <span ng:repeat="i in g.items" class="label label-{{i.scheduled ? 'info' : 'success'}}" style="display: inline-block; margin: 1px;" title="{{i.variant}}">{{i.label}}<span ng:show="i.variant"> *</span><span ng:show="i.scheduled"> <i class="fas fa-clock"></i></span></span></div>
+                    <!-- row.groups is computed once per catalog load (openFilterOverview): a function
+                         returning new objects inside ng:repeat breaks the digest -->
+                    <div ng:repeat="g in row.groups" class="small"><strong>{{g.group.label}}</strong> <span ng:bind="'(' + g.items.length + '/' + g.total + ')'"></span>:
+                        <span ng:repeat="i in g.items" class="label label-{{i.scheduled ? 'info' : 'success'}}" style="display: inline-block; margin: 1px;" title="{{i.variant}}">{{i.label}}<span ng:show="i.variant"> *</span><span ng:show="i.scheduled"> <i class="fas fa-clock"></i></span></span></div>
                     <span class="label label-warning" ng:show="row.filter.problem" title="{{filterProblemText(row.filter.problem)}}" translate>problem</span>
                 </td>
                 <td>{{yesNo(safesearchOn(row.filter.safesearch))}}</td>
@@ -887,7 +894,7 @@ German ("Bundesland").
     </div>
     <div class="modal-body">
         <div class="alert alert-danger" ng:show="own.error">{{own.error}}</div>
-        <h5><strong translate>Own categories</strong> <small class="text-muted" translate>a domain list of the school IT, effective within seconds, usable like any category</small></h5>
+        <h5><strong translate>Own categories</strong> <small class="text-muted" translate>a domain list of the school IT, effective within about a minute, usable like any category</small></h5>
         <table class="table table-condensed" ng:show="(own.data.categories || []).length">
             <tr ng:repeat="c in own.data.categories">
                 <td><strong>{{c.label}}</strong> <code>{{c.id}}</code><br/><small class="text-muted">{{c.description}}</small></td>

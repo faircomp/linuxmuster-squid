@@ -398,6 +398,11 @@ fs_.closeBulk(); assert.strictEqual(fs_.bulk, null);
 // overview: rows sorted by school; active categories by group with variant/schedule marks
 fs_.openFilterOverview();
 assert.strictEqual(fs_.filterOverview.rows[0].inst.school, 'default-school');
+// the template repeats over row.groups: computed once, the same array on every digest
+// (a function returning new objects inside ng:repeat never settles and leaves raw {{ }})
+assert.ok(fs_.filterOverview.rows.every((r) => Array.isArray(r.groups)));
+const firstGroups = fs_.filterOverview.rows[0].groups;
+assert.strictEqual(fs_.filterOverview.rows[0].groups, firstGroups);
 const og = fs_.overviewGroups(fs_.connections[0], {active: ['porn', 'ads'], variants: {ads: 'pro'}, scheduled: ['ads']});
 assert.deepStrictEqual(og.map((g) => [g.group.id, g.items.length, g.total]), [['youth', 1, 1], ['ads', 1, 1]]);
 assert.deepStrictEqual(og[1].items[0], {label: 'Werbung und Tracking', variant: 'Pro', scheduled: true});
@@ -438,5 +443,11 @@ fs_.toggleInfo(fs_.detail.filter.catalog.byId.ads);
 assert.strictEqual(fs_.detail.filter.ui.info.ads, true);
 fs_.setAllOpen(false);
 assert.ok(Object.keys(fs_.detail.filter.ui.open).every((k) => !fs_.detail.filter.ui.open[k]));
+
+// a category with variants always has one chosen (no empty select after a template)
+fs_.openDetail(fs_.connections[1], studentsRow, 'filter');
+fs_.detail.filter.catalog.categories.filter((c) => c.defaultVariant).forEach((c) => {
+    assert.ok(c.id in fs_.detail.filter.variants, 'variant chosen for ' + c.id);
+});
 
 console.log('controller checks: ok');

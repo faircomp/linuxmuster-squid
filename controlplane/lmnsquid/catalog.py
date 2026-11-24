@@ -655,8 +655,8 @@ def build_file(
 
 def inputs_fingerprint(config: Config, inputs: Iterable[tuple[dict[str, Any], str]]) -> str:
     """What a catalog is built from: the configuration (categories, variants, sources) and,
-    per used source, the identity of its file (size and mtime of a download, which change only
-    when the source sent new content; the content hash of a local file)."""
+    per used source, the hash of its file's content (a download that brings the same bytes
+    again, e.g. a broken source refused every night, changes nothing)."""
     digest = hashlib.sha256()
     digest.update(str(filterdecision.FORMAT).encode())
     digest.update(
@@ -665,17 +665,14 @@ def inputs_fingerprint(config: Config, inputs: Iterable[tuple[dict[str, Any], st
         ).encode()
     )
     for src, path in inputs:
-        if src.get("path"):
-            try:
-                ident = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-            except OSError:
-                ident = "missing"
-        else:
-            try:
-                st = os.stat(path)
-                ident = f"{st.st_size}:{st.st_mtime_ns}"
-            except OSError:
-                ident = "missing"
+        file_hash = hashlib.sha256()
+        try:
+            with open(path, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    file_hash.update(chunk)
+            ident = file_hash.hexdigest()
+        except OSError:
+            ident = "missing"
         digest.update(f"\n{src['id']}={ident}".encode())
     return digest.hexdigest()
 
@@ -828,6 +825,21 @@ def _good(cache_dir: Path, src_id: str) -> Path:
     return cache_dir / f"{src_id}.good"
 
 
+def _same_file(path: str, other: Path) -> bool:
+    try:
+        if os.path.realpath(path) == os.path.realpath(other):
+            return False  # the fallback itself, not a fresh download
+        with open(path, "rb") as a, open(other, "rb") as b:
+            while True:
+                x, y = a.read(1 << 20), b.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
 def _keep_good(path: str, good: Path) -> None:
     if os.path.realpath(path) == os.path.realpath(good):
         return
@@ -890,7 +902,18 @@ def _update_from_sources(paths: Paths) -> dict[str, Any]:
     # Every source unchanged (304, same local file), the same set of sources and the same
     # configuration: the active catalog is exactly what a build would produce.
     if inputs_fingerprint(config, inputs) == _current_inputs(paths.catalog_dir):
-        problems = {k: {"error": v, "stale": True} for k, v in failed_download.items()}
+        # the same inputs as the active catalog: its sources' problems stand as they were,
+        # unless the source now delivered exactly its last good data again (fixed)
+        current = dict((src["id"], path) for src, path in inputs)
+        problems = {
+            k: {"error": v.get("error", ""), "stale": bool(v.get("stale"))}
+            for k, v in health.items()
+            if k in wanted
+            and isinstance(v, dict)
+            and not (k in current and _same_file(current[k], _good(cache, k)))
+        }
+        for k, v in failed_download.items():
+            problems.setdefault(k, {"error": v, "stale": True})
         return {
             "unchanged": True,
             "sources": fetched,
@@ -1164,13 +1187,39 @@ def missing_for(paths: Paths, config: Config, selection: dict[str, Any]) -> list
     except (OSError, sqlite3.Error, ValueError):
         have = set()
     variants = selection.get("variants") or {}
+    # a source the last run refused is known: it is fetched again by the next run anyway,
+    # a rebuild now would refuse it again (lab: 80-100 s per filter change)
+    failing = {
+        str(p.get("source")) for p in read_json(paths.cache_dir / STATUS).get("problems") or []
+    }
     used = {
         src
         for cat_id in selection.get("categories") or []
         if config.category(cat_id)
         for src in config.sources_for(cat_id, variants.get(cat_id))
     }
-    return sorted(s for s in used if s not in have)
+    return sorted(s for s in used if s not in have and s not in failing)
+
+
+def forget_source(paths: Paths, src_id: str) -> None:
+    """A source the admin removed: out of the reported problems and the cache at once."""
+    for name in (STATUS, "feeds-state.json"):
+        path = paths.cache_dir / name
+        data = read_json(path)
+        if not data:
+            continue
+        if name == STATUS:
+            problems = [p for p in data.get("problems") or [] if p.get("source") != src_id]
+            if problems == (data.get("problems") or []):
+                continue
+            data["problems"] = problems
+        elif src_id in data:
+            del data[src_id]
+        else:
+            continue
+        _write_json(path, data)
+    for suffix in ("download", "good"):
+        (paths.cache_dir / f"{src_id}.{suffix}").unlink(missing_ok=True)
 
 
 def catalog_needed(blocklists_dir: Path, catalog_dir: Path) -> bool:

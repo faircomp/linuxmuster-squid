@@ -138,9 +138,11 @@ categories:
   - id: nosafesearch
     group: bypass
     label: "Suchmaschinen ohne SafeSearch"
-    description: "Suchmaschinen, bei denen sich SafeSearch nicht erzwingen lässt (HaGeZi).
-      Empfohlen, sobald SafeSearch an ist."
-    examples: []
+    description: "Suchmaschinen, bei denen sich SafeSearch nicht erzwingen lässt (HaGeZi und
+      Ergänzung des Pakets: Startpage, Qwant, Mojeek, MetaGer, Yahoo-, AOL-Suche, Ask, Dogpile,
+      Yandex, Kagi). Google, YouTube, Bing, DuckDuckGo, Ecosia und Brave Search werden stattdessen
+      über SafeSearch erzwungen. Empfohlen, sobald SafeSearch an ist."
+    examples: [startpage.com, qwant.com]
   # --- ads and tracking
   - id: ads
     group: ads
@@ -482,6 +484,14 @@ sources:
   - {id: nocoin, name: "NoCoin (Browser-Mining)", license: "MIT", category: security,
      homepage: "https://github.com/hoshsadiq/adblock-nocoin-list", format: domains, min_entries: 50,
      url: "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt"}
+  - id: lmn-nosafesearch
+    name: "linuxmuster-squid (Ergänzung Suchmaschinen ohne SafeSearch)"
+    license: "GPL-3.0-or-later"
+    homepage: "https://github.com/faircomp/linuxmuster-squid"
+    path: "nosafesearch-extra.domains"
+    format: domains
+    category: nosafesearch
+    min_entries: 1
   # Host names of AI services UT1 `ai` does not name (paths such as deepl.com/write cannot be
   # filtered without decrypting); maintained in the package.
   - id: lmn-ai
@@ -502,27 +512,32 @@ profiles:
     description: "Jugendschutz, Sicherheit, Umgehungsschutz, SafeSearch streng."
     categories: [porn, gambling, violence, drugs, dating, security, scam, vpn_proxy, doh,
                  nosafesearch]
-    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true}
+    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true, ecosia: true,
+                 brave: true}
   primary:
     label: "Grundschule"
     description: "Wie Schüler, dazu Ablenkung, KI-Dienste, Downloads und Werbung gesperrt."
     categories: [porn, gambling, violence, drugs, dating, security, scam, vpn_proxy, doh,
                  nosafesearch, social, games, chat, ai, warez, ads, mixed_adult]
-    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true}
+    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true, ecosia: true,
+                 brave: true}
   teachers:
     label: "Lehrkräfte"
     description: "Sicherheit und Umgehungsschutz; kein Jugendschutz (Recherche z. B. zu
       Extremismus oder Drogenprävention)."
     categories: [security, scam, vpn_proxy, doh]
-    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false}
+    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false, ecosia: false,
+                 brave: false}
   staff:
     label: "Verwaltung und Mitarbeitende"
     description: "Sicherheit, Betrug, Werbung (Light) gegen Malvertising, DoH."
     categories: [security, scam, doh, ads]
-    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false}
+    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false, ecosia: false,
+                 brave: false}
   guests:
     label: "Gäste-WLAN"
     description: "Für eine Instanz der Gastgruppe: Jugendschutz, Sicherheit, Filesharing gesperrt
       (Störerhaftung), SafeSearch an; VPN bleibt erlaubt (Firmen-VPN von Gästen)."
     categories: [porn, gambling, violence, drugs, security, scam, warez]
-    safesearch: {google: true, youtube: moderate, bing: true, duckduckgo: true}
+    safesearch: {google: true, youtube: moderate, bing: true, duckduckgo: true, ecosia: true,
+                 brave: true}

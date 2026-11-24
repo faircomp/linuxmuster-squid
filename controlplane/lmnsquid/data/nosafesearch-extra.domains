@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Search engines without a SafeSearch that a network can force (checked 2026-11-24), which the
+# HaGeZi list "Safesearch not supported" does not name. Not here, because the proxy forces their
+# SafeSearch instead (filters.py): Google, YouTube, Bing, DuckDuckGo, Ecosia, Brave Search.
+# Startpage documents safe.startpage.com, but it depends on the Host header (404 for
+# www.startpage.com via that address), so squid's hosts_file cannot force it: blocked.
+startpage.com
+startpage.de
+qwant.com
+mojeek.com
+mojeek.co.uk
+metager.de
+metager.org
+search.yahoo.com
+search.aol.com
+ask.com
+dogpile.com
+yandex.com
+yandex.ru
+kagi.com

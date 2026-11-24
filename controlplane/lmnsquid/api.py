@@ -151,6 +151,11 @@ def create_app(
         result["filter"] = filter_summary(
             filters.read(inst.name), catalog_brief or _catalog_brief(), time.time()
         )
+        flt = result["filter"]
+        if flt["configured"] and flt["categories"] and result.get("filter_capable") is False:
+            # e.g. after a rollback or the update-all to an older pinned image: nothing filters
+            flt["problem"] = "image_without_filter"
+            flt["problem_detail"] = result.get("image")
         return result
 
     def _apply_filter(name: str) -> dict[str, Any]:
@@ -368,8 +373,8 @@ def create_app(
 
     @app.put("/v1/catalog/custom/categories/{cat_id}/domains", dependencies=auth)
     def put_own_domains(cat_id: str, body: dict[str, list[str]]) -> dict[str, Any]:
-        """Replace the hand-entered list; effective within seconds on every instance that uses
-        the category (no catalog build, no reload)."""
+        """Replace the hand-entered list; effective after up to ~60 s (squid's answer cache) on
+        every instance that uses the category (no catalog build, no reload)."""
         domains = _custom(custom.set_domains, cat_id, body.get("domains") or [])
         audit.info("own category domains id=%s count=%d", cat_id, len(domains))
         return {"id": cat_id, "domains": domains}
@@ -400,6 +405,7 @@ def create_app(
     )
     def remove_own_source(src_id: str) -> None:
         _custom(custom.remove_source, src_id)
+        catalog_mod.forget_source(catalog_paths, src_id)
         audit.info("own source remove id=%s", src_id)
 
     # ---------------------------------------------------- write-only secrets (ADR-020)
@@ -640,6 +646,26 @@ def create_app(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"unknown variant {variant!r} of category {cat_id!r}",
                 )
+        before = filters.read(name) or {}
+        same = (
+            before
+            and not before.get("broken")
+            and all(
+                before.get(k, {} if k in ("variants", "schedules", "safesearch") else [])
+                == (body.model_dump(mode="json")[k])
+                for k in ("categories", "variants", "schedules", "safesearch")
+            )
+        )
+        if same:
+            # nothing changed: no write, no reconfigure, no catalog update
+            return {
+                **_filter_view(name),
+                "applied": True,
+                "unchanged": True,
+                "missing_sources": [],
+                "catalog_update_started": False,
+                "warnings": _warnings(config, body),
+            }
         written = filters.write(name, body, config.fail_closed)
         audit.info(
             "filter set name=%s categories=%s safesearch=%s",

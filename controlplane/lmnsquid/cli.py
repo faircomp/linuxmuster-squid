@@ -418,7 +418,7 @@ def own_domains(
     add: list[str] = typer.Option([], "--add", help="domain (repeat)"),
     remove: list[str] = typer.Option([], "--remove", help="domain (repeat)"),
 ) -> None:
-    """Show or change the domain list of an own category (effective within seconds)."""
+    """Show or change the domain list of an own category (effective after up to ~60 s)."""
     url = f"/v1/catalog/custom/categories/{quote(cat_id, safe='')}/domains"
     with _get_client() as c:
         resp = c.get(url)
@@ -538,6 +538,8 @@ def filter_set(
     ),
     bing: Optional[bool] = typer.Option(None, help="SafeSearch for Bing"),
     duckduckgo: Optional[bool] = typer.Option(None, help="SafeSearch for DuckDuckGo"),
+    ecosia: Optional[bool] = typer.Option(None, help="SafeSearch for Ecosia"),
+    brave: Optional[bool] = typer.Option(None, help="SafeSearch for Brave Search"),
 ) -> None:
     """Change categories and SafeSearch; only what you pass changes. Ids: `catalog status`."""
     with _get_client() as c:
@@ -559,6 +561,8 @@ def filter_set(
             ("youtube", youtube),
             ("bing", bing),
             ("duckduckgo", duckduckgo),
+            ("ecosia", ecosia),
+            ("brave", brave),
         ):
             if value is not None:
                 safe[key] = value
@@ -627,7 +631,8 @@ def filter_schedule(
     end: str = typer.Option(..., "--to", help="HH:MM"),
     replace: bool = typer.Option(False, help="replace the category's windows instead of adding"),
 ) -> None:
-    """Block an active category only inside time windows (local time of the proxy host)."""
+    """Block an active category only inside time windows, in the zone filter_timezone of
+    config.yml (default Europe/Berlin; `filter show` names it), not the host's clock zone."""
     with _get_client() as c:
         settings = _current(c, ctx.obj)
         window = {

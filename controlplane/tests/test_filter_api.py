@@ -14,6 +14,7 @@ import pytest
 from conftest import make_catalog
 from pydantic import ValidationError
 
+from lmnsquid import filterdecision as fd
 from lmnsquid import filters as fm
 
 NAME = "default-school-teachers"
@@ -504,3 +505,133 @@ def test_summary_warns_about_lists_stale_for_a_week(
     assert flt["problem"] == "catalog_lists_old"
     info = client.get("/v1/catalog", headers=auth_headers).json()
     assert info["problems"][0]["age_days"] > 8 and info["problems_old"]
+
+
+# ---------------------------------------------------------------- cold check 2026-11-24
+def test_safesearch_without_address_blocks_the_engine_and_says_so(tmp_path: Path) -> None:
+    answers: dict[str, str | None] = {"forcesafesearch.google.com": "216.239.38.120"}
+    store = fm.FilterStore(str(tmp_path), "UTC", resolver=lambda n: answers.get(n))
+    settings = fm.FilterSettings(
+        safesearch=fm.SafeSearch(google=True, bing=True, ecosia=True, brave=True)
+    )
+    data = store.write("s-students", settings, set())
+    # Ecosia has a documented address, Bing and Brave none: blocked, not unfiltered
+    assert data["safesearch_unresolved"] == ["bing", "brave"]
+    assert (
+        "www.bing.com" in data["safesearch_block"]
+        and "search.brave.com" in data["safesearch_block"]
+    )
+    hosts = (tmp_path / "s-students" / "safesearch.hosts").read_text()
+    assert "77.73.113.2 www.ecosia.org" in hosts
+    policy = fd.Policy.from_dict(data, frozenset())
+    verdict = fd.decide("www.bing.com", policy, None, time.time())
+    assert verdict.blocked and verdict.decision == "safesearch_unavailable"
+    assert not fd.decide("www.google.de", policy, None, time.time()).blocked
+    summary = fm.summary(data, {"available": True}, time.time())
+    assert (
+        summary["problem"] == "safesearch_unresolved" and summary["problem_detail"] == "bing, brave"
+    )
+    # Bing resolves once: its address is kept host-wide and used when DNS fails again,
+    # also for another instance
+    answers["strict.bing.com"] = "150.171.28.16"
+    store.write("s-students", settings, set())
+    answers["strict.bing.com"] = None
+    other = store.write("t-students", settings, set())
+    assert other["safesearch_unresolved"] == ["brave"]
+    assert (
+        "150.171.28.16 www.bing.com" in (tmp_path / "t-students" / "safesearch.hosts").read_text()
+    )
+
+
+def test_noop_filter_change_triggers_nothing(
+    client: Any, auth_headers: Any, created: str, docker: Any, app: Any, settings: Any
+) -> None:
+    make_catalog(settings.catalog_dir, {"ads": ["a.example"]})
+    started: list[int] = []
+    app.state.spawn_catalog_update = lambda: started.append(1)
+    _put(client, auth_headers, categories=["ads"], safesearch={"youtube": "strict"})
+    reloads, spawned = len(docker.reloaded), len(started)
+    body = _put(client, auth_headers, categories=["ads"], safesearch={"youtube": "strict"}).json()
+    assert body["unchanged"] is True and body["applied"] is True
+    assert len(docker.reloaded) == reloads and len(started) == spawned
+
+
+def test_a_failing_source_does_not_start_an_update_per_change(
+    client: Any, auth_headers: Any, created: str, app: Any, settings: Any
+) -> None:
+    make_catalog(settings.catalog_dir, {"ads": ["a.example"]})
+    cache = Path(settings.catalog_cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "status.json").write_text(
+        json.dumps(
+            {
+                "state": "ok",
+                "problems": [
+                    {
+                        "source": "hagezi-pro",
+                        "state": "missing",
+                        "error": "0 entries",
+                        "since": time.time(),
+                    }
+                ],
+            }
+        )
+    )
+    started: list[int] = []
+    app.state.spawn_catalog_update = lambda: started.append(1)
+    body = _put(client, auth_headers, categories=["ads"], variants={"ads": "pro"}).json()
+    assert body["missing_sources"] == [] and not body["catalog_update_started"] and started == []
+
+
+def test_removed_own_source_leaves_the_problems_at_once(
+    client: Any, auth_headers: Any, app: Any, settings: Any
+) -> None:
+    app.state.spawn_catalog_update = lambda: None
+    src = {
+        "id": "own-l",
+        "name": "L",
+        "url": "https://l.example/x",
+        "category": "ads",
+        "license": "CC0",
+    }
+    assert (
+        client.post("/v1/catalog/custom/sources", json=src, headers=auth_headers).status_code == 200
+    )
+    cache = Path(settings.catalog_cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "status.json").write_text(
+        json.dumps(
+            {
+                "state": "ok",
+                "problems": [
+                    {
+                        "source": "own-l",
+                        "state": "missing",
+                        "error": "0 entries",
+                        "since": time.time(),
+                    },
+                    {"source": "ut1", "state": "stale", "error": "HTTP 503", "since": time.time()},
+                ],
+            }
+        )
+    )
+    (cache / "own-l.download").write_text("x")
+    assert (
+        client.delete("/v1/catalog/custom/sources/own-l", headers=auth_headers).status_code == 204
+    )
+    problems = client.get("/v1/catalog", headers=auth_headers).json()["problems"]
+    assert [p["source"] for p in problems] == ["ut1"]
+    assert not (cache / "own-l.download").exists()
+
+
+def test_status_names_an_image_that_cannot_filter(
+    client: Any, auth_headers: Any, instance_data: dict[str, Any]
+) -> None:
+    client.post(
+        "/v1/instances", json={**instance_data, "image": "ghcr.io/x/old:1"}, headers=auth_headers
+    )
+    _put(client, auth_headers, categories=["porn", "ads"])
+    flt = client.get("/v1/status", headers=auth_headers).json()[0]["filter"]
+    assert flt["problem"] == "image_without_filter" and flt["problem_detail"] == "ghcr.io/x/old:1"
+    single = client.get(f"/v1/instances/{NAME}/status", headers=auth_headers).json()
+    assert single["filter"]["problem"] == "image_without_filter"

@@ -56,6 +56,8 @@ COPY lists-sync.sh   /usr/local/bin/lists-sync.sh
 # Category filter (ADR-022): the external ACL helper, its decision module (a byte-identical copy
 # of controlplane/lmnsquid/filterdecision.py) and the HTTP block page. python3 brings sqlite3;
 # tzdata the zones for the schedules.
+# The control plane reads this label to tell an instance that its image cannot filter.
+LABEL org.faircomp.linuxmuster-squid.filter="2"
 COPY lmn-filter-acl  /usr/local/bin/lmn-filter-acl
 COPY lmn_filterdecision.py /usr/local/bin/lmn_filterdecision.py
 COPY errors/ERR_LMN_BLOCKED /usr/share/squid/errors/templates/ERR_LMN_BLOCKED

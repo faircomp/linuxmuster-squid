@@ -979,8 +979,8 @@ msgstr "Kennung"
 msgid "Licence of the list"
 msgstr "Lizenz der Liste"
 
-msgid "List saved; effective within seconds on every instance that uses it."
-msgstr "Liste gespeichert; wirkt innerhalb von Sekunden in jeder Instanz, die sie nutzt."
+msgid "List saved; effective within about a minute on every instance that uses it."
+msgstr "Liste gespeichert; wirkt nach spätestens etwa einer Minute in jeder Instanz, die sie nutzt."
 
 msgid "Lists:"
 msgstr "Listen:"
@@ -1045,8 +1045,8 @@ msgstr "Einige gewählte Listen sind noch nicht im Katalog; sie werden geladen (
 msgid "URL (https)"
 msgstr "URL (https)"
 
-msgid "a domain list of the school IT, effective within seconds, usable like any category"
-msgstr "eine Domainliste der Schul-IT, wirkt innerhalb von Sekunden, nutzbar wie jede Kategorie"
+msgid "a domain list of the school IT, effective within about a minute, usable like any category"
+msgstr "eine Domainliste der Schul-IT, wirkt nach spätestens etwa einer Minute, nutzbar wie jede Kategorie"
 
 msgid "a list on the internet (https only), downloaded and checked like the packaged ones at every catalog update"
 msgstr "eine Liste im Internet (nur https), bei jeder Katalog-Aktualisierung geladen und geprüft wie die mitgelieferten"
@@ -1152,3 +1152,15 @@ msgstr "nur gelistet in"
 
 msgid "since"
 msgstr "seit"
+
+msgid "Ecosia"
+msgstr "Ecosia"
+
+msgid "Brave Search"
+msgstr "Brave Search"
+
+msgid "SafeSearch is on, but the SafeSearch address of a search engine is unknown: that search engine is blocked until it can be resolved."
+msgstr "SafeSearch ist an, aber die SafeSearch-Adresse einer Suchmaschine ist unbekannt: diese Suchmaschine ist gesperrt, bis die Adresse aufgelöst werden kann."
+
+msgid "Filter configured, but the image of this instance cannot filter: nothing is blocked by categories. Update the image (Container actions → Update image)."
+msgstr "Filter konfiguriert, aber das Image der Instanz kann nicht filtern: nach Kategorien wird nichts gesperrt. Image aktualisieren (Container-Aktionen → Image aktualisieren)."

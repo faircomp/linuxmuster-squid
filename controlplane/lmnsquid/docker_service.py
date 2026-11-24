@@ -84,6 +84,7 @@ _RELOAD = (
 _NOTICE_PREFIX = "linuxmuster-squid: "
 # The host-wide category catalog, mounted read-only into every container (ADR-022).
 CATALOG_CONTAINER_DIR = "/etc/squid/catalog"
+FILTER_LABEL = "org.faircomp.linuxmuster-squid.filter"
 # Anonymous filter statistics (day + category per filtered request) summed per day; the
 # category ids are the catalog's ([a-z0-9_]), nothing from a request is in this text.
 _FILTER_STATS = (
@@ -534,6 +535,7 @@ class DockerService:
         image_obj = container.image
         if image_obj is not None and image_obj.tags:
             image = image_obj.tags[0]
+        labels = (getattr(image_obj, "labels", None) or {}) if image_obj is not None else {}
 
         return {
             "name": name,
@@ -541,6 +543,8 @@ class DockerService:
             "running": running,
             "health": health,
             "image": image,
+            # the data-plane image has the category filter (label set by image/Dockerfile)
+            "filter_capable": bool(labels.get(FILTER_LABEL)),
         }
 
     def logs(

@@ -720,3 +720,30 @@ def test_unused_sources_leave_catalog_and_cache(tmp_path: Path, monkeypatch: Any
     assert not any(p.name.startswith("hagezi-pro.") for p in paths.cache_dir.iterdir())
     state = json.loads((paths.cache_dir / "sources-state.json").read_text())
     assert "hagezi-pro" not in state
+
+
+def test_a_source_refused_again_with_the_same_bytes_builds_nothing(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    files: dict[str, list[str] | None] = {
+        "u-ads": [f"ad{i}.example" for i in range(10)],
+        "u-porn": ["only-one.example"],
+    }
+    paths = _url_world(tmp_path, monkeypatch, files)
+    assert cm.update(paths)["problems"][0]["source"] == "u-porn"
+    built = os.readlink(paths.catalog_dir / cm.CURRENT)
+    time.sleep(1.05)  # a new download gets a new mtime; only the content counts
+    again = cm.update(paths)
+    assert again["unchanged"] is True and again["problems"][0]["source"] == "u-porn"
+    assert os.readlink(paths.catalog_dir / cm.CURRENT) == built
+
+
+def test_search_engines_without_safesearch_are_completed() -> None:
+    config = cm.load_config()
+    assert "lmn-nosafesearch" in config.sources_for("nosafesearch")
+    path = cm.DATA_DIR / "nosafesearch-extra.domains"
+    names = set(fd.read_domains(str(path)))
+    assert {"startpage.com", "qwant.com", "mojeek.com"} <= names
+    # forced through SafeSearch instead of blocked
+    assert not names & {"ecosia.org", "search.brave.com", "bing.com", "duckduckgo.com"}
+    assert config.profiles["students"]["safesearch"]["ecosia"] is True

@@ -144,6 +144,8 @@ def test_real_filter_mount_reload_and_stats(tmp_path: Path) -> None:
         mounts = {m["Destination"]: m for m in container.attrs["Mounts"]}
         assert mounts["/etc/squid/catalog"]["RW"] is False
         assert svc.filter_active(inst.name) is True
+        # the status tells a filtering image from an older one (cold check 2026-11-24)
+        assert svc.status(inst.name)["filter_capable"] is True
         svc.filters.write(
             inst.name,
             FilterSettings(categories=["porn"], safesearch=SafeSearch(google=True)),
@@ -252,6 +254,7 @@ def test_real_old_image_ignores_the_noauth_list(tmp_path: Path) -> None:
     svc.noauth.add(inst.name, "office.com")  # a list that is there before the container
     try:
         status = svc.ensure_running(inst)  # health-gated: raises if it does not come up
+        assert svc.status(inst.name)["filter_capable"] is False
         assert status["running"] is True and status["health"] == "healthy"
         assert svc.noauth_active(inst.name) is False
         assert svc.reload(inst.name)["reloaded"] is True  # the blocklist reload still works

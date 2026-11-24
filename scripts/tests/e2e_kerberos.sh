@@ -269,6 +269,23 @@ fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
 sleep 3
 expect "ads pro: pro -> 403" 403 "$(fcode teacher1 http://pro.example.internal/)"
 expect "ads pro: light -> 200" 200 "$(fcode teacher1 http://light.example.internal/)"
+log "filter: SafeSearch on without an address blocks that engine (fail closed)"
+expect "bing without safesearch_block -> not refused by the filter" 1 \
+  "$(code=$(fcode teacher1 http://www.bing.com/); [ "$code" != 403 ] && echo 1 || echo "$code")"
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "variants": {"ads": "pro"}, "fail_closed": ["porn"], "safesearch_block": ["www.bing.com", "bing.com"]'
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+page=$($DC run --rm --entrypoint sh test-client -c '
+  export KRB5CCNAME=FILE:/tmp/cc; printf %s "Passw0rd!" | kinit teacher1@EXAMPLE.INTERNAL >/dev/null 2>&1
+  curl -s --proxy http://squid7.example.internal:3128 --proxy-negotiate -U : http://www.bing.com/' 2>/dev/null)
+if printf '%s' "$page" | grep -q 'SafeSearch dieser Suchmaschine'; then
+  echo "  [PASS] www.bing.com refused: SafeSearch not enforceable"
+else
+  echo "  [FAIL] www.bing.com not refused for SafeSearch: $(printf '%s' "$page" | head -c 300)"; rc=$((rc + 1))
+fi
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "variants": {"ads": "pro"}, "fail_closed": ["porn"]'
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
 log "filter: own category list changed without reconfigure"
 expect "own category: own -> 403" 403 "$(fcode teacher1 http://own.example.internal/)"
 printf 'own.example.internal\nfresh.example.internal\n' > "$FILTER_DIR/catalog/custom/.n.tmp"
@@ -290,7 +307,7 @@ sleep 3
 expect "catalog back: secure2 (teacher) -> 200" 200 "$(fcode teacher1 http://secure2.example.internal/)"
 log "filter: statistics hold day and category only"
 stats=$(fsquid sh -c 'cat /var/log/squid/filter.log' 2>/dev/null)
-if printf '%s\n' "$stats" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} (porn|ai|ads|own_e2e|catalog_unavailable)$' \
+if printf '%s\n' "$stats" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} (porn|ai|ads|own_e2e|catalog_unavailable|safesearch)$' \
    && ! printf '%s' "$stats" | grep -Eq 'teacher1|10\.228\.'; then
   echo "  [PASS] filter.log: $(printf '%s\n' "$stats" | awk '{print $2}' | sort | uniq -c | tr -s ' \n' ' ')"
 else

@@ -181,3 +181,33 @@ def test_every_dialog_scrolls_inside_the_window(tmp_path: Path) -> None:
 def test_less_resources_are_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="plain CSS"):
         build_plugin.build_css(tmp_path, ["resources/x.less"])
+
+
+def test_templates_repeat_over_stable_collections() -> None:
+    """ng:repeat over a function that builds new objects on every call never lets the digest
+    settle: angular gives up and leaves expressions as raw ``{{ }}`` (cold check 2026-11-24,
+    overview "Filter je Schule"). Allowed calls return stored objects or plain strings."""
+    stable = {"schools", "variantOf"}  # strings / an object of the loaded catalog
+    for page in (WEBUI / "lmn_squid" / "resources" / "partial").glob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        for expr in re.findall(r'ng[:-]repeat="([^"]+)"', text):
+            source = expr.split(" in ", 1)[1]
+            for call in re.findall(r"([A-Za-z_$][\w$]*)\(", source):
+                assert call in stable, f"{page.name}: ng:repeat over {call}(): {expr}"
+        # interpolation is well formed: no stray braces a parse error would leave on screen
+        for match in re.finditer(r"\{\{(.*?)\}\}", text, re.S):
+            assert "{" not in match.group(1) or ":" in match.group(1), match.group(0)
+        assert "{{{" not in text and "}}}" not in text
+        # lintian takes HTML with a line over 512 characters for generated code and reports
+        # source-is-missing for the source package (cold check 2026-11-24)
+        longest = max(len(line) for line in text.splitlines())
+        assert longest <= 512, f"{page.name}: line of {longest} characters"
+
+
+def test_own_category_shows_one_counter() -> None:
+    """An own category showed "02": the list count (0) and its own entries (2) side by side."""
+    text = (WEBUI / "lmn_squid" / "resources" / "partial" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert 'ng:show="!c.own && variantOf(c).count' in text
+    assert 'ng:show="c.own">{{c.own_entries || 0 | number}}' in text

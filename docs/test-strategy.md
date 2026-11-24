@@ -224,7 +224,15 @@ acceptance list in `deployment-gpo.md`.
   handshake); the variant of `ads` switched from light to pro (the other list's name blocked, the
   first one free again); an own category's list changed without reconfigure; fail-closed while
   the catalog is missing (exception still 200), back after it returns; `filter.log` holds day and
-  category only. Lab plan: `work/tasks/squid-filterkategorien.md`.
+  category only; a search engine in `safesearch_block` refused with the SafeSearch text.
+  Cold check 2026-11-24 adds: SafeSearch without an address blocks the engine and is reported,
+  last addresses kept host-wide (`test_filter_api.py`); a source refused again with the same
+  bytes builds nothing, the supplement of `nosafesearch` (`test_catalog.py`); a no-op
+  `PUT …/filter` reloads and starts nothing, a refused source is not "missing", a removed own
+  source leaves the problems at once, an image without the filter label is reported
+  (`test_filter_api.py`, `test_docker_integration.py`); templates repeat only over stable
+  collections and keep lines under lintian's 512 characters (`webui/tests/test_build.py`).
+  Lab plan: `work/tasks/squid-filterkategorien.md`.
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke
