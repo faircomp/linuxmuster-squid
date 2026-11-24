@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -I
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Squid external ACL helper of the category filter (ADR-022).
+
+squid.conf: ``external_acl_type lmn_filter ... concurrency=N %DST /usr/local/bin/lmn-filter-acl``
+(and the same with ``%ssl::>sni``). Squid sends ``<channel> <host>`` per line; the answer is
+``<channel> OK tag=lmnfilter category=<id> message="<text>"`` when the request is to be
+blocked (the ACL matches, ``http_access deny filter_blocked``) and ``<channel> ERR`` otherwise.
+The decision is ``lmn_filterdecision.decide`` (the control plane's ``lmnsquid.filterdecision``,
+byte-identical). Files are re-read when they change (checked every few seconds), so a new
+catalog or a changed filter needs no squid reconfigure; squid caches answers for its ttl.
+The helper never answers BH: an internal error becomes the fail-closed answer when a
+fail-closed category is active, else ERR, and is written to stderr (cache.log).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lmn_filterdecision as fd  # noqa: E402
+
+LISTS = os.environ.get("LMN_FILTER_LISTS", "/etc/squid/lists")
+CATALOG_DIR = os.environ.get("LMN_FILTER_CATALOG", "/etc/squid/catalog")
+FILTER = os.path.join(LISTS, "filter.json")
+ALLOWED = os.path.join(LISTS, "allowed.domains")
+CATALOG = os.path.join(CATALOG_DIR, "current.sqlite")
+fd.PROTECTED_FILE = os.path.join(CATALOG_DIR, "protected.domains")
+CHECK_EVERY = float(os.environ.get("LMN_FILTER_CHECK_SECONDS", "5"))
+
+TEXT = {
+    fd.EXAM: "Prüfungsmodus: nur freigegebene Seiten",
+    fd.CATALOG_UNAVAILABLE: "Filterkatalog nicht verfügbar (gesperrt aus Sicherheitsgründen)",
+}
+
+
+def log(message: str) -> None:
+    sys.stderr.write(f"lmn-filter-acl: {message}\n")
+    sys.stderr.flush()
+
+
+def stamp(path: str) -> tuple[int, float, int] | None:
+    try:
+        st = os.stat(path)  # follows current.sqlite -> catalog-<ts>.sqlite
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime, st.st_size)
+
+
+class State:
+    def __init__(self) -> None:
+        self.policy = fd.Policy()
+        self.catalog: fd.Catalog | None = None
+        self.catalog_error = "not loaded"
+        self.stamps: tuple[object, ...] = ()
+        self.checked = 0.0
+
+    def refresh(self, now: float) -> None:
+        if now - self.checked < CHECK_EVERY:
+            return
+        self.checked = now
+        stamps = (stamp(FILTER), stamp(ALLOWED), stamp(CATALOG))
+        if stamps == self.stamps:
+            return
+        if stamps[:2] != self.stamps[:2]:
+            self.policy = fd.Policy.load(FILTER, ALLOWED)
+            if self.policy.broken:
+                log(self.policy.broken)
+        if not self.stamps or stamps[2] != self.stamps[2]:
+            self.open_catalog()
+        self.stamps = stamps
+
+    def open_catalog(self) -> None:
+        if self.catalog is not None:
+            self.catalog.close()
+            self.catalog = None
+        if not os.path.exists(CATALOG):
+            self.catalog_error = f"{CATALOG} missing"
+            return
+        try:
+            self.catalog = fd.Catalog(CATALOG)
+            self.catalog_error = ""
+            log(f"catalog loaded ({len(self.catalog.bits)} categories)")
+        except Exception as exc:  # noqa: BLE001 - any broken file: fail closed below
+            self.catalog_error = f"{CATALOG} unusable: {exc}"
+            log(self.catalog_error)
+
+
+# squid writes %o of the block page byte by byte as HTML entities: UTF-8 becomes mojibake.
+_ASCII = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
+
+
+def quote(text: str) -> str:
+    """The message as a quoted helper value, ASCII only (see _ASCII)."""
+    plain = text.translate(_ASCII).encode("ascii", "replace").decode("ascii")
+    return '"' + plain.replace("\\", "/").replace('"', "'") + '"'
+
+
+def answer(state: State, value: str, now: float) -> str:
+    host = fd.host_of(value)
+    try:
+        verdict = fd.decide(host, state.policy, state.catalog, now, state.catalog_error)
+    except Exception as exc:  # noqa: BLE001 - e.g. sqlite error on a damaged file
+        log(f"lookup of {host!r} failed: {exc}")
+        state.catalog = None
+        state.catalog_error = f"lookup failed: {exc}"
+        state.stamps = ()
+        verdict = fd.decide(host, state.policy, None, now, state.catalog_error)
+    if not verdict.blocked:
+        return "ERR"
+    category = verdict.category or verdict.decision
+    label = TEXT.get(verdict.decision)
+    if label is None and state.catalog is not None:
+        label = state.catalog.labels.get(category, category)
+    return f"OK tag=lmnfilter category={category} message={quote(label or category)}"
+
+
+def main() -> None:
+    state = State()
+    for line in sys.stdin:
+        parts = line.split()
+        if not parts:
+            continue
+        channel, value = (parts[0], parts[1] if len(parts) > 1 else "-")
+        now = time.time()
+        state.refresh(now)
+        sys.stdout.write(f"{channel} {answer(state, value, now)}\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

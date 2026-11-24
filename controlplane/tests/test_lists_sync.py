@@ -110,3 +110,32 @@ def test_crlf_line_endings_in_both_lists(tmp_path: Path) -> None:
     assert (dst / "blocked.domains").read_text() == ".blocked.example.org\n"
     assert (dst / "noauth.domains").read_text().split() == [".office.com", ".sharepoint.com"]
     assert "not a domain name" not in stderr
+
+
+def test_exceptions_list_is_synced_and_missing_is_empty(tmp_path: Path) -> None:
+    dst, _ = _sync(tmp_path, blocked=b".example.org\n")
+    assert (dst / "allowed.domains").read_text() == ""
+    (tmp_path / "src" / "allowed.domains").write_bytes(b".a.wiki.org\r\n.wiki.org\n")
+    dst, _ = _sync(tmp_path, blocked=b".example.org\n")
+    assert (dst / "allowed.domains").read_text() == ".wiki.org\n"
+
+
+def test_hosts_file_for_safesearch(tmp_path: Path) -> None:
+    # /etc/hosts of the container first (localhost, its own FQDN), then the valid lines only.
+    dst, stderr = _sync(tmp_path)
+    plain = (tmp_path / "hosts").read_text()
+    assert plain == Path("/etc/hosts").read_text()
+    (tmp_path / "src" / "safesearch.hosts").write_bytes(
+        b"216.239.38.120 www.google.de\n216.239.38.120 WWW.GOOGLE.COM # c\n"
+        b"999 bad\n1.2.3.4 two names.example\n; rm -rf /\n\n"
+    )
+    dst, stderr = _sync(tmp_path)
+    hosts = (tmp_path / "hosts").read_text()
+    assert hosts.startswith(plain)
+    tail = hosts[len(plain) :].splitlines()
+    assert tail == [
+        "# SafeSearch (linuxmuster-squid)",
+        "216.239.38.120 www.google.de",
+        "216.239.38.120 www.google.com",
+    ]
+    assert stderr.count("safesearch.hosts: ignored") == 3

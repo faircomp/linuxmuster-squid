@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Kevin Stenzel -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="de"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Seite gesperrt</title>
+<style type="text/css">
+body { font-family: sans-serif; margin: 3em auto; max-width: 40em; color: #222; }
+h1 { font-size: 1.5em; color: #a00; }
+.box { border: 1px solid #ccc; border-radius: 4px; padding: 1em; background: #f8f8f8; }
+small { color: #666; }
+</style>
+</head><body id="ERR_LMN_BLOCKED">
+<h1>Diese Seite ist im Schulnetz gesperrt</h1>
+<div class="box">
+<p><b>Adresse:</b> %U</p>
+<p><b>Grund:</b> %o</p>
+</div>
+<p>Wenn die Seite für den Unterricht gebraucht wird, wende dich an die Schul-IT oder die
+Lehrkraft und nenne Adresse und Grund. Die Schul-IT kann eine Ausnahme eintragen.</p>
+<p><small>Filterkategorien nach Listen von UT1 (Université Toulouse Capitole, CC BY-SA 4.0) und
+HaGeZi DNS Blocklists (GPL-3.0). Proxy %h, %T.</small></p>
+</body></html>
