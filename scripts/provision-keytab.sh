@@ -16,6 +16,10 @@
 #   --rotate                 new random password (new KVNO), the keytab holds only the new key
 #   --rotate-keep-previous   the same, but the keytab also holds the current key, so service
 #                            tickets clients already have stay usable until they expire
+# Both rotate modes first set msDS-SupportedEncryptionTypes = 24 (AES128 + AES256 only) on the
+# account, so the KDC no longer issues RC4 service tickets for it; the new password then gives
+# fresh AES keys. Without a rotate mode the account is left as it is (set it by hand and
+# rotate, docs/keytab-and-dns.md: an old password may have no AES keys).
 set -euo pipefail
 umask 077                                    # Keytab is created with 0600 (no 0644 window)
 
@@ -101,6 +105,21 @@ if [ "${MODE}" = "--rotate-keep-previous" ]; then
     samba-tool domain exportkeytab "${OUT}" --principal="${ACCOUNT}"
 fi
 if [ -n "${MODE}" ]; then
+    echo "== AES only for ${ACCOUNT} (msDS-SupportedEncryptionTypes: 24) =="
+    if ! printf '%s' "${ACCOUNT}" | grep -Eqx '[A-Za-z0-9._-]+\$?'; then
+        echo "FATAL: '${ACCOUNT}' is not an account name." >&2
+        exit 1
+    fi
+    # LDIF folds long lines (leading space): joined before the dn is read
+    dn=$(ldbsearch -H "${SAM_LDB}" "(sAMAccountName=${ACCOUNT})" dn \
+        | awk '/^ /{printf "%s", substr($0,2); next} {printf "\n%s", $0} END {print ""}' \
+        | sed -n 's/^dn: //p' | head -n 1)
+    if [ -z "${dn}" ]; then
+        echo "FATAL: account ${ACCOUNT} not found in ${SAM_LDB}." >&2
+        exit 1
+    fi
+    printf 'dn: %s\nchangetype: modify\nreplace: msDS-SupportedEncryptionTypes\nmsDS-SupportedEncryptionTypes: 24\n' "${dn}" \
+        | ldbmodify -H "${SAM_LDB}" >/dev/null
     echo "== new random password for ${ACCOUNT} (new KVNO: older keytabs get no tickets) =="
     samba-tool user setpassword "${ACCOUNT}" --random-password
 fi

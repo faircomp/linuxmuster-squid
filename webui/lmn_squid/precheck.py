@@ -303,6 +303,21 @@ def run(
     else:
         res.add("dns_ptr", "error", f"Kein PTR-Eintrag {ip} → {fqdn}. {import_fix}")
 
+    if not _ad_checks(res, fqdn, short, account, env):
+        return res
+
+    res.add(
+        "client_net",
+        "hint",
+        f"Nicht automatisch prüfbar: {ip} darf in keinem Client-Netz liegen, aus dem Clients den Proxy "
+        "benutzen sollen, wenn diese Netze per Firewall direkt ins Internet gesperrt sind.",
+    )
+    return res
+
+
+def _ad_checks(res: Result, fqdn: str, short: str, account: str, env: Environment) -> bool:
+    """No computer account named like the proxy, no foreign HTTP/ or host/ SPN; False if AD
+    cannot be read."""
     try:
         computers = env.accounts_with(f"(sAMAccountName={short}$)")
         conflicts: list[str] = []
@@ -312,7 +327,7 @@ def run(
                     conflicts.append(f"{spn} auf {owner}")
     except (OSError, subprocess.SubprocessError) as exc:
         res.add("ad", "error", f"ldbsearch auf {SAM_LDB} fehlgeschlagen: {exc}")
-        return res
+        return False
     if computers:
         res.add(
             "computer_account",
@@ -334,11 +349,71 @@ def run(
         )
     else:
         res.add("spn", "ok", f"Kein fremdes Konto mit HTTP/{fqdn} oder host/{fqdn}.")
+    return True
 
-    res.add(
-        "client_net",
-        "hint",
-        f"Nicht automatisch prüfbar: {ip} darf in keinem Client-Netz liegen, aus dem Clients den Proxy "
-        "benutzen sollen, wenn diese Netze per Firewall direkt ins Internet gesperrt sind.",
-    )
+
+def keytab_target(
+    fqdn: str,
+    conn_host: str,
+    conn_fqdn: str,
+    account: str,
+    env: Environment | None = None,
+) -> Result:
+    """Checks before the keytab button touches AD: the FQDN belongs to the proxy of this
+    connection and gets an account by the same rules as a setup (domain, A/PTR, no computer
+    account, no SPN conflict). ``conn_host`` is the host of the connection's URL."""
+    env = env or Environment()
+    res = Result()
+    fqdn = (fqdn or "").strip().lower().rstrip(".")
+    if not FQDN_RE.match(fqdn):
+        res.add("input", "error", f"„{fqdn}“ ist kein vollständiger Hostname (FQDN).")
+        return res
+    short = fqdn.split(".", 1)[0]
+    if conn_fqdn and conn_fqdn.lower() != fqdn:
+        res.add(
+            "connection",
+            "error",
+            f"Diese Verbindung gehört zum Proxy {conn_fqdn}, nicht zu {fqdn}. Fix: den Keytab-Knopf "
+            f"an der Verbindung von {fqdn} benutzen.",
+        )
+        return res
+    try:
+        site = env.site()
+    except site_mod.SiteError as exc:
+        res.add("site", "error", f"Serverdaten fehlen: {exc}")
+        return res
+    if not fqdn.endswith("." + site.domain):
+        res.add(
+            "domain",
+            "error",
+            f"{fqdn} liegt nicht in der Domäne {site.domain}. Fix: FQDN <name>.{site.domain} verwenden.",
+        )
+        return res
+    try:
+        ipaddress.ip_address(conn_host)
+        conn_ips = [conn_host]
+    except ValueError:
+        conn_ips = env.resolve_a(conn_host)
+    ips = env.resolve_a(fqdn)
+    matching = [ip for ip in ips if ip in conn_ips]
+    if not matching:
+        res.add(
+            "dns_a",
+            "error",
+            f"{fqdn} löst auf {', '.join(ips) or 'nichts'} auf, die Verbindung zeigt auf {conn_host}"
+            f"{' (' + ', '.join(conn_ips) + ')' if conn_ips and conn_ips != [conn_host] else ''}: "
+            "das ist nicht der Proxy dieser Verbindung. Fix: richtige Verbindung bzw. richtigen "
+            "FQDN wählen, oder linuxmuster-import-devices ausführen.",
+        )
+        return res
+    res.add("dns_a", "ok", f"{fqdn} löst auf {matching[0]} auf, die Adresse dieser Verbindung.")
+    if fqdn in env.resolve_ptr(matching[0]):
+        res.add("dns_ptr", "ok", f"{matching[0]} löst rückwärts auf {fqdn} auf.")
+    else:
+        res.add(
+            "dns_ptr",
+            "error",
+            f"Kein PTR-Eintrag {matching[0]} → {fqdn}. Fix: linuxmuster-import-devices ausführen.",
+        )
+    _ad_checks(res, fqdn, short, account, env)
     return res

@@ -52,6 +52,15 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     (optional); accounts and SPNs are never deleted automatically. A new
     key re-enables a disabled account (samba-tool does that); the job says
     so.
+    Before anything changes in AD the button checks that the host name is
+    the proxy of the chosen connection (A record on its address, PTR,
+    inside the domain, no computer account or foreign SPN) and that the
+    proxy answers and can receive keytabs (control plane 7.3.11 or newer;
+    an older one is reported as "zu alt"). The transfer is retried; if it
+    still fails, the job says that the key was changed and the button must
+    be pressed again. The service account gets AES only
+    (msDS-SupportedEncryptionTypes 24): before, its service tickets were
+    RC4. provision-keytab.sh --rotate/--rotate-keep-previous do the same.
   * WebUI plugin, setup of a new VM: waits for cloud-init and finishes an
     interrupted dpkg run first, retries apt-get update while apt is busy,
     keeps an existing Docker (docker-ce or docker.io) instead of replacing
@@ -61,8 +70,8 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     VM, and says why the TLS listener did not start. Release candidates
     (7.3.N~rcM) no longer fail the version check. A newer linuxmuster-squid
     on the VM stops the setup before apt (no downgrade). Starting the setup
-    again after any failure is safe; temporary files on the VM are removed
-    after every run.
+    again after any failure is safe; temporary files on the VM, also those
+    of earlier killed runs, are removed after every run.
   * WebUI plugin, jobs: setup and keytab jobs run outside the WebUI's
     service (systemd-run), so restarting or upgrading the WebUI no longer
     kills them; a job whose process died is shown as failed instead of

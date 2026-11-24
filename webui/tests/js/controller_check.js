@@ -265,4 +265,13 @@ hzs.startKeytab();
 assert.strictEqual(hzs.keytabForm.jobId, '0123456789abcdef');
 assert.deepStrictEqual(hz.bodies[hz.calls.indexOf('POST /api/lmn/squid/a/keytab')], {fqdn: 'a.lmn.lan', drop_old_key: false});
 
+// a keytab FQDN that is not this connection's proxy: the reasons are shown, no job
+hz.routes['POST /api/lmn/squid/a/keytab'] = {status: 409, data: {error: 'precheck', precheck: {ok: false, checks: [{id: 'dns_a', status: 'error', message: 'nicht der Proxy dieser Verbindung'}]}}};
+hzs.closeKeytab();
+hzs.openKeytab({name: 'a', display_name: 'A', fqdn: ''});
+hzs.keytabForm.fqdn = 'other.lmn.lan';
+hzs.startKeytab();
+assert.strictEqual(hzs.keytabForm.jobId, undefined);
+assert.strictEqual(hzs.keytabForm.precheck.checks[0].message, 'nicht der Proxy dieser Verbindung');
+
 console.log('controller checks: ok');

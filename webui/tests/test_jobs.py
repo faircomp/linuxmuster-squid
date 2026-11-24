@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from conftest import WEBUI, WebUI
 
-from lmn_squid import jobs, views
+from lmn_squid import jobs, precheck, views
 
 RUNNER = WEBUI / "lmn_squid" / "setup_runner.py"
 PASSWORD = "S3cret-ssh-pass!"
@@ -176,6 +176,7 @@ def test_busy_answer_carries_the_running_job(webui: WebUI, monkeypatch: pytest.M
         raise jobs.JobBusy("0123456789abcdef")
 
     monkeypatch.setattr(views.jobs, "spawn", busy)
+    monkeypatch.setattr(views.precheck, "keytab_target", lambda *a: precheck.Result())
     status, body = webui.call("POST", "/api/lmn/squid/proxy/keytab", {})
     assert (status, body["error"], body["job"]) == (409, "busy", "0123456789abcdef")
 

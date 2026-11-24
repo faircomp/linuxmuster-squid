@@ -322,7 +322,9 @@ German ("Bundesland").
         <h4><span translate>Keytab for</span> {{keytabForm.conn.display_name}}</h4>
     </div>
     <div class="modal-body">
-        <div class="alert alert-danger" ng:show="keytabForm.error">{{keytabForm.error}}</div>
+        <div class="alert alert-danger" ng:show="keytabForm.error">{{keytabForm.error}}
+            <ul ng:show="keytabForm.precheck"><li ng:repeat="c in keytabForm.precheck.checks" ng:show="c.status == 'error'">{{c.message}}</li></ul>
+        </div>
         <div ng:show="!keytabForm.jobId">
             <p translate>Creates the service account of this host on the school server if needed, gives it a new random key (the key version goes up, an older copy of the keytab no longer gets tickets), sends the keytab over the pinned connection and restarts the instances of the host one after another, each until it is healthy.</p>
             <div class="form-group">

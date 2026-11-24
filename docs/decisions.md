@@ -399,7 +399,22 @@ accounts and SPNs are never deleted automatically and survive `apt-get purge` of
 `samba-tool user setpassword` enables a disabled account as a side effect (Samba's
 `samdb.setpassword` calls `enable_account`, python3-samba 4.19): a keytab job or a re-setup on a
 disabled plugin account therefore re-enables it and says so in its output ("war deaktiviert und
-wurde wieder aktiviert"); the admin started it on purpose. **Why:** the key leaves the DC only over the TLS connection whose
+wurde wieder aktiviert"); the admin started it on purpose. **Before anything in AD changes
+(2026-11-24, cold verification):** the FQDN must belong to the proxy of the chosen connection
+(its A record points to the connection's address, and it equals the connection's stored FQDN if
+there is one) and pass the setup's rules (inside the AD DNS domain, matching PTR, no computer
+account, no foreign `HTTP/`/`host/` SPN), checked in the endpoint and again in the job; then the
+control plane is asked over the pinned connection (version with the token, instances, `GET
+/v1/secrets/<name>`, which an older control plane without the secrets endpoint answers 404:
+"Control Plane zu alt"). Only then the key is rotated; the PUT is retried three times, and a
+transfer that still fails says that the key in AD changed, what that means for the instances
+(issued tickets work until they expire, new logins get 407) and that the button must be pressed
+again on this proxy's connection. A free write test of `secrets_dir` does not exist (the API
+has no delete), so a full disk on the proxy is found only by the PUT itself. **AES only:** the
+plugin sets `msDS-SupportedEncryptionTypes = 24` (AES128 + AES256) on a new account,
+`provision-keytab.sh` does it in its rotate modes before the new password; without it the KDC
+issued RC4 service tickets for the account (seen in the e2e Samba DC: `tkt: arcfour-hmac`). An
+exported keytab without AES keys is not sent. **Why:** the key leaves the DC only over the TLS connection whose
 certificate the admin pinned, never via a workstation, a shell history or an SSH copy; the
 token holder could already replace the whole host, so a write-only secret path adds no power.
 **Price:** the WebUI process creates AD accounts and SPNs; that is the global administrator's

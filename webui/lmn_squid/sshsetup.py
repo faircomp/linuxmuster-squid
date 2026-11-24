@@ -35,8 +35,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from . import keytab as keytab_mod
+from . import precheck
 from .client import ControlPlaneClient, ControlPlaneError
 from .connections import CONFIG_PATH, ConnectionStore, normalize_fingerprint
 from .jobs import Reporter
@@ -559,10 +561,11 @@ def package_script(remote_deb: str, sha: str) -> str:
 
 # After every job: the status and staging directories go, unless a detached step of it still
 # works (a step that timed out keeps running; it needs its files).
+# Also the upload directories of earlier, killed runs (/tmp/lmn-squid-setup.XXXXXXXX).
 CLEANUP = (
     "if systemctl list-units --no-legend --state=active,activating 'lmn-squid-setup-*' "
     f"| grep -q .; then echo 'Paketvorgang läuft noch, {STAGE_DIR} bleibt'; "
-    f"else rm -rf {STAGE_DIR} {STATUS_DIR}; fi"
+    f"else rm -rf {STAGE_DIR} {STATUS_DIR} /tmp/lmn-squid-setup.[A-Za-z0-9]*; fi"
 )
 
 
@@ -672,6 +675,8 @@ def run_setup(
                 "linuxmuster-squid-webui auf dem Schulserver auf diese Version (oder neuer) "
                 "aktualisieren. Auf dem Proxy wurde nichts geändert.",
             )
+        # leftovers of earlier, killed runs (their uploads and staged copies) go first
+        remote.must(current, CLEANUP)
         remote_tmp = remote.must(
             current, "mktemp -d /tmp/lmn-squid-setup.XXXXXXXX", root=False
         ).strip()
@@ -790,6 +795,35 @@ def run_setup(
             client.close()
 
 
+DELIVER_TRIES = 3
+DELIVER_WAIT = 10.0
+
+
+def preflight_control_plane(cp: ControlPlaneClient) -> list[dict[str, Any]]:
+    """Before the key changes in AD: the proxy answers over the pinned connection, takes the
+    token and has the write-only secrets endpoint (PUT /v1/secrets, 7.3.11). Returns its
+    instances. Every failure here leaves AD untouched."""
+    try:
+        cp.request("GET", "/v1/version")
+        instances = cp.request("GET", "/v1/instances") or []
+        names = keytab_mod.secret_names(instances)
+        cp.request("GET", f"/v1/secrets/{names[0]}")
+    except ControlPlaneError as exc:
+        if exc.kind == "http" and exc.status == 404:
+            raise StepFailed(
+                "keytab",
+                "Control Plane zu alt: der Proxy kennt den Keytab-Empfang (PUT /v1/secrets) "
+                "noch nicht. Erst linuxmuster-squid auf dem Proxy aktualisieren (7.3.11 oder "
+                "neuer). Im AD wurde nichts geändert.",
+            ) from None
+        raise StepFailed(
+            "keytab",
+            f"Proxy vor der Schlüsseländerung nicht nutzbar: {exc.message}. Im AD wurde "
+            "nichts geändert.",
+        ) from None
+    return list(instances)
+
+
 def provision_and_deliver(
     cp: ControlPlaneClient,
     fqdn: str,
@@ -798,9 +832,12 @@ def provision_and_deliver(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """D2: account, new key (an existing account is rotated), PUT to every keytab name the
-    host's instances use, then each instance restarted and waited for until healthy."""
+    """D2: check the proxy first, then account and new key (an existing account is rotated),
+    PUT to every keytab name the host's instances use (retried), then each instance restarted
+    and waited for until healthy."""
     account = keytab_mod.account_name(fqdn)
+    instances = preflight_control_plane(cp)
+    names = keytab_mod.secret_names(instances)
     try:
         # setpassword enables the account as a side effect (Samba's samdb.setpassword calls
         # enable_account): the admin started this on purpose, so it is done, but said.
@@ -810,9 +847,29 @@ def provision_and_deliver(
         data, _log = keytab_mod.export(fqdn, account, run, rotate=rotate)
     except keytab_mod.KeytabError as exc:
         raise StepFailed("keytab", str(exc)) from None
-    instances = cp.request("GET", "/v1/instances") or []
-    names = keytab_mod.secret_names(instances)
-    keytab_mod.deliver(cp, data, names)
+    for attempt in range(1, DELIVER_TRIES + 1):
+        try:
+            keytab_mod.deliver(cp, data, names)
+            break
+        except ControlPlaneError as exc:
+            if attempt == DELIVER_TRIES:
+                del data
+                if not rotate:
+                    raise StepFailed(
+                        "keytab",
+                        f"Keytab nicht übertragen ({exc.message}). Konto {account} ist neu "
+                        "angelegt; den Keytab-Knopf erneut drücken, wenn der Proxy erreichbar ist.",
+                    ) from None
+                raise StepFailed(
+                    "keytab",
+                    f"ACHTUNG: Der Schlüssel des Dienstkontos {account} wurde im AD geändert "
+                    f"(neue Schlüsselversion), die Keytab kam aber nach {DELIVER_TRIES} "
+                    f"Versuchen nicht beim Proxy an: {exc.message}. Die Instanzen arbeiten mit "
+                    "der bisherigen Keytab weiter: Clients mit schon ausgestelltem Ticket bis zu "
+                    "dessen Ablauf, neue Anmeldungen scheitern (407). Jetzt den Keytab-Knopf an "
+                    "der Verbindung dieses Proxys erneut drücken.",
+                ) from None
+            sleep(DELIVER_WAIT * attempt)
     del data
     failed = keytab_mod.restart_instances(cp, instances, sleep=sleep, clock=clock)
     key = {
@@ -820,7 +877,9 @@ def provision_and_deliver(
         "keep": "neuer Schlüssel, der vorige bleibt bis zum Ablauf ausgestellter Tickets gültig",
         "drop": "neuer Schlüssel, der vorige ist ungültig",
     }[rotate]
-    text = f"Dienstkonto {account} ({state}; {key}), Keytab als {', '.join(names)} übertragen"
+    text = (
+        f"Dienstkonto {account} ({state}; {key}; nur AES), Keytab als {', '.join(names)} übertragen"
+    )
     if was_disabled and rotate:
         text = f"Dienstkonto {account} war deaktiviert und wurde wieder aktiviert. " + text
     if instances:
@@ -843,6 +902,7 @@ def run_keytab(
     store: ConnectionStore | None = None,
     keytab_runner: keytab_mod.Runner = keytab_mod.run_cmd,
     sleep: Callable[[float], None] = time.sleep,
+    check: Callable[..., precheck.Result] = precheck.keytab_target,
 ) -> None:
     store = store or ConnectionStore(CONFIG_PATH)
     try:
@@ -851,6 +911,14 @@ def run_keytab(
         if conn is None or not FQDN_RE.match(fqdn):
             raise ValueError("Verbindung unbekannt oder FQDN ungültig")
         rep.set("keytab", "running")
+        host = urlsplit(conn.url).hostname or ""
+        checked = check(fqdn, host, conn.fqdn, keytab_mod.account_name(fqdn))
+        if not checked.ok:
+            raise StepFailed(
+                "keytab",
+                "; ".join(c.message for c in checked.checks if c.status == "error")
+                + " Im AD wurde nichts geändert.",
+            )
         text = provision_and_deliver(
             ControlPlaneClient(conn),
             fqdn,

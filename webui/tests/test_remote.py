@@ -18,7 +18,7 @@ import pytest
 from conftest import WebUI
 from test_setup import OURS, SUDO, FakeChannel, FakeHost, FakeSamba, run_failing
 
-from lmn_squid import jobs, keytab, sshsetup, views
+from lmn_squid import jobs, keytab, precheck, sshsetup, views
 from lmn_squid.client import ControlPlaneClient, ControlPlaneError
 from lmn_squid.connections import Connection, ConnectionStore
 
@@ -395,6 +395,10 @@ class FakeCP:
         self.calls.append((method, path))
         if path == "/v1/instances":
             return self.instances
+        if path == "/v1/version":
+            return {"version": "7.3.10"}
+        if path.startswith("/v1/secrets/") and method == "GET":
+            return {"name": path.rsplit("/", 1)[1], "exists": True, "mtime": 1}
         if path.endswith("/status"):
             name = path.split("/")[3]
             queue = self.states[name]
@@ -477,7 +481,10 @@ def test_keytab_job_does_not_undo_a_concurrent_edit(
     monkeypatch.setattr(sshsetup, "provision_and_deliver", deliver)
     job = jobs.create("keytab", "proxy", sshsetup.KEYTAB_STEPS, str(tmp_path / "j"))
     rep = jobs.Reporter(job, str(tmp_path / "j"))
-    sshsetup.run_keytab({"connection": "proxy", "fqdn": "proxy.lmn.lan"}, rep, store=store)
+    ok = precheck.Result()
+    sshsetup.run_keytab(
+        {"connection": "proxy", "fqdn": "proxy.lmn.lan"}, rep, store=store, check=lambda *a: ok
+    )
     conn = store.get("proxy")
     assert conn is not None
     assert (conn.fingerprint, conn.token, conn.fqdn, conn.display_name) == (
@@ -625,3 +632,190 @@ def test_reenabling_a_disabled_account_is_reported(
     assert "deaktiviert" not in text
     assert keytab.is_disabled({"useraccountcontrol": ["66050"]})
     assert not keytab.is_disabled({"useraccountcontrol": ["66048"]})
+
+
+# ----------------------------------------- cold verification 2026-11-24: keytab button
+from test_precheck import FakeEnv  # noqa: E402
+from test_setup import KEYTAB, make_keytab  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("fqdn", "conn_host", "conn_fqdn", "tweak", "check", "words"),
+    [
+        # B1: the FQDN of another proxy entered at this connection
+        ("other.lmn.lan", "10.0.0.5", "", {"a": {"other.lmn.lan": ["10.0.0.6"]}}, "dns_a",
+         "nicht der Proxy dieser Verbindung"),
+        ("other.lmn.lan", "10.0.0.5", "proxy.lmn.lan", {}, "connection", "gehört zum Proxy"),
+        # B2: outside the AD domain, no PTR, computer account, SPN on another account
+        ("zzcold.example.invalid", "10.0.0.5", "", {}, "domain", "nicht in der Domäne"),
+        ("proxy.lmn.lan", "10.0.0.5", "", {"ptr": {}}, "dns_ptr", "Kein PTR"),
+        ("proxy.lmn.lan", "10.0.0.5", "", {"ldap": {"(sAMAccountName=proxy$)": ["PROXY$"]}},
+         "computer_account", "Computerkonto"),
+        ("proxy.lmn.lan", "10.0.0.5", "", {"ldap": {"(servicePrincipalName=HTTP/proxy.lmn.lan)":
+         ["someone"]}}, "spn", "SPN-Konflikt"),
+    ],
+)  # fmt: skip
+def test_keytab_target_refuses_before_ad_changes(
+    fqdn: str, conn_host: str, conn_fqdn: str, tweak: dict[str, Any], check: str, words: str
+) -> None:
+    env = FakeEnv()
+    for key, value in tweak.items():
+        setattr(env, key, value)
+    res = precheck.keytab_target(fqdn, conn_host, conn_fqdn, "squid-proxy", env)
+    errors = {c.id: c.message for c in res.checks if c.status == "error"}
+    assert not res.ok and check in errors and words in errors[check], res.as_dict()
+
+
+def test_keytab_target_accepts_the_connections_proxy() -> None:
+    env = FakeEnv()
+    assert precheck.keytab_target("proxy.lmn.lan", "10.0.0.5", "", "squid-proxy", env).ok
+    assert precheck.keytab_target(
+        "proxy.lmn.lan", "10.0.0.5", "proxy.lmn.lan", "squid-proxy", env
+    ).ok
+    # a connection URL with a host name: its addresses count
+    env.a["proxy-api.lmn.lan"] = ["10.0.0.5"]
+    assert precheck.keytab_target("proxy.lmn.lan", "proxy-api.lmn.lan", "", "squid-proxy", env).ok
+
+
+def test_keytab_button_on_the_wrong_connection_spawns_nothing(
+    webui: WebUI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cold-verification repro: FQDN of proxy B entered at connection A."""
+    env = FakeEnv()
+    env.a["lmnt-sqc.lmn.lan"] = ["10.0.0.6"]
+    env.ptr["10.0.0.6"] = ["lmnt-sqc.lmn.lan"]
+    real = precheck.keytab_target
+    monkeypatch.setattr(views.precheck, "keytab_target", lambda *a: real(*a, env=env))
+    monkeypatch.setattr(views.jobs, "spawn", lambda *a, **k: pytest.fail("spawned"))
+    webui.call("POST", "/api/lmn/squid/connections",
+               {"name": "schule-a", "url": "https://10.0.0.5:8443", "token": "t" * 20})  # fmt: skip
+    status, body = webui.call(
+        "POST", "/api/lmn/squid/schule-a/keytab", {"fqdn": "lmnt-sqc.lmn.lan"}
+    )
+    assert (status, body["error"]) == (409, "precheck")
+    assert any(
+        "nicht der Proxy dieser Verbindung" in c["message"] for c in body["precheck"]["checks"]
+    )
+
+
+def test_keytab_job_checks_again_and_leaves_ad_alone(tmp_path: Path) -> None:
+    store = ConnectionStore(str(tmp_path / "c.yml"))
+    store.add({"name": "schule-a", "url": "https://10.0.0.5:8443", "token": "t" * 20})
+    env = FakeEnv()
+    samba = FakeSamba(show=OURS)
+    job = jobs.create("keytab", "schule-a", sshsetup.KEYTAB_STEPS, str(tmp_path / "j"))
+    rep = jobs.Reporter(job, str(tmp_path / "j"))
+    sshsetup.run_keytab(
+        {"connection": "schule-a", "fqdn": "zzcold.example.invalid"}, rep, store=store,
+        keytab_runner=samba, check=lambda *a: precheck.keytab_target(*a, env=env),
+    )  # fmt: skip
+    state = jobs.load(job, str(tmp_path / "j"))
+    assert (
+        state["status"] == "failed" and "Im AD wurde nichts geändert" in state["steps"][0]["detail"]
+    )
+    assert samba.calls == []
+
+
+class FlakyCP(FakeCP):
+    """PUT fails ``fail_puts`` times; GET /v1/secrets answers ``secrets_status``."""
+
+    def __init__(self, fail_puts: int = 0, secrets_status: int = 200, down: bool = False) -> None:
+        super().__init__(["aa"], {"aa": [HEALTHY]})
+        self.fail_puts = fail_puts
+        self.secrets_status = secrets_status
+        self.down = down
+
+    def request(self, method: str, path: str, **kw: Any) -> Any:
+        if self.down:
+            raise ControlPlaneError("unreachable", "https://10.0.0.5:8443: not reachable")
+        if method == "GET" and path.startswith("/v1/secrets/") and self.secrets_status == 404:
+            raise ControlPlaneError("http", "404 Not Found", 404)
+        if method == "PUT":
+            self.calls.append((method, path))
+            if self.fail_puts:
+                self.fail_puts -= 1
+                raise ControlPlaneError("timeout", "https://10.0.0.5:8443: no answer within 10s")
+            return None
+        return super().request(method, path, **kw)
+
+
+@pytest.mark.parametrize(
+    ("cp", "words"),
+    [
+        (FlakyCP(secrets_status=404), "Control Plane zu alt"),
+        (FlakyCP(down=True), "not reachable"),
+    ],
+)
+def test_preflight_failures_leave_ad_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cp: FlakyCP, words: str
+) -> None:
+    monkeypatch.setattr(keytab, "RUN_DIR", str(tmp_path))
+    samba = FakeSamba(show=OURS)
+    with pytest.raises(sshsetup.StepFailed, match=words) as err:
+        sshsetup.provision_and_deliver(cp, "proxy.lmn.lan", samba, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert "Im AD wurde nichts geändert" in err.value.detail
+    assert samba.calls == []
+
+
+def test_delivery_is_retried_after_the_rotation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keytab, "RUN_DIR", str(tmp_path))
+    cp = FlakyCP(fail_puts=2)
+    sleeps: list[float] = []
+    text = sshsetup.provision_and_deliver(
+        cp, "proxy.lmn.lan", FakeSamba(show=OURS), sleep=sleeps.append
+    )  # type: ignore[arg-type]
+    assert "übertragen" in text and [m for m, _ in cp.calls].count("PUT") == 3
+    assert sleeps[:2] == [sshsetup.DELIVER_WAIT, 2 * sshsetup.DELIVER_WAIT]
+
+
+def test_failed_delivery_after_rotation_says_the_key_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keytab, "RUN_DIR", str(tmp_path))
+    with pytest.raises(sshsetup.StepFailed) as err:
+        sshsetup.provision_and_deliver(FlakyCP(fail_puts=99), "proxy.lmn.lan",  # type: ignore[arg-type]
+                                       FakeSamba(show=OURS), sleep=lambda s: None)  # fmt: skip
+    detail = err.value.detail
+    assert "Schlüssel des Dienstkontos squid-proxy wurde im AD geändert" in detail
+    assert "Keytab-Knopf an der Verbindung dieses Proxys erneut drücken" in detail
+    assert "407" in detail
+    with pytest.raises(sshsetup.StepFailed, match="neu angelegt"):
+        sshsetup.provision_and_deliver(FlakyCP(fail_puts=99), "proxy.lmn.lan",  # type: ignore[arg-type]
+                                       FakeSamba(), sleep=lambda s: None)  # fmt: skip
+
+
+# ----------------------------------------------------------- AES only (security finding)
+def test_keytab_enctypes_are_read() -> None:
+    assert keytab.keytab_enctypes(KEYTAB) == {17, 18, 23}
+    assert keytab.keytab_enctypes(make_keytab((23,))) == {23}
+    with pytest.raises(keytab.KeytabError):
+        keytab.keytab_enctypes(b"\x05\x01")
+
+
+def test_export_without_aes_keys_is_refused(tmp_path: Path) -> None:
+    samba = FakeSamba(show=OURS, keytab_bytes=make_keytab((23,)))
+    with pytest.raises(keytab.KeytabError, match="keine AES-Schlüssel"):
+        keytab.export("proxy.lmn.lan", "squid-proxy", samba, run_dir=str(tmp_path), rotate="keep")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_provision_script_sets_aes_only_before_the_new_password() -> None:
+    script = (Path(__file__).resolve().parents[2] / "scripts" / "provision-keytab.sh").read_text()
+    aes = script.index("msDS-SupportedEncryptionTypes: 24")
+    assert aes < script.index("samba-tool user setpassword")
+    assert script.index('if [ -n "${MODE}" ]') < aes  # only in the rotate modes
+
+
+# ------------------------------------------------- B3: uploads of earlier, killed runs
+def test_stale_uploads_are_removed_before_and_after_a_run(tmp_path: Path) -> None:
+    assert "/tmp/lmn-squid-setup.[A-Za-z0-9]*" in sshsetup.CLEANUP
+    host = FakeHost("7.3.10", "AA" * 32)
+    run_failing(tmp_path, host)
+    commands = [c for c, _ in host.log]
+    first_cleanup = next(
+        i for i, c in enumerate(commands) if "/tmp/lmn-squid-setup.[A-Za-z0-9]*" in c
+    )
+    upload = next(i for i, c in enumerate(commands) if "mktemp -d" in c)
+    assert first_cleanup < upload and commands[first_cleanup].startswith("sudo ")

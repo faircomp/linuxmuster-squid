@@ -27,6 +27,7 @@ import base64
 import hashlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -60,6 +61,11 @@ PRIVILEGED_GROUPS = frozenset(
         "cert publishers",
     }
 )
+# msDS-SupportedEncryptionTypes: AES128 (0x08) + AES256 (0x10). Without it the KDC issues
+# service tickets for a user account with RC4.
+AES_ONLY = 0x18
+AES_ENCTYPES = {17, 18}  # aes128-cts-hmac-sha1-96, aes256-cts-hmac-sha1-96
+SAM_LDB = "/var/lib/samba/private/sam.ldb"
 RESTART_TIMEOUT = 180.0  # per instance: squid start, kinit, first health check
 POLL = 3.0
 
@@ -138,7 +144,8 @@ def account_attrs(account: str, run: Runner = run_cmd) -> dict[str, list[str]] |
             "user",
             "show",
             account,
-            "--attributes=description,adminCount,memberOf,userAccountControl",
+            "--attributes=description,adminCount,memberOf,userAccountControl,"
+            "msDS-SupportedEncryptionTypes",
         ]
     )
     if res.returncode != 0:
@@ -180,6 +187,8 @@ def ensure_account(account: str, run: Runner = run_cmd) -> str:
         if res.returncode != 0:
             raise KeytabError(f"samba-tool user create {account}: {res.stderr.strip()[-500:]}")
         created = "angelegt"
+        attrs = account_attrs(account, run)
+        set_aes_only(account, (attrs or {}).get("dn", [""])[0], run)
     else:
         reason = refuse_reason(attrs)
         if reason:
@@ -193,6 +202,57 @@ def ensure_account(account: str, run: Runner = run_cmd) -> str:
     if res.returncode != 0:
         raise KeytabError(f"samba-tool user setexpiry {account}: {res.stderr.strip()[-500:]}")
     return created or "vorhanden"
+
+
+def set_aes_only(account: str, dn: str, run: Runner = run_cmd, run_dir: str | None = None) -> None:
+    """msDS-SupportedEncryptionTypes = AES only on the account (ldbmodify on sam.ldb).
+
+    For an existing account provision-keytab.sh does the same before its new password, so
+    the new keys and the tickets are AES.
+    """
+    if not dn:
+        raise KeytabError(f"{account}: DN nicht gefunden, Verschlüsselungstypen nicht gesetzt")
+    work = tempfile.mkdtemp(prefix="enctypes-", dir=secure_dir(run_dir or RUN_DIR))
+    ldif = Path(work) / "enctypes.ldif"
+    try:
+        ldif.write_text(
+            f"dn: {dn}\nchangetype: modify\nreplace: msDS-SupportedEncryptionTypes\n"
+            f"msDS-SupportedEncryptionTypes: {AES_ONLY}\n",
+            encoding="utf-8",
+        )
+        res = run(["ldbmodify", "-H", SAM_LDB, str(ldif)])
+        if res.returncode != 0:
+            raise KeytabError(
+                f"ldbmodify msDS-SupportedEncryptionTypes {account}: "
+                f"{(res.stderr or res.stdout).strip()[-500:]}"
+            )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def keytab_enctypes(data: bytes) -> set[int]:
+    """Encryption types in a keytab (MIT format 0x0502), for the AES check after export."""
+    if len(data) < 2 or data[:2] != b"\x05\x02":
+        raise KeytabError("Keytab hat kein bekanntes Format")
+    found: set[int] = set()
+    pos = 2
+    while pos + 4 <= len(data):
+        (size,) = struct.unpack(">i", data[pos : pos + 4])
+        pos += 4
+        if size <= 0:  # a hole left by a deleted entry
+            pos += -size
+            continue
+        entry = data[pos : pos + size]
+        pos += size
+        (components,) = struct.unpack(">H", entry[:2])
+        off = 2
+        for _ in range(components + 1):  # realm, then the name components
+            (length,) = struct.unpack(">H", entry[off : off + 2])
+            off += 2 + length
+        off += 4 + 4 + 1  # name type, timestamp, 8-bit kvno
+        (enctype,) = struct.unpack(">H", entry[off : off + 2])
+        found.add(enctype)
+    return found
 
 
 def disable_account(account: str, run: Runner = run_cmd) -> str:
@@ -235,6 +295,11 @@ def export(
         data = out.read_bytes()
         if not data:
             raise KeytabError("provision-keytab.sh hat eine leere Keytab geschrieben")
+        if not AES_ENCTYPES <= keytab_enctypes(data):
+            raise KeytabError(
+                "Die exportierte Keytab enthält keine AES-Schlüssel (aes256/aes128); "
+                "das Konto darf nur AES. Passwort neu setzen (Keytab-Knopf mit „sofort ungültig“)."
+            )
         return data, log
     finally:
         shutil.rmtree(work, ignore_errors=True)

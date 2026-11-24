@@ -48,7 +48,12 @@ healthy. By default the new keytab keeps the previous key as well, so clients do
 until their tickets expire; tick *invalidate the previous key at once* after a compromise
 (clients with a ticket then must log in again). The plugin only uses an account
 `squid-<host>` it created itself (description "linuxmuster-squid proxy service account") and
-never a privileged one.
+never a privileged one. Before it changes anything in AD it checks that the FQDN is the proxy of
+this connection (A record on the connection's address, same as a stored FQDN, PTR, inside the
+domain, no computer account or foreign SPN) and that the proxy answers with the token and knows
+the keytab endpoint (control plane 7.3.11 or newer). The account is set to AES only
+(`msDS-SupportedEncryptionTypes = 24`, no RC4 tickets; check with `klist -e`,
+[`keytab-and-dns.md`](keytab-and-dns.md)).
 
 ## 1. Prerequisites (proxy host)
 
@@ -326,6 +331,12 @@ Verify with `docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' lmnsq
 (shows `/etc/squid/lists`), or run `lmnsquid reconcile` yourself. Both postinst steps log to
 `journalctl -t linuxmuster-squid` and print a `WARNING:` in the apt output naming any instance
 that could not be brought up; the apt transaction itself never fails over them.
+
+**Downgrading the control plane** below 7.3.11 (the release with the TLS listener): older
+versions do not know the `tls_*` keys in `/etc/linuxmuster-squid/config.yml` and do not start
+with them. Remove the lines `tls_bind_host`, `tls_bind_port`, `tls_allowed_clients` (and
+`tls_cert_file`/`tls_key_file` if set) before installing the older package; the WebUI then
+cannot reach that host any more. The WebUI setup never downgrades (it stops with a message).
 
 ## 11. Removing
 

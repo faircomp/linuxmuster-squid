@@ -37,16 +37,43 @@ def test_account_name_fits_ad_and_is_stable() -> None:
 OURS = f"dn: CN=squid-proxy,CN=Users,DC=lmn,DC=lan\ndescription: {keytab.MARKER}\n"
 
 
+def make_keytab(enctypes: tuple[int, ...] = (18, 17, 23), kvno: int = 3) -> bytes:
+    """A keytab in MIT format 0x0502: one entry per enctype for squid-proxy@LMN.LAN."""
+    import struct
+
+    out = b"\x05\x02"
+    for enctype in enctypes:
+        key = b"k" * (32 if enctype == 18 else 16)
+        entry = struct.pack(">H", 1)
+        for part in (b"LMN.LAN", b"squid-proxy"):
+            entry += struct.pack(">H", len(part)) + part
+        entry += struct.pack(">IIB", 1, 0, kvno)
+        entry += struct.pack(">HH", enctype, len(key)) + key
+        out += struct.pack(">i", len(entry)) + entry
+    return out
+
+
+KEYTAB = make_keytab()
+
+
 class FakeSamba:
     """samba-tool and provision-keytab.sh as argument lists, recorded.
 
     ``show``: the LDIF ``samba-tool user show`` prints for an existing account (None = absent).
     """
 
-    def __init__(self, user_exists: bool = False, fail: str = "", show: str | None = None) -> None:
+    def __init__(
+        self,
+        user_exists: bool = False,
+        fail: str = "",
+        show: str | None = None,
+        keytab_bytes: bytes = KEYTAB,
+    ) -> None:
         self.calls: list[list[str]] = []
         self.show = show if show is not None else (OURS if user_exists else None)
         self.fail = fail
+        self.keytab_bytes = keytab_bytes
+        self.ldif: list[str] = []
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         assert isinstance(argv, list) and all(isinstance(a, str) for a in argv)
@@ -55,20 +82,32 @@ class FakeSamba:
             if self.show is None:
                 return subprocess.CompletedProcess(argv, 255, "", "ERROR: Unable to find user")
             return subprocess.CompletedProcess(argv, 0, self.show, "")
+        if argv[:3] == ["samba-tool", "user", "create"]:
+            self.show = OURS
+        if argv[0] == "ldbmodify":
+            self.ldif.append(Path(argv[-1]).read_text())
         if argv[:2] == ["/bin/bash", keytab.PROVISION_SCRIPT]:
             if self.fail == "provision":
                 return subprocess.CompletedProcess(argv, 1, "", "FATAL: host/x on PROXY$")
-            Path(argv[4]).write_bytes(b"\x05\x02KEYTABBYTES")
+            Path(argv[4]).write_bytes(self.keytab_bytes)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def test_ensure_account_creates_with_random_password_and_no_expiry() -> None:
+def test_ensure_account_creates_with_random_password_and_no_expiry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keytab, "RUN_DIR", str(tmp_path))
     samba = FakeSamba()
     assert keytab.ensure_account("squid-proxy", samba) == "angelegt"
     assert samba.calls[1][:4] == ["samba-tool", "user", "create", "squid-proxy"]
     assert "--random-password" in samba.calls[1]
     assert f"--description={keytab.MARKER}" in samba.calls[1]
-    assert samba.calls[2] == ["samba-tool", "user", "setexpiry", "squid-proxy", "--noexpiry"]
+    # AES only from the start (no RC4 service tickets)
+    assert samba.ldif == [
+        "dn: CN=squid-proxy,CN=Users,DC=lmn,DC=lan\nchangetype: modify\n"
+        "replace: msDS-SupportedEncryptionTypes\nmsDS-SupportedEncryptionTypes: 24\n"
+    ]
+    assert samba.calls[-1] == ["samba-tool", "user", "setexpiry", "squid-proxy", "--noexpiry"]
     samba = FakeSamba(user_exists=True)
     assert keytab.ensure_account("squid-proxy", samba) == "vorhanden"
     assert not any(c[:3] == ["samba-tool", "user", "create"] for c in samba.calls)
@@ -77,7 +116,7 @@ def test_ensure_account_creates_with_random_password_and_no_expiry() -> None:
 def test_export_leaves_nothing_on_disk(tmp_path: Path) -> None:
     samba = FakeSamba()
     data, _ = keytab.export("proxy.lmn.lan", "squid-proxy", samba, run_dir=str(tmp_path))
-    assert data == b"\x05\x02KEYTABBYTES"
+    assert data == KEYTAB
     assert samba.calls[0][1:4] == [keytab.PROVISION_SCRIPT, "proxy.lmn.lan", "squid-proxy"]
     assert list(tmp_path.iterdir()) == []
     with pytest.raises(RuntimeError, match="FATAL"):

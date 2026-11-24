@@ -398,6 +398,12 @@ class Handler(HttpPlugin):
             raise EndpointReturn(422, {"error": "invalid", "field": "fqdn", "message": "FQDN"})
         drop_old = bool(body.get("drop_old_key", False))
         host = urlsplit(found.url).hostname or conn
+        # before anything in AD changes: the FQDN is this connection's proxy (A record on its
+        # address, the stored fqdn) and may get an account (domain, PTR, no computer account,
+        # no SPN conflict); the job checks it once more
+        checked = precheck.keytab_target(fqdn, host, found.fqdn, keytab_mod.account_name(fqdn))
+        if not checked.ok:
+            raise EndpointReturn(409, {"error": "precheck", "precheck": checked.as_dict()})
         job = jobs.spawn(
             "keytab",
             conn,

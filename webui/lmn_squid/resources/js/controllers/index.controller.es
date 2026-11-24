@@ -986,6 +986,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.startKeytab = function () {
         var k = $scope.keytabForm;
         k.error = null;
+        k.precheck = null;
         k.busy = true;
         post(API + '/' + enc(k.conn.name) + '/keytab', {fqdn: k.fqdn, drop_old_key: !!k.dropOld}).then(function (resp) {
             k.busy = false;
@@ -999,6 +1000,8 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             k.busy = false;
             if (!attachBusy(k, resp)) {
                 k.error = $scope.errorText(resp);
+                // FQDN not this connection's proxy, outside the domain, no PTR, SPN conflict
+                k.precheck = (resp.data && resp.data.precheck) || null;
             }
         });
     };

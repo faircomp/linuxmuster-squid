@@ -68,8 +68,20 @@ file; the control plane does **not** provision it itself (least privilege).
   forge tickets for this proxy until the next rotation, but cannot obtain tickets (no kinit).
   The WebUI's *Keytab* button uses `--rotate-keep-previous` for an existing account and
   `--rotate` when "invalidate at once" is ticked; a newly created account needs no rotation.
-  **Not verified on a real DC yet** (scripts/tests/provision_keytab_smoke.sh, case I, runs on
-  the e2e Samba DC).
+  Verified on the e2e Samba DC (scripts/tests/provision_keytab_smoke.sh, case I) and in the lab.
+- **AES only (`msDS-SupportedEncryptionTypes`):** a user account without this attribute gets
+  **RC4** service tickets from the Samba KDC (e2e DC: `klist -e` shows `Etype (skey, tkt):
+  aes256-cts-hmac-sha1-96, DEPRECATED:arcfour-hmac`). Both rotate modes of
+  `provision-keytab.sh` set it to `24` (AES128 0x08 + AES256 0x10) before the new password, the
+  WebUI plugin sets it on every account it creates. An account whose password predates AES keys
+  (very old domains) needs a new password after setting it, which the rotation does. Check:
+  ```bash
+  ldbsearch -H /var/lib/samba/private/sam.ldb '(sAMAccountName=squid-<host>)' msDS-SupportedEncryptionTypes
+  klist -ke /etc/linuxmuster-squid/secrets/proxy.keytab     # on the proxy: aes256-cts entries
+  kinit <user>; kvno HTTP/<proxy-fqdn>; klist -e            # on a client: "tkt: aes256-cts-hmac-sha1-96"
+  ```
+  For a hand-made account (`svc-squid`, section 3 of install.md) run the script with `--rotate`
+  once, or set the attribute by hand (`ldbmodify`) and reset the password.
 
 ## KVNO & SPN pitfalls (verified)
 
