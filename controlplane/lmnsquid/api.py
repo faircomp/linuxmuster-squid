@@ -22,7 +22,8 @@ from . import catalog as catalog_mod
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
 from .docker_service import DockerService, KeytabMissing, keytab_problem
-from .filters import ExamStart, FilterSettings, FilterStore, allowed_list, explain, parse_stats
+from .customlists import CustomError, CustomStore, OwnCategory, OwnSource
+from .filters import FilterSettings, FilterStore, allowed_list, explain, parse_stats
 from .filters import summary as filter_summary
 from .blocklist import normalize_domain
 from .models import (
@@ -121,7 +122,7 @@ def create_app(
 
     def _catalog_config() -> catalog_mod.Config:
         try:
-            return catalog_mod.load_config(settings.catalog_config)
+            return catalog_paths.config()
         except (catalog_mod.CatalogError, OSError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -176,13 +177,11 @@ def create_app(
     def _filter_view(name: str) -> dict[str, Any]:
         data = filters.read(name)
         now = time.time()
-        exam = (data or {}).get("exam") or None
         return {
             "name": name,
             "configured": data is not None,
             "broken": bool(data and data.get("broken")),
             "settings": filters.settings(name).model_dump(),
-            "exam": None if not exam else {**exam, "active": float(exam.get("until", 0)) > now},
             "timezone": (data or {}).get("timezone") or filters.timezone,
             "summary": filter_summary(data, _catalog_brief(), now),
         }
@@ -261,7 +260,8 @@ def create_app(
             "instance": Instance.model_json_schema(),
             "instance_patch": InstancePatch.model_json_schema(),
             "filter_settings": FilterSettings.model_json_schema(),
-            "exam_start": ExamStart.model_json_schema(),
+            "own_category": OwnCategory.model_json_schema(),
+            "own_source": OwnSource.model_json_schema(),
         }
 
     # ------------------------------------------------- category catalog (ADR-022)
@@ -269,7 +269,11 @@ def create_app(
     def get_catalog() -> dict[str, Any]:
         """Catalog state (age, sizes, last run), categories with groups, sources, licences,
         and the profiles."""
-        return catalog_mod.status(catalog_paths, _catalog_config())
+        # the zone of the schedules, in which clients show the server's times too
+        return {
+            **catalog_mod.status(catalog_paths, _catalog_config()),
+            "timezone": filters.timezone,
+        }
 
     @app.post("/v1/catalog/update", dependencies=auth, status_code=status.HTTP_202_ACCEPTED)
     def update_catalog() -> dict[str, Any]:
@@ -297,6 +301,79 @@ def create_app(
             time.time(),
         )
         return {k: result[k] for k in ("host", "listed_in", "sources")}
+
+    # ------------------------------------------- the admin's own sources and categories
+    custom = CustomStore(settings.catalog_custom, settings.catalog_dir, settings.catalog_config)
+
+    def _custom(call: Any, *args: Any) -> Any:
+        try:
+            return call(*args)
+        except CustomError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    @app.get("/v1/catalog/custom", dependencies=auth)
+    def get_custom() -> dict[str, Any]:
+        """Own sources and own categories (with the number of hand-entered domains)."""
+        data = _custom(custom.read)
+        for cat in data["categories"]:
+            cat["domains"] = len(_custom(custom.domains, cat["id"]))
+        return data
+
+    @app.post("/v1/catalog/custom/categories", dependencies=auth)
+    def add_own_category(body: OwnCategory) -> dict[str, Any]:
+        entry = _custom(custom.add_category, body)
+        audit.info("own category add id=%s", body.id)
+        return entry
+
+    @app.delete(
+        "/v1/catalog/custom/categories/{cat_id}",
+        dependencies=auth,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def remove_own_category(cat_id: str) -> None:
+        """Remove it with its list and its own sources; instances that use it ignore it."""
+        _custom(custom.remove_category, cat_id)
+        audit.info("own category remove id=%s", cat_id)
+
+    @app.get("/v1/catalog/custom/categories/{cat_id}/domains", dependencies=auth)
+    def get_own_domains(cat_id: str) -> dict[str, Any]:
+        return {"id": cat_id, "domains": _custom(custom.domains, cat_id)}
+
+    @app.put("/v1/catalog/custom/categories/{cat_id}/domains", dependencies=auth)
+    def put_own_domains(cat_id: str, body: dict[str, list[str]]) -> dict[str, Any]:
+        """Replace the hand-entered list; effective within seconds on every instance that uses
+        the category (no catalog build, no reload)."""
+        domains = _custom(custom.set_domains, cat_id, body.get("domains") or [])
+        audit.info("own category domains id=%s count=%d", cat_id, len(domains))
+        return {"id": cat_id, "domains": domains}
+
+    @app.post("/v1/catalog/custom/sources", dependencies=auth)
+    def add_own_source(body: OwnSource) -> dict[str, Any]:
+        """A list on the internet for a category; downloaded and checked at the next catalog
+        update, which this starts when a catalog exists."""
+        if not _catalog_config().category(body.category):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"unknown category {body.category!r}",
+            )
+        entry = _custom(custom.add_source, body)
+        audit.info("own source add id=%s url=%s category=%s", body.id, body.url, body.category)
+        started = False
+        if (catalog_paths.catalog_dir / catalog_mod.CURRENT).exists() and not (
+            catalog_mod.is_building(catalog_paths.cache_dir)
+        ):
+            app.state.spawn_catalog_update()
+            started = True
+        return {**entry, "catalog_update_started": started}
+
+    @app.delete(
+        "/v1/catalog/custom/sources/{src_id}",
+        dependencies=auth,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def remove_own_source(src_id: str) -> None:
+        _custom(custom.remove_source, src_id)
+        audit.info("own source remove id=%s", src_id)
 
     # ---------------------------------------------------- write-only secrets (ADR-020)
     @app.put(
@@ -529,53 +606,34 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"unknown categories: {', '.join(unknown)}",
             )
-        filters.write(name, body, config.fail_closed)
+        for cat_id, variant in body.variants.items():
+            known = [v["id"] for v in (config.category(cat_id) or {}).get("variants") or []]
+            if variant not in known:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"unknown variant {variant!r} of category {cat_id!r}",
+                )
+        written = filters.write(name, body, config.fail_closed)
         audit.info(
             "filter set name=%s categories=%s safesearch=%s",
             name,
             ",".join(body.categories) or "-",
             body.safesearch.model_dump(),
         )
-        return {**_filter_view(name), **_apply_filter(name)}
-
-    @app.post("/v1/instances/{name}/exam", dependencies=auth)
-    def start_exam(name: str, body: ExamStart) -> dict[str, Any]:
-        """Exam mode: only ``allowed`` (and their subdomains) until ``minutes`` from now.
-
-        Refused (409, nothing stored) unless the instance runs an image with the filter: an
-        exam mode that silently does nothing must not exist.
-        """
-        _require(name)
-        try:
-            if not docker.filter_active(name):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"the data-plane image of {name!r} has no exam mode yet "
-                    "(lmnsquid update)",
-                )
-        except LookupError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
-            ) from exc
-        until = time.time() + body.minutes * 60
-        filters.set_exam(
-            name, _catalog_config().fail_closed, {"until": until, "allowed": body.allowed}
-        )
-        audit.info(
-            "exam start name=%s minutes=%d allowed=%s", name, body.minutes, ",".join(body.allowed)
-        )
-        return {**_filter_view(name), **_apply_filter(name)}
-
-    @app.delete("/v1/instances/{name}/exam", dependencies=auth)
-    def stop_exam(name: str) -> dict[str, Any]:
-        _require(name)
-        if filters.read(name) is None:
-            return {**_filter_view(name), "applied": True}
-        filters.set_exam(name, _catalog_config().fail_closed, None)
-        audit.info("exam stop name=%s", name)
-        return {**_filter_view(name), **_apply_filter(name)}
+        # Sources this selection uses that the catalog does not hold yet (a stricter variant,
+        # an expert category): the catalog is updated in the background right away.
+        missing = catalog_mod.missing_for(catalog_paths, config, written)
+        started = False
+        if missing and (catalog_paths.catalog_dir / catalog_mod.CURRENT).exists():
+            if not catalog_mod.is_building(catalog_paths.cache_dir):
+                app.state.spawn_catalog_update()
+                started = True
+        return {
+            **_filter_view(name),
+            **_apply_filter(name),
+            "missing_sources": missing,
+            "catalog_update_started": started,
+        }
 
     @app.get("/v1/instances/{name}/filter/lookup", dependencies=auth)
     def filter_lookup(name: str, domain: str) -> dict[str, Any]:
@@ -620,7 +678,7 @@ def create_app(
     @app.post("/v1/instances/{name}/allowlist", dependencies=auth)
     async def add_allowed_domain(name: str, entry: BlocklistEntry) -> dict[str, Any]:
         """Except ``entry.domain`` and its subdomains from blocklist and categories (after
-        ``reload``); not from the exam mode."""
+        ``reload``)."""
         _require(name)
         domains = allowed.add(name, entry.domain)
         audit.info("allowlist add name=%s domain=%s", name, entry.domain)

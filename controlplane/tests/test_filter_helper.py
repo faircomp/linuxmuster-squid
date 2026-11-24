@@ -33,6 +33,7 @@ class Helper:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="latin-1",  # what squid reads (see quote() in the helper)
             env=env,
         )
 
@@ -84,12 +85,28 @@ def test_protocol_with_channel_ids_and_message(env: Any) -> None:
     assert answers[3] == "4 ERR"  # no SNI
 
 
-def test_umlauts_become_ascii_for_the_block_page(env: Any) -> None:
-    lists, _catalog, helper = env
-    _filter(lists, exam={"until": time.time() + 60, "allowed": []})
-    (answer,) = helper.ask("0 example.org")
-    assert 'message="Pruefungsmodus: nur freigegebene Seiten"' in answer
-    assert answer.isascii()
+def test_umlauts_reach_squid_as_latin1(env: Any) -> None:
+    """squid writes each byte of %o as &#NNN;: Latin-1 bytes give the right umlauts."""
+    lists, catalog, helper = env
+    (catalog / "custom").mkdir()
+    (catalog / "custom" / "own_x.domains").write_text("stoer.example\n")
+    (catalog / "custom" / "categories.json").write_text('{"own_x": "Störer für Prüfungen"}')
+    _filter(lists, categories=["own_x"])
+    (answer,) = helper.ask("0 www.stoer.example")
+    assert answer == '0 OK tag=lmnfilter category=own_x message="Störer für Prüfungen"'
+
+
+def test_own_category_list_changes_apply_at_once(env: Any) -> None:
+    lists, catalog, helper = env
+    custom = catalog / "custom"
+    custom.mkdir()
+    (custom / "own_x.domains").write_text("")
+    _filter(lists, categories=["own_x"])
+    assert helper.ask("0 new.example") == ["0 ERR"]
+    tmp = custom / ".tmp"
+    tmp.write_text("new.example\n")
+    os.replace(tmp, custom / "own_x.domains")
+    assert helper.ask("1 new.example")[0].startswith("1 OK tag=lmnfilter category=own_x")
 
 
 def test_changes_are_picked_up_without_restart(env: Any) -> None:
@@ -113,7 +130,7 @@ def test_missing_and_broken_catalog_fail_closed(env: Any) -> None:
     assert helper.ask("0 example.org")[0].startswith("0 OK tag=lmnfilter category=porn")
     (catalog / "current.sqlite").write_text("garbage")
     (answer,) = helper.ask("1 example.org")
-    assert "Filterkatalog nicht verfuegbar" in answer
+    assert "Filterkatalog nicht verfügbar" in answer
     # the protected list and the exceptions are no lookups: they still pass
     assert helper.ask("2 adult-but-protected.example") == ["2 ERR"]
     # only non-fail-closed categories: open

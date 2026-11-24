@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Filter settings of one instance: categories, schedules, SafeSearch, exceptions, exam mode.
+"""Filter settings of one instance: categories with variants, schedules, SafeSearch, exceptions.
 
 Everything lives in the instance's list directory (``<blocklists_dir>/<name>/``, mounted
 read-only at ``/etc/squid/lists``, ADR-014), so no container spec changes for it:
@@ -35,7 +35,6 @@ from .blocklist import Blocklist, normalize_domain
 FILTER_FILE = "filter.json"
 ALLOWED_FILE = "allowed.domains"
 SAFESEARCH_FILE = "safesearch.hosts"
-EXAM_MAX_MINUTES = 12 * 60
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$|^24:00$")
 
 # The documented SafeSearch services (work/linuxmuster-squid/recherche-filterlisten.md, 3.1).
@@ -71,21 +70,18 @@ def google_domains() -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip() and line[0] != "#"]
 
 
-def host_timezone() -> str:
-    """The proxy host's zone name (schedules are local school time)."""
+DEFAULT_TIMEZONE = "Europe/Berlin"
+
+
+def valid_timezone(name: str | None) -> str:
+    """``name`` if the system knows the zone, else the default (with schedules in mind)."""
     try:
-        name = Path("/etc/timezone").read_text(encoding="utf-8").strip()
-        if name:
-            return name
-    except OSError:
-        pass
-    try:
-        target = os.readlink("/etc/localtime")
-        if "zoneinfo/" in target:
-            return target.split("zoneinfo/", 1)[1]
-    except OSError:
-        pass
-    return "UTC"
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(str(name))
+        return str(name)
+    except Exception:  # noqa: BLE001 - unknown zone, no tzdata, None
+        return DEFAULT_TIMEZONE
 
 
 # ------------------------------------------------------------------------------- models
@@ -129,9 +125,14 @@ class SafeSearch(BaseModel):
 
 
 class FilterSettings(BaseModel):
-    """Body of ``PUT /v1/instances/{name}/filter`` (the exam mode has its own endpoint)."""
+    """Body of ``PUT /v1/instances/{name}/filter``.
+
+    ``variants``: the chosen variant (sources / strictness) per category; a category without an
+    entry uses its default. The API checks ids against the catalog configuration.
+    """
 
     categories: list[str] = []
+    variants: dict[str, str] = {}
     schedules: dict[str, list[Window]] = {}
     safesearch: SafeSearch = SafeSearch()
 
@@ -144,28 +145,8 @@ class FilterSettings(BaseModel):
             if len(windows) > 20:
                 raise ValueError("at most 20 windows per category")
         self.schedules = {k: v for k, v in self.schedules.items() if v}
+        # a variant of a category that is off is kept: switching it on again restores it
         return self
-
-
-class ExamStart(BaseModel):
-    """Body of ``POST /v1/instances/{name}/exam``: only ``allowed`` is reachable until the end."""
-
-    minutes: int
-    allowed: list[str] = []
-
-    @field_validator("minutes")
-    @classmethod
-    def _v_minutes(cls, v: int) -> int:
-        if not 1 <= v <= EXAM_MAX_MINUTES:
-            raise ValueError(f"minutes must be between 1 and {EXAM_MAX_MINUTES}")
-        return v
-
-    @field_validator("allowed")
-    @classmethod
-    def _v_allowed(cls, v: list[str]) -> list[str]:
-        if len(v) > 200:
-            raise ValueError("at most 200 domains")
-        return sorted({normalize_domain(d)[1:] for d in v})
 
 
 # ------------------------------------------------------------------------------- store
@@ -204,7 +185,7 @@ class FilterStore:
     ) -> None:
         self.lists = Blocklist(root)  # for dir_for/ensure (name check, modes)
         self.allowed = allowed_list(root)
-        self.timezone = timezone or host_timezone()
+        self.timezone = valid_timezone(timezone)
         self.resolver = resolver
 
     def path(self, name: str) -> Path:
@@ -224,32 +205,29 @@ class FilterStore:
         if data.get("broken"):
             return FilterSettings()
         return FilterSettings.model_validate(
-            {k: data.get(k) for k in ("categories", "schedules", "safesearch") if k in data}
+            {
+                k: data.get(k)
+                for k in ("categories", "variants", "schedules", "safesearch")
+                if k in data
+            }
         )
 
-    def write(
-        self,
-        name: str,
-        settings: FilterSettings,
-        fail_closed: set[str],
-        exam: dict[str, Any] | None | Literal["keep"] = "keep",
-    ) -> dict[str, Any]:
-        """Write ``filter.json`` and ``safesearch.hosts``; return what was written."""
+    def write(self, name: str, settings: FilterSettings, fail_closed: set[str]) -> dict[str, Any]:
+        """Write ``filter.json`` and ``safesearch.hosts``; return what was written.
+
+        Keys of an older test build (``exam``) are not carried over.
+        """
         self.lists.ensure(name)
         previous = self.read(name) or {}
-        if exam == "keep":
-            exam = previous.get("exam") if not previous.get("broken") else None
-        if exam and float(exam.get("until", 0)) <= time.time():
-            exam = None  # an expired exam is cleared on the next write
         resolved, hosts = self.safesearch_hosts(settings.safesearch, previous.get("resolved"))
         data = {
-            "format": fd.FORMAT,
+            "format": fd.FILTER_FORMAT,
             "categories": settings.categories,
+            "variants": dict(settings.variants),
             "schedules": {k: [w.model_dump() for w in v] for k, v in settings.schedules.items()},
             "safesearch": settings.safesearch.model_dump(),
             "fail_closed": sorted(fail_closed & set(settings.categories)),
             "timezone": self.timezone,
-            "exam": exam,
             "resolved": resolved,
             "updated": time.time(),
         }
@@ -320,25 +298,29 @@ class FilterStore:
                 unique.append(line)
         return resolved, "".join(f"{line}\n" for line in unique)
 
-    def set_exam(
-        self, name: str, fail_closed: set[str], exam: dict[str, Any] | None
-    ) -> dict[str, Any]:
-        return self.write(name, self.settings(name), fail_closed, exam)
-
 
 # ------------------------------------------------------------------------------- views
 def summary(
     data: dict[str, Any] | None, catalog_info: dict[str, Any], now: float
 ) -> dict[str, Any]:
-    """The per-instance filter state for status lists (additive fields of /v1/status)."""
+    """The per-instance filter state for status lists (additive fields of /v1/status):
+    active category ids, their variants, which of them run on a schedule, the problem."""
+    empty = {
+        "configured": False,
+        "categories": 0,
+        "active": [],
+        "variants": {},
+        "scheduled": [],
+        "safesearch": {},
+        "problem": None,
+    }
     if data is None:
-        return {"configured": False, "categories": 0, "exam_until": None, "problem": None}
+        return empty
     if data.get("broken"):
-        return {"configured": True, "categories": 0, "exam_until": None, "problem": "broken"}
-    exam = data.get("exam") or {}
-    until = float(exam["until"]) if exam.get("until") and float(exam["until"]) > now else None
+        return {**empty, "configured": True, "problem": "broken"}
+    cats = [str(c) for c in data.get("categories") or []]
     problem = None
-    if data.get("categories"):
+    if cats:
         if not catalog_info.get("available"):
             problem = (
                 "catalog_missing_fail_closed" if data.get("fail_closed") else "catalog_missing"
@@ -347,9 +329,11 @@ def summary(
             problem = "catalog_old"
     return {
         "configured": True,
-        "categories": len(data.get("categories") or []),
-        "safesearch": (data.get("safesearch") or {}),
-        "exam_until": until,
+        "categories": len(cats),
+        "active": cats,
+        "variants": {k: v for k, v in (data.get("variants") or {}).items() if k in cats},
+        "scheduled": [c for c in cats if (data.get("schedules") or {}).get(c)],
+        "safesearch": data.get("safesearch") or {},
         "problem": problem,
     }
 
@@ -373,6 +357,8 @@ def explain(
         policy = fd.Policy(allowed=allowed, broken="filter.json unreadable")
     else:
         policy = fd.Policy.from_dict(data, allowed)
+    custom, custom_labels = fd.read_custom(str(catalog_dir / catalog_mod.CUSTOM_DIR))
+    labels = {**labels, **custom_labels}
     current = catalog_dir / catalog_mod.CURRENT
     cat: fd.Catalog | None = None
     error = ""
@@ -381,28 +367,44 @@ def explain(
     except Exception as exc:  # noqa: BLE001 - reported as "catalog unavailable"
         error = "no catalog" if not current.exists() else str(exc)
     fd.PROTECTED_FILE = str(catalog_dir / "protected.domains")
+    listed_in: dict[str, dict[str, Any]] = {}
+    sources: dict[str, dict[str, str]] = {}
     try:
-        verdict = fd.decide(name, policy, cat, now, error)
-        listed_in: list[dict[str, Any]] = []
+        verdict = fd.decide(name, policy, cat, now, error, custom)
         if cat is not None:
-            cmask, smask, hits = cat.lookup(name)
-            listed_in = [
-                {
+            _fmask, hits = cat.lookup(name)
+            for entry, fmask in hits.items():
+                for bit, (src, cid) in cat.feeds.items():
+                    if not fmask & (1 << bit):
+                        continue
+                    row = listed_in.setdefault(
+                        cid,
+                        {
+                            "category": cid,
+                            "label": labels.get(cid, cid),
+                            "active": cid in policy.categories,
+                            "entries": set(),
+                            "sources": set(),
+                            "in_variant": False,
+                        },
+                    )
+                    row["entries"].add(entry)
+                    row["sources"].add(src)
+                    if fmask & cat.mask(cid, policy.variants.get(cid)):
+                        row["in_variant"] = True
+                    sname, lic = cat.sources.get(src, (src, "?"))
+                    sources[src] = {"id": src, "name": sname, "license": lic}
+        for cid, names in custom.items():
+            own_entry = fd.listed(name, names)
+            if own_entry:
+                listed_in[cid] = {
                     "category": cid,
                     "label": labels.get(cid, cid),
                     "active": cid in policy.categories,
-                    "entries": sorted(n for n, c in hits.items() if c & (1 << bit)),
+                    "entries": {own_entry},
+                    "sources": {"own"},
+                    "in_variant": True,
                 }
-                for cid, bit in cat.bits.items()
-                if cmask & (1 << bit)
-            ]
-            sources = [
-                {"id": sid, "name": sname, "license": lic}
-                for bit, (sid, sname, lic) in cat.sources.items()
-                if smask & (1 << bit)
-            ]
-        else:
-            sources = []
     finally:
         if cat is not None:
             cat.close()
@@ -425,9 +427,11 @@ def explain(
         "detail": verdict.detail,
         "own_blocklist": blocked_own,
         "noauth": noauth,
-        "listed_in": listed_in,
-        "sources": sources,
-        "exam_active": policy.exam_active(now),
+        "listed_in": [
+            {**row, "entries": sorted(row["entries"]), "sources": sorted(row["sources"])}
+            for row in listed_in.values()
+        ],
+        "sources": list(sources.values()),
         "active_categories": policy.active_categories(now),
     }
 

@@ -1,56 +1,286 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Category catalog of the filter (ADR-022): the school categories offered, the list sources they
-# are built from and the two profiles. The package ships no list content, only this description;
-# `lmnsquid catalog update` downloads the sources on the proxy host. An admin extends or overrides
-# it in /etc/linuxmuster-squid/catalog.yml (same keys; sources with the same id replace these,
-# `disable_sources: [id, ...]` drops some). Basis: work/linuxmuster-squid/recherche-filterlisten.md
-# (2026-11-24), section 2.1.
+# Category catalog of the filter (ADR-022): the school categories offered, their variants
+# (which sources, how strict), the list sources and the profiles. The package ships no list
+# content, only this description; `lmnsquid catalog update` downloads the sources on the proxy
+# host. Additions: /etc/linuxmuster-squid/catalog.yml by hand (same keys; a source with the same
+# id replaces this one, `disable_sources: [id, ...]` drops some) and the admin's own sources and
+# categories made with the API/CLI/WebUI (catalog-custom.yml). Basis:
+# work/linuxmuster-squid/recherche-filterlisten.md (2026-11-24), sections 2.1 and 7.
 #
-# Category ids are stable (they are stored per instance in filter.json); bits are given at build
-# time. fail_closed: requests are refused while the catalog is missing or broken and such a
-# category is active (youth protection, decision 7 of the task).
+# Category ids are stable (stored per instance in filter.json). A variant names the sources it
+# uses; a source feeding a category that no variant names (an admin's own source) always counts.
+# The default variant of every category outside the expert group is always in the catalog; other
+# variants and expert categories are downloaded once an instance on the host uses them.
+# fail_closed: requests are refused while the catalog is missing or broken and such a category is
+# active (youth protection).
 
 groups:
-  - {id: youth, label: "Jugendschutz"}
-  - {id: security, label: "Sicherheit"}
-  - {id: bypass, label: "Umgehung"}
-  - {id: ads, label: "Werbung und Tracking"}
-  - {id: telemetry, label: "Telemetrie (je Hersteller)"}
-  - {id: distraction, label: "Ablenkung"}
-  - {id: misc, label: "Weitere"}
+  - {id: youth, label: "Jugendschutz",
+     description: "Inhalte, die für Kinder und Jugendliche ungeeignet sind (§ 184 StGB, JMStV)."}
+  - {id: security, label: "Sicherheit",
+     description: "Schadsoftware, Phishing, Betrug. Auch für Lehrkräfte und Verwaltung sinnvoll."}
+  - {id: bypass, label: "Umgehung",
+     description: "Dienste, mit denen sich der Filter umgehen lässt."}
+  - {id: ads, label: "Werbung und Tracking",
+     description: "Werbung, Tracker, Analyse; strengere Stufen sperren mehr, aber auch Nützliches."}
+  - {id: telemetry, label: "Telemetrie (je Hersteller)",
+     description: "Datensammlung der Geräte und Betriebssysteme. Nie als Standard: kann Updates,
+       Office oder Defender stören; Windows Update u. Ä. stehen auf der Schutzliste."}
+  - {id: distraction, label: "Ablenkung",
+     description: "Pädagogische Entscheidung der Schule, z. B. nur in der Unterrichtszeit sperren."}
+  - {id: misc, label: "Downloads, KI, Prüfungen", description: ""}
+  - {id: expert, label: "Weitere Kategorien (Experten)",
+     description: "Nur bewusst einschalten: mehr Fehlsperrungen möglich. Nicht angeboten werden
+       UT1-Kategorien, die laut Hersteller nicht zu verwenden sind (examen_pix, tricheur_pix),
+       Freigabelisten (liste_blanche, liste_bu, child, educational_games, update) und solche, deren
+       Sperre Schule und Unterricht schadet: bank, jobsearch (Berufsorientierung), press, radio,
+       translation, webmail (Eltern-/Schulmail), remote-control (Schul-Support), shortener (bricht
+       Links in Arbeitsblättern), sexual_education (Aufklärung), cleaning und webhosting (enthalten
+       apple.com, avast.com, airtable.com u. a.)."}
+  - {id: own, label: "Eigene Kategorien", description: "Von der Schul-IT angelegte Listen."}
 
 categories:
-  - {id: porn, group: youth, label: "Pornografie", fail_closed: true}
-  - {id: gambling, group: youth, label: "Glücksspiel", fail_closed: true}
-  - {id: violence, group: youth, label: "Gewalt, Hass und Extremismus", fail_closed: true}
-  - {id: drugs, group: youth, label: "Drogen", fail_closed: true}
-  - {id: dating, group: youth, label: "Dating", fail_closed: true}
-  - {id: security, group: security, label: "Malware und Phishing"}
-  - {id: vpn_proxy, group: bypass, label: "VPN, Proxys und Anonymisierer"}
-  - {id: doh, group: bypass, label: "DNS-over-HTTPS-Resolver"}
-  - {id: nosafesearch, group: bypass, label: "Suchmaschinen ohne SafeSearch"}
-  - {id: ads, group: ads, label: "Werbung und Tracking"}
-  - {id: telemetry_microsoft, group: telemetry, label: "Telemetrie Microsoft (Windows, Office)"}
-  - {id: telemetry_apple, group: telemetry, label: "Telemetrie Apple"}
-  - {id: telemetry_amazon, group: telemetry, label: "Telemetrie Amazon"}
-  - {id: telemetry_samsung, group: telemetry, label: "Telemetrie Samsung"}
-  - {id: telemetry_huawei, group: telemetry, label: "Telemetrie Huawei"}
-  - {id: telemetry_xiaomi, group: telemetry, label: "Telemetrie Xiaomi"}
-  - {id: telemetry_tiktok, group: telemetry, label: "Telemetrie TikTok"}
-  - {id: social, group: distraction, label: "Soziale Netzwerke"}
-  - {id: games, group: distraction, label: "Spiele"}
-  - {id: chat, group: distraction, label: "Chat und Messenger"}
-  - {id: streaming, group: distraction, label: "Streaming und Video"}
-  - {id: warez, group: misc, label: "Downloads, Warez und Filehoster"}
-  - {id: ai, group: misc, label: "KI-Dienste"}
-  - {id: cheating, group: misc, label: "Prüfungsbetrug"}
+  # --- youth protection
+  - id: porn
+    group: youth
+    label: "Pornografie"
+    description: "Pornografische und sexuell explizite Seiten (UT1 adult und lingerie, HaGeZi NSFW)."
+    examples: [pornhub.com, xvideos.com, xhamster.com]
+    fail_closed: true
+    variants:
+      - {id: both, label: "UT1 und HaGeZi NSFW", sources: [ut1, hagezi-nsfw], default: true}
+      - {id: ut1, label: "nur UT1", sources: [ut1]}
+      - {id: hagezi, label: "nur HaGeZi NSFW (kleiner, weniger Fehlsperrungen)",
+         sources: [hagezi-nsfw]}
+      - {id: all, label: "alle Quellen (UT1, HaGeZi, ShadowWhisperer, Sinfonietta)",
+         sources: [ut1, hagezi-nsfw, sw-adult, sinfonietta-porn],
+         warning: "Mehr Quellen sperren mehr, aber auch mehr Plattformen mit gemischtem Inhalt."}
+  - id: gambling
+    group: youth
+    label: "Glücksspiel"
+    description: "Online-Casinos, Sportwetten, Lotterie-Anbieter."
+    examples: [bet365.com, pokerstars.com, tipico.de]
+    fail_closed: true
+    variants:
+      - {id: standard, label: "UT1 und HaGeZi Gambling (mittel)",
+         sources: [ut1, hagezi-gambling-medium], default: true}
+      - {id: strict, label: "UT1, HaGeZi Gambling (voll, ~700 000), ShadowWhisperer, StevenBlack",
+         sources: [ut1, hagezi-gambling-full, sw-gambling, stevenblack-gambling],
+         warning: "Die volle Liste enthält auch Werbe- und Affiliate-Seiten rund um Glücksspiel;
+           gelegentlich Fehlsperrungen."}
+  - id: violence
+    group: youth
+    label: "Gewalt, Hass und Extremismus"
+    description: "Gewaltverherrlichung, Hass, Rassismus, Sekten, Anleitungen zu gefährlichen
+      Stoffen (UT1 agressif, sect, dangerous_material)."
+    examples: [whatisscientology.org]
+    fail_closed: true
+    variants:
+      - {id: standard, label: "UT1 und Sinfonietta (Gewaltvideos)", sources: [ut1, sinfonietta-snuff],
+         default: true}
+  - id: drugs
+    group: youth
+    label: "Drogen"
+    description: "Verkauf und Verherrlichung von Drogen (UT1 drogue)."
+    examples: [zamnesia.fr]
+    fail_closed: true
+  - id: dating
+    group: youth
+    label: "Dating"
+    description: "Partnerbörsen und Dating-Apps (UT1 dating)."
+    examples: [tinder.com, badoo.com]
+    fail_closed: true
+  # --- security
+  - id: security
+    group: security
+    label: "Malware und Phishing"
+    description: "Schadsoftware, Phishing, Kryptomining, Stalkerware, DDoS-Dienste (UT1 und
+      HaGeZi Threat Intelligence Feeds)."
+    examples: [0000usdtvip.com]
+    variants:
+      - {id: medium, label: "UT1 und HaGeZi TIF (mittel)",
+         sources: [ut1, hagezi-tif-medium, nocoin], default: true}
+      - {id: mini, label: "UT1 und HaGeZi TIF (klein)", sources: [ut1, hagezi-tif-mini, nocoin]}
+      - {id: full, label: "UT1, HaGeZi TIF (voll, ~1,9 Mio. Einträge), ShadowWhisperer Malware",
+         sources: [ut1, hagezi-tif-full, nocoin, sw-malware],
+         warning: "Die volle Liste ist sehr groß (mehr Speicher und Bauzeit) und sperrt auch
+           ältere, inzwischen harmlose Domains."}
+  - id: scam
+    group: security
+    label: "Betrug und Fake-Shops"
+    description: "Fake-Shops, Abofallen, betrügerische Investment- und Support-Seiten (HaGeZi Fake,
+      durablenapkin Scam Blocklist)."
+    examples: []
+    variants:
+      - {id: standard, label: "HaGeZi Fake und Scam Blocklist", sources: [hagezi-fake, scamblocklist],
+         default: true}
+      - {id: strict, label: "dazu ShadowWhisperer Scam", sources: [hagezi-fake, scamblocklist, sw-scam],
+         warning: "Etwas breitere Liste; vereinzelt Fehlsperrungen bei kleinen Shops."}
+  # --- bypass
+  - id: vpn_proxy
+    group: bypass
+    label: "VPN, Proxys und Anonymisierer"
+    description: "Web-Proxys, VPN-Anbieter, Residential Proxies (UT1 vpn, redirector,
+      residential-proxies; HaGeZi DoH/VPN/Tor/Proxy-Bypass)."
+    examples: [4proxy.com, 1clickvpn.net]
+    variants:
+      - {id: standard, label: "UT1 und HaGeZi Bypass", sources: [ut1, hagezi-bypass], default: true}
+      - {id: strict, label: "dazu ShadowWhisperer Tunnels", sources: [ut1, hagezi-bypass, sw-tunnels],
+         warning: "Sperrt auch Tunnel-Dienste, die Entwickler oder Schul-IT nutzen (z. B. ngrok)."}
+  - id: doh
+    group: bypass
+    label: "DNS-over-HTTPS-Resolver"
+    description: "Verschlüsselte DNS-Server, mit denen Apps an Filtern vorbei auflösen (UT1, HaGeZi,
+      dibdot DoH-Liste, ShadowWhisperer DNS)."
+    examples: [dns.google, cloudflare-dns.com]
+  - id: nosafesearch
+    group: bypass
+    label: "Suchmaschinen ohne SafeSearch"
+    description: "Suchmaschinen, bei denen sich SafeSearch nicht erzwingen lässt (HaGeZi).
+      Empfohlen, sobald SafeSearch an ist."
+    examples: []
+  # --- ads and tracking
+  - id: ads
+    group: ads
+    label: "Werbung und Tracking"
+    description: "Werbenetze, Tracker, Analyse- und Telemetriedienste von Webseiten (HaGeZi Multi)."
+    examples: [doubleclick.net]
+    variants:
+      - {id: light, label: "Light (empfohlen)", sources: [hagezi-light], default: true}
+      - {id: normal, label: "Normal", sources: [hagezi-multi]}
+      - {id: pro, label: "Pro", sources: [hagezi-pro],
+         warning: "Pro sperrt mehr Tracker; einzelne Seiten oder Funktionen (Links in
+           Newslettern, eingebettete Inhalte) können ausfallen."}
+      - {id: proplus, label: "Pro++", sources: [hagezi-proplus],
+         warning: "Pro++ ist aggressiv und bricht laut HaGeZi auch Funktionen bekannter Dienste.
+           Nur mit Ausnahmeliste und Rückmeldungen der Nutzer."}
+  # --- telemetry per vendor
+  - {id: telemetry_microsoft, group: telemetry, label: "Telemetrie Microsoft (Windows, Office)",
+     description: "Diagnosedaten von Windows und Office (HaGeZi Native). Kann Cloud-Funktionen in
+       Office stören.", examples: []}
+  - {id: telemetry_apple, group: telemetry, label: "Telemetrie Apple", description: "", examples: []}
+  - {id: telemetry_amazon, group: telemetry, label: "Telemetrie Amazon", description: "",
+     examples: []}
+  - {id: telemetry_samsung, group: telemetry, label: "Telemetrie Samsung", description: "",
+     examples: []}
+  - {id: telemetry_huawei, group: telemetry, label: "Telemetrie Huawei", description: "",
+     examples: []}
+  - {id: telemetry_xiaomi, group: telemetry, label: "Telemetrie Xiaomi", description: "",
+     examples: []}
+  - id: telemetry_tiktok
+    group: telemetry
+    label: "Telemetrie TikTok"
+    description: "Tracking der TikTok-App (die App selbst sperrt „Soziale Netzwerke“)."
+    examples: []
+    variants:
+      - {id: standard, label: "Standard", sources: [hagezi-native-tiktok], default: true}
+      - {id: extended, label: "Erweitert", sources: [hagezi-native-tiktok-extended],
+         warning: "Die erweiterte Liste kann TikTok-Inhalte auf anderen Seiten brechen."}
+  - {id: telemetry_lg, group: telemetry, label: "Telemetrie LG webOS (Smart-TV)", description: "",
+     examples: []}
+  - {id: telemetry_roku, group: telemetry, label: "Telemetrie Roku", description: "",
+     examples: []}
+  - {id: telemetry_vivo, group: telemetry, label: "Telemetrie Vivo", description: "",
+     examples: []}
+  - {id: telemetry_oppo, group: telemetry, label: "Telemetrie OPPO/Realme", description: "",
+     examples: []}
+  # --- distraction
+  - id: social
+    group: distraction
+    label: "Soziale Netzwerke"
+    description: "Instagram, TikTok, Facebook, Snapchat u. a. (UT1 social_networks, HaGeZi Social)."
+    examples: [instagram.com, tiktok.com, snapchat.com]
+    variants:
+      - {id: standard, label: "UT1 und HaGeZi Social", sources: [ut1, hagezi-social], default: true}
+      - {id: extended, label: "dazu StevenBlack/Sinfonietta Social",
+         sources: [ut1, hagezi-social, stevenblack-social]}
+  - id: games
+    group: distraction
+    label: "Spiele"
+    description: "Online- und Browserspiele, Spieleportale (UT1 games)."
+    examples: [miniclip.com, 7sudoku.com]
+  - id: chat
+    group: distraction
+    label: "Chat und Messenger"
+    description: "Webchats und Messenger-Weboberflächen (UT1 chat)."
+    examples: [321chat.com]
+  - id: streaming
+    group: distraction
+    label: "Streaming und Video"
+    description: "Film-, Musik- und Videoportale (UT1 audio-video). YouTube steht auf der
+      Schutzliste und bleibt erreichbar (Eingeschränkter Modus per SafeSearch)."
+    examples: [1000films.com]
+  # --- downloads, AI, exams
+  - id: warez
+    group: misc
+    label: "Downloads, Warez und Filehoster"
+    description: "Raubkopien, Torrent-Seiten, Filehoster, Download-Portale (UT1 warez,
+      filehosting, download; HaGeZi Anti-Piracy)."
+    examples: [1337x.org, 1fichier.com]
+  - id: ai
+    group: misc
+    label: "KI-Dienste"
+    description: "Chatbots und KI-Werkzeuge (UT1 ai und Ergänzung des Pakets). KI in erlaubten
+      Diensten (Copilot in Microsoft 365, Gemini in Workspace) lässt sich nicht trennen."
+    examples: [chatgpt.com, claude.ai, gemini.google.com]
+  - id: cheating
+    group: misc
+    label: "Prüfungsbetrug"
+    description: "Seiten, die Schummeln bei Prüfungen erklären oder anbieten (UT1 tricheur)."
+    examples: []
+  # --- expert categories (UT1 and HaGeZi)
+  - {id: mixed_adult, group: expert, label: "Gemischte Inhalte mit Erotik",
+     description: "Plattformen mit teils expliziten Inhalten (UT1 mixed_adult), z. B. Imageboards.",
+     examples: [4chan.org], warning: "Enthält auch Plattformen mit überwiegend harmlosem Inhalt."}
+  - {id: astrology, group: expert, label: "Astrologie und Wahrsagerei", description: "UT1 astrology.",
+     examples: []}
+  - {id: bitcoin, group: expert, label: "Kryptowährungen und Mining",
+     description: "UT1 bitcoin, ShadowWhisperer Cryptocurrency.",
+     examples: []}
+  - {id: blogs, group: expert, label: "Blog-Plattformen", description: "UT1 blog.", examples: [],
+     warning: "Sperrt ganze Blog-Hoster, auch Unterrichtsmaterial auf Blogs."}
+  - {id: celebrity, group: expert, label: "Promi-Klatsch", description: "UT1 celebrity.",
+     examples: []}
+  - {id: cooking, group: expert, label: "Kochen", description: "UT1 cooking.", examples: []}
+  - {id: fakenews, group: expert, label: "Fake News",
+     description: "UT1 fakenews, StevenBlack Fake News (marktron).", examples: [],
+     warning: "Einordnung als Fake News ist eine redaktionelle Entscheidung der Listenpflege."}
+  - {id: financial, group: expert, label: "Börse und Finanzinformationen",
+     description: "UT1 financial.", examples: []}
+  - {id: forums, group: expert, label: "Foren", description: "UT1 forums.", examples: [],
+     warning: "Sperrt auch Hilfe- und Fachforen."}
+  - {id: hacking, group: expert, label: "Hacking", description: "UT1 hacking.", examples: []}
+  - {id: manga, group: expert, label: "Manga und Comics", description: "UT1 manga.", examples: []}
+  - {id: marketing, group: expert, label: "Marketing-Seiten", description: "UT1 marketingware.",
+     examples: []}
+  - {id: mobile, group: expert, label: "Handy-Zubehör, Klingeltöne", description: "UT1 mobile-phone.",
+     examples: []}
+  - {id: shopping, group: expert, label: "Online-Shopping", description: "UT1 shopping.",
+     examples: [], warning: "Sperrt auch Shops, die für Schulmaterial gebraucht werden."}
+  - {id: sports, group: expert, label: "Sport", description: "UT1 sports.", examples: []}
+  - {id: popupads, group: expert, label: "Pop-up-Werbung",
+     description: "Pop-up- und Pop-under-Werbenetze (HaGeZi Pop-Up Ads).", examples: []}
+  - {id: dyndns, group: expert, label: "Dynamische DNS-Dienste",
+     description: "Kostenlose Subdomains dynamischer DNS-Anbieter (UT1 dynamic-dns, HaGeZi DynDNS).",
+     examples: [], warning: "Sperrt auch selbst gehostete Dienste von Vereinen, Lehrkräften oder
+       Projekten unter solchen Namen."}
+  - {id: abused_tlds, group: expert, label: "Missbrauchte Top-Level-Domains",
+     description: "Ganze Endungen, die überwiegend für Spam und Betrug genutzt werden (HaGeZi
+       Most Abused TLDs).", examples: [],
+     warning: "Sperrt jede Adresse mit diesen Endungen (z. B. .zip, .xyz-Varianten), auch
+       seriöse; HaGeZi rät zu einer eigenen Ausnahmeliste."}
+  - {id: urlshortener, group: expert, label: "Link-Verkürzer",
+     description: "bit.ly, tinyurl u. a. (HaGeZi URL Shortener, PeterDaveHello, ShadowWhisperer).",
+     examples: [bit.ly],
+     warning: "Bricht verkürzte Links in Arbeitsblättern, Mails und QR-Codes."}
 
 # format: ut1-tar (UT1 archive, `map` from UT1 category to school category) | domains (one name
 # per line; also accepts hosts lines, `*.name`, `||name^` and leading dots) | adblock | rpz.
 # Every entry means the domain and all its subdomains. min_entries: a download with fewer
-# entries is refused (the previous catalog stays).
+# entries is refused (the previous catalog stays). allow_single_label: entries may be whole
+# top-level domains (only for the abused-TLD list).
 hagezi: &hagezi
   name: "HaGeZi DNS Blocklists"
   license: "GPL-3.0"
@@ -92,38 +322,166 @@ sources:
       download: warez
       ai: ai
       tricheur: cheating
-  - {<<: *hagezi, id: hagezi-nsfw, category: porn, min_entries: 10000,
+      mixed_adult: mixed_adult
+      astrology: astrology
+      bitcoin: bitcoin
+      blog: blogs
+      celebrity: celebrity
+      cooking: cooking
+      fakenews: fakenews
+      financial: financial
+      forums: forums
+      hacking: hacking
+      manga: manga
+      marketingware: marketing
+      mobile-phone: mobile
+      shopping: shopping
+      sports: sports
+      dynamic-dns: dyndns
+  - {<<: *hagezi, id: hagezi-nsfw, name: "HaGeZi NSFW", category: porn, min_entries: 10000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-gambling, category: gambling, min_entries: 10000,
+  - {<<: *hagezi, id: hagezi-gambling-medium, name: "HaGeZi Gambling (mittel)", category: gambling,
+     min_entries: 10000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.medium-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-tif, category: security, min_entries: 50000,
+  - {<<: *hagezi, id: hagezi-gambling-full, name: "HaGeZi Gambling", category: gambling,
+     min_entries: 100000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-tif-mini, name: "HaGeZi TIF (klein)", category: security,
+     min_entries: 20000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-tif-medium, name: "HaGeZi TIF (mittel)", category: security,
+     min_entries: 50000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-bypass, category: vpn_proxy, min_entries: 1000,
+  - {<<: *hagezi, id: hagezi-tif-full, name: "HaGeZi TIF", category: security, min_entries: 300000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-fake, name: "HaGeZi Fake", category: scam, min_entries: 1000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/fake-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-bypass, name: "HaGeZi DoH/VPN/Tor/Proxy Bypass", category: vpn_proxy,
+     min_entries: 1000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-doh, category: doh, min_entries: 500,
+  - {<<: *hagezi, id: hagezi-doh, name: "HaGeZi DoH", category: doh, min_entries: 500,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-nosafesearch, category: nosafesearch, min_entries: 20,
+  - {<<: *hagezi, id: hagezi-nosafesearch, name: "HaGeZi Safesearch not supported",
+     category: nosafesearch, min_entries: 20,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nosafesearch-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-light, category: ads, min_entries: 10000,
+  - {<<: *hagezi, id: hagezi-light, name: "HaGeZi Multi Light", category: ads, min_entries: 10000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-microsoft, category: telemetry_microsoft, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-multi, name: "HaGeZi Multi Normal", category: ads, min_entries: 50000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-pro, name: "HaGeZi Multi Pro", category: ads, min_entries: 50000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-proplus, name: "HaGeZi Multi Pro++", category: ads, min_entries: 50000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-microsoft, name: "HaGeZi Native Microsoft",
+     category: telemetry_microsoft, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.winoffice-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-apple, category: telemetry_apple, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-apple, name: "HaGeZi Native Apple", category: telemetry_apple,
+     min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.apple-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-amazon, category: telemetry_amazon, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-amazon, name: "HaGeZi Native Amazon",
+     category: telemetry_amazon, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.amazon-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-samsung, category: telemetry_samsung, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-samsung, name: "HaGeZi Native Samsung",
+     category: telemetry_samsung, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.samsung-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-huawei, category: telemetry_huawei, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-huawei, name: "HaGeZi Native Huawei",
+     category: telemetry_huawei, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.huawei-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-xiaomi, category: telemetry_xiaomi, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-xiaomi, name: "HaGeZi Native Xiaomi",
+     category: telemetry_xiaomi, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.xiaomi-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-native-tiktok, category: telemetry_tiktok, min_entries: 10,
+  - {<<: *hagezi, id: hagezi-native-tiktok, name: "HaGeZi Native TikTok",
+     category: telemetry_tiktok, min_entries: 10,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.tiktok-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-social, category: social, min_entries: 500,
+  - {<<: *hagezi, id: hagezi-native-tiktok-extended, name: "HaGeZi Native TikTok (erweitert)",
+     category: telemetry_tiktok, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.tiktok.extended-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-lgwebos, name: "HaGeZi Native LG webOS", category: telemetry_lg,
+     min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.lgwebos-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-roku, name: "HaGeZi Native Roku", category: telemetry_roku,
+     min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.roku-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-vivo, name: "HaGeZi Native Vivo", category: telemetry_vivo,
+     min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.vivo-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-oppo, name: "HaGeZi Native OPPO/Realme",
+     category: telemetry_oppo, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.oppo-realme-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-social, name: "HaGeZi Social", category: social, min_entries: 500,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social-onlydomains.txt"}
-  - {<<: *hagezi, id: hagezi-antipiracy, category: warez, min_entries: 1000,
+  - {<<: *hagezi, id: hagezi-antipiracy, name: "HaGeZi Anti-Piracy", category: warez,
+     min_entries: 1000,
      url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/anti.piracy-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-popupads, name: "HaGeZi Pop-Up Ads", category: popupads,
+     min_entries: 1000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/popupads-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-dyndns, name: "HaGeZi DynDNS", category: dyndns, min_entries: 100,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/dyndns-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-spam-tlds, name: "HaGeZi Most Abused TLDs", category: abused_tlds,
+     min_entries: 10, allow_single_label: true,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/spam-tlds-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-urlshortener, name: "HaGeZi URL Shortener", category: urlshortener,
+     min_entries: 1000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/urlshortener-onlydomains.txt"}
+  # Further free sources, licences read at the primary source on 2026-11-24
+  # (work/linuxmuster-squid/recherche-filterlisten.md, section 7).
+  - {id: sw-adult, name: "ShadowWhisperer Adult", license: "Unlicense", category: porn,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 10000,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Adult"}
+  - {id: sw-gambling, name: "ShadowWhisperer Gambling", license: "Unlicense", category: gambling,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 1000,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Gambling"}
+  - {id: sw-malware, name: "ShadowWhisperer Malware", license: "Unlicense", category: security,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 1000,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Malware"}
+  - {id: sw-scam, name: "ShadowWhisperer Scam", license: "Unlicense", category: scam,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 500,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Scam"}
+  - {id: sw-tunnels, name: "ShadowWhisperer Tunnels", license: "Unlicense", category: vpn_proxy,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 100,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Tunnels"}
+  - {id: sw-dns, name: "ShadowWhisperer DNS", license: "Unlicense", category: doh,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 20,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/DNS"}
+  - {id: sw-urlshortener, name: "ShadowWhisperer URL Shortener", license: "Unlicense",
+     category: urlshortener, homepage: "https://github.com/ShadowWhisperer/BlockLists",
+     format: domains, min_entries: 500,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/UrlShortener"}
+  - {id: sw-crypto, name: "ShadowWhisperer Cryptocurrency", license: "Unlicense", category: bitcoin,
+     homepage: "https://github.com/ShadowWhisperer/BlockLists", format: domains, min_entries: 100,
+     url: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Cryptocurrency"}
+  - {id: stevenblack-gambling, name: "StevenBlack Gambling (hostsVN, Sinfonietta)", license: "MIT",
+     category: gambling, homepage: "https://github.com/StevenBlack/hosts", format: domains,
+     min_entries: 1000,
+     url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts"}
+  - {id: stevenblack-social, name: "StevenBlack Social (Sinfonietta)", license: "MIT",
+     category: social, homepage: "https://github.com/StevenBlack/hosts", format: domains,
+     min_entries: 500,
+     url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"}
+  - {id: stevenblack-fakenews, name: "StevenBlack Fake News (marktron)", license: "MIT",
+     category: fakenews, homepage: "https://github.com/StevenBlack/hosts", format: domains,
+     min_entries: 500,
+     url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-only/hosts"}
+  - {id: sinfonietta-porn, name: "Sinfonietta Pornography Hosts", license: "MIT", category: porn,
+     homepage: "https://github.com/Sinfonietta/hostfiles", format: domains, min_entries: 10000,
+     url: "https://raw.githubusercontent.com/Sinfonietta/hostfiles/master/pornography-hosts"}
+  - {id: sinfonietta-snuff, name: "Sinfonietta Snuff Hosts", license: "MIT", category: violence,
+     homepage: "https://github.com/Sinfonietta/hostfiles", format: domains, min_entries: 5,
+     url: "https://raw.githubusercontent.com/Sinfonietta/hostfiles/master/snuff-hosts"}
+  - {id: scamblocklist, name: "durablenapkin Scam Blocklist", license: "MIT", category: scam,
+     homepage: "https://github.com/durablenapkin/scamblocklist", format: domains, min_entries: 200,
+     url: "https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt"}
+  - {id: dibdot-doh, name: "dibdot DoH-IP-blocklists (Domains)", license: "GPL-3.0", category: doh,
+     homepage: "https://github.com/dibdot/DoH-IP-blocklists", format: domains, min_entries: 200,
+     url: "https://raw.githubusercontent.com/dibdot/DoH-IP-blocklists/master/doh-domains.txt"}
+  - {id: url-shorteners, name: "PeterDaveHello url-shorteners", license: "CC BY-SA 4.0",
+     category: urlshortener, homepage: "https://github.com/PeterDaveHello/url-shorteners",
+     format: domains, min_entries: 200,
+     url: "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list"}
+  - {id: nocoin, name: "NoCoin (Browser-Mining)", license: "MIT", category: security,
+     homepage: "https://github.com/hoshsadiq/adblock-nocoin-list", format: domains, min_entries: 50,
+     url: "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt"}
   # Host names of AI services UT1 `ai` does not name (paths such as deepl.com/write cannot be
   # filtered without decrypting); maintained in the package.
   - id: lmn-ai
@@ -135,14 +493,36 @@ sources:
     category: ai
     min_entries: 1
 
-# Proposed when an instance is set up ("Vorlage anwenden"); never applied automatically to an
-# existing instance (an upgrade changes nothing).
+# Proposed when an instance is set up ("Vorlage anwenden", with a preview of the changes); never
+# applied automatically (an upgrade changes nothing). Categories not named are switched off;
+# variants not named are the defaults.
 profiles:
   students:
-    label: "Schüler"
-    categories: [porn, gambling, violence, drugs, dating, security, vpn_proxy, doh, nosafesearch]
+    label: "Schüler (Sekundarstufe)"
+    description: "Jugendschutz, Sicherheit, Umgehungsschutz, SafeSearch streng."
+    categories: [porn, gambling, violence, drugs, dating, security, scam, vpn_proxy, doh,
+                 nosafesearch]
+    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true}
+  primary:
+    label: "Grundschule"
+    description: "Wie Schüler, dazu Ablenkung, KI-Dienste, Downloads und Werbung gesperrt."
+    categories: [porn, gambling, violence, drugs, dating, security, scam, vpn_proxy, doh,
+                 nosafesearch, social, games, chat, ai, warez, ads, mixed_adult]
     safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true}
   teachers:
     label: "Lehrkräfte"
-    categories: [security, vpn_proxy, doh]
+    description: "Sicherheit und Umgehungsschutz; kein Jugendschutz (Recherche z. B. zu
+      Extremismus oder Drogenprävention)."
+    categories: [security, scam, vpn_proxy, doh]
     safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false}
+  staff:
+    label: "Verwaltung und Mitarbeitende"
+    description: "Sicherheit, Betrug, Werbung (Light) gegen Malvertising, DoH."
+    categories: [security, scam, doh, ads]
+    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false}
+  guests:
+    label: "Gäste-WLAN"
+    description: "Für eine Instanz der Gastgruppe: Jugendschutz, Sicherheit, Filesharing gesperrt
+      (Störerhaftung), SafeSearch an; VPN bleibt erlaubt (Firmen-VPN von Gästen)."
+    categories: [porn, gambling, violence, drugs, security, scam, warez]
+    safesearch: {google: true, youtube: moderate, bing: true, duckduckgo: true}

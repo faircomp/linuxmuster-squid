@@ -28,11 +28,11 @@ CATALOG_DIR = os.environ.get("LMN_FILTER_CATALOG", "/etc/squid/catalog")
 FILTER = os.path.join(LISTS, "filter.json")
 ALLOWED = os.path.join(LISTS, "allowed.domains")
 CATALOG = os.path.join(CATALOG_DIR, "current.sqlite")
+CUSTOM = os.path.join(CATALOG_DIR, "custom")
 fd.PROTECTED_FILE = os.path.join(CATALOG_DIR, "protected.domains")
 CHECK_EVERY = float(os.environ.get("LMN_FILTER_CHECK_SECONDS", "5"))
 
 TEXT = {
-    fd.EXAM: "Prüfungsmodus: nur freigegebene Seiten",
     fd.CATALOG_UNAVAILABLE: "Filterkatalog nicht verfügbar (gesperrt aus Sicherheitsgründen)",
 }
 
@@ -57,12 +57,15 @@ class State:
         self.catalog_error = "not loaded"
         self.stamps: tuple[object, ...] = ()
         self.checked = 0.0
+        self.custom: dict[str, frozenset[str]] = {}
+        self.custom_labels: dict[str, str] = {}
 
     def refresh(self, now: float) -> None:
         if now - self.checked < CHECK_EVERY:
             return
         self.checked = now
-        stamps = (stamp(FILTER), stamp(ALLOWED), stamp(CATALOG))
+        # the directory's mtime changes with every atomic replace of a list in it
+        stamps = (stamp(FILTER), stamp(ALLOWED), stamp(CATALOG), stamp(CUSTOM))
         if stamps == self.stamps:
             return
         if stamps[:2] != self.stamps[:2]:
@@ -71,6 +74,8 @@ class State:
                 log(self.policy.broken)
         if not self.stamps or stamps[2] != self.stamps[2]:
             self.open_catalog()
+        if not self.stamps or stamps[3] != self.stamps[3]:
+            self.custom, self.custom_labels = fd.read_custom(CUSTOM)
         self.stamps = stamps
 
     def open_catalog(self) -> None:
@@ -83,38 +88,40 @@ class State:
         try:
             self.catalog = fd.Catalog(CATALOG)
             self.catalog_error = ""
-            log(f"catalog loaded ({len(self.catalog.bits)} categories)")
+            log(
+                f"catalog loaded ({len(self.catalog.labels)} categories, "
+                f"{len(self.catalog.feeds)} feeds)"
+            )
         except Exception as exc:  # noqa: BLE001 - any broken file: fail closed below
             self.catalog_error = f"{CATALOG} unusable: {exc}"
             log(self.catalog_error)
 
 
-# squid writes %o of the block page byte by byte as HTML entities: UTF-8 becomes mojibake.
-_ASCII = str.maketrans(
-    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
-)
-
-
+# squid writes %o of the block page byte by byte as HTML entities (&#NNN;, one per byte >127),
+# i.e. it reads the helper's bytes as ISO-8859-1: answers are written in that encoding, so
+# "ü" arrives as &#252; and the page shows it (measured with squid 6.14). Characters outside
+# Latin-1 become "?"; quotes and backslashes would end the quoted value.
 def quote(text: str) -> str:
-    """The message as a quoted helper value, ASCII only (see _ASCII)."""
-    plain = text.translate(_ASCII).encode("ascii", "replace").decode("ascii")
-    return '"' + plain.replace("\\", "/").replace('"', "'") + '"'
+    """The message as a quoted helper value."""
+    return '"' + text.replace("\\", "/").replace('"', "'") + '"'
 
 
 def answer(state: State, value: str, now: float) -> str:
     host = fd.host_of(value)
     try:
-        verdict = fd.decide(host, state.policy, state.catalog, now, state.catalog_error)
+        verdict = fd.decide(
+            host, state.policy, state.catalog, now, state.catalog_error, state.custom
+        )
     except Exception as exc:  # noqa: BLE001 - e.g. sqlite error on a damaged file
         log(f"lookup of {host!r} failed: {exc}")
         state.catalog = None
         state.catalog_error = f"lookup failed: {exc}"
         state.stamps = ()
-        verdict = fd.decide(host, state.policy, None, now, state.catalog_error)
+        verdict = fd.decide(host, state.policy, None, now, state.catalog_error, state.custom)
     if not verdict.blocked:
         return "ERR"
     category = verdict.category or verdict.decision
-    label = TEXT.get(verdict.decision)
+    label = TEXT.get(verdict.decision) or state.custom_labels.get(category)
     if label is None and state.catalog is not None:
         label = state.catalog.labels.get(category, category)
     return f"OK tag=lmnfilter category={category} message={quote(label or category)}"
@@ -122,6 +129,7 @@ def answer(state: State, value: str, now: float) -> str:
 
 def main() -> None:
     state = State()
+    out = sys.stdout.buffer
     for line in sys.stdin:
         parts = line.split()
         if not parts:
@@ -129,8 +137,8 @@ def main() -> None:
         channel, value = (parts[0], parts[1] if len(parts) > 1 else "-")
         now = time.time()
         state.refresh(now)
-        sys.stdout.write(f"{channel} {answer(state, value, now)}\n")
-        sys.stdout.flush()
+        out.write(f"{channel} {answer(state, value, now)}\n".encode("latin-1", "replace"))
+        out.flush()
 
 
 if __name__ == "__main__":

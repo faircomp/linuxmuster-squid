@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Never blocked by a CATEGORY (ADR-022): a name here and its subdomains pass the category filter
-# whatever a downloaded list says. The instance's own blocklist and the exam mode still apply.
+# whatever a downloaded list says. The instance's own blocklist still applies.
 # Extend it in /etc/linuxmuster-squid/protected.domains (same format); both are merged into
 # /var/lib/linuxmuster-squid/catalog/protected.domains on every catalog update and filter change.
 # Sources: Microsoft "Manage connection endpoints for Windows 11 Enterprise" (2026-06-16) and

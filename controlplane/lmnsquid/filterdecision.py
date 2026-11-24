@@ -9,14 +9,18 @@ decision squid makes.
 
 Inputs, all files (ADR-022):
 
-* the instance's ``filter.json`` (written by the control plane only): active categories,
-  schedules per category, the categories that fail closed, the time zone and the exam mode;
+* the instance's ``filter.json`` (written by the control plane only): active categories, the
+  chosen variant (sources / strictness) per category, schedules, the categories that fail
+  closed and the time zone;
 * the instance's ``allowed.domains`` (the admin's exceptions) and the host-wide
   ``protected.domains`` ("never block" for categories);
-* the host-wide catalog ``current.sqlite`` (domain -> category bit mask, source bit mask).
+* the host-wide catalog ``current.sqlite``: domain -> bit mask of *feeds* (one feed = one source
+  for one category), with the variants of every category;
+* the admin's own categories: ``custom/<id>.domains`` next to the catalog, with their labels in
+  ``custom/categories.json``.
 
-Order: exam mode (only its own list) -> exceptions -> protected list -> categories. The own
-blocklist (``blocked.domains``) is not decided here: squid matches it natively, as before.
+Order: exceptions -> protected list -> categories (in the instance's order). The own blocklist
+(``blocked.domains``) is not decided here: squid matches it natively, as before.
 """
 
 from __future__ import annotations
@@ -28,17 +32,17 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-FORMAT = 1
+FORMAT = 2
+FILTER_FORMAT = 1
 DAYS = ("mo", "tu", "we", "th", "fr", "sa", "su")
-# Decisions. BLOCK_* block the request; the others let it pass to the rest of squid's chain.
-EXAM = "exam"
-EXAM_ALLOWED = "exam_allowed"
+OWN_PREFIX = "own_"
+# Decisions. BLOCKING ones block the request; the others let it pass to the rest of squid's chain.
 EXCEPTION = "exception"
 PROTECTED = "protected"
 CATEGORY = "category"
 CATALOG_UNAVAILABLE = "catalog_unavailable"
 NONE = "none"
-BLOCKING = (EXAM, CATEGORY, CATALOG_UNAVAILABLE)
+BLOCKING = (CATEGORY, CATALOG_UNAVAILABLE)
 
 
 def host_of(value: str) -> str:
@@ -96,11 +100,10 @@ class Policy:
     """The parsed ``filter.json`` of one instance plus its exception list."""
 
     categories: list[str] = field(default_factory=list)
+    variants: dict[str, str] = field(default_factory=dict)
     schedules: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     fail_closed: frozenset[str] = frozenset()
     timezone: str = "UTC"
-    exam_until: float | None = None
-    exam_allowed: frozenset[str] = frozenset()
     allowed: frozenset[str] = frozenset()
     broken: str | None = None  # why filter.json could not be used (then: fail closed)
 
@@ -122,23 +125,17 @@ class Policy:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], allowed: frozenset[str]) -> Policy:
-        if data.get("format") != FORMAT:
-            raise ValueError(f"format {data.get('format')!r}, expected {FORMAT}")
-        exam = data.get("exam") or None
+        """Unknown keys are ignored (a test build wrote ``exam``; it has no meaning now)."""
+        if data.get("format") != FILTER_FORMAT:
+            raise ValueError(f"format {data.get('format')!r}, expected {FILTER_FORMAT}")
         return cls(
             categories=[str(c) for c in data.get("categories") or []],
+            variants={str(k): str(v) for k, v in (data.get("variants") or {}).items()},
             schedules={str(k): list(v) for k, v in (data.get("schedules") or {}).items()},
             fail_closed=frozenset(str(c) for c in data.get("fail_closed") or []),
             timezone=str(data.get("timezone") or "UTC"),
-            exam_until=float(exam["until"]) if exam else None,
-            exam_allowed=frozenset(
-                str(d).lower().strip(".") for d in (exam or {}).get("allowed") or []
-            ),
             allowed=allowed,
         )
-
-    def exam_active(self, now: float) -> bool:
-        return self.exam_until is not None and now < self.exam_until
 
     def _local(self, now: float) -> datetime.datetime:
         try:
@@ -180,34 +177,85 @@ class Catalog:
         self.db.execute("PRAGMA query_only = 1")
         meta = dict(self.db.execute("SELECT k, v FROM meta"))
         if str(meta.get("format")) != str(FORMAT):
-            raise ValueError(f"catalog format {meta.get('format')!r}, expected {FORMAT}")
+            raise ValueError(
+                f"catalog format {meta.get('format')!r}, expected {FORMAT}: lmnsquid catalog update"
+            )
         self.built = float(meta.get("built") or 0)
-        self.bits: dict[str, int] = {}
         self.labels: dict[str, str] = {}
-        for cat_id, bit, label in self.db.execute("SELECT id, bit, label FROM cats ORDER BY bit"):
-            self.bits[str(cat_id)] = int(bit)
+        self.default_variant: dict[str, str] = {}
+        for cat_id, label, default in self.db.execute("SELECT id, label, defvar FROM cats"):
             self.labels[str(cat_id)] = str(label)
-        self.sources: dict[int, tuple[str, str, str]] = {
-            int(bit): (str(sid), str(name), str(lic))
-            for sid, bit, name, lic in self.db.execute("SELECT id, bit, name, license FROM srcs")
+            self.default_variant[str(cat_id)] = str(default or "")
+        # feed bit -> (source, category)
+        self.feeds: dict[int, tuple[str, str]] = {
+            int(bit): (str(src), str(cat))
+            for bit, src, cat in self.db.execute("SELECT bit, source, category FROM feeds")
         }
+        self.variants: dict[str, dict[str, set[str]]] = {}
+        for cat, variant, src in self.db.execute("SELECT category, variant, source FROM vars"):
+            self.variants.setdefault(str(cat), {}).setdefault(str(variant), set()).add(str(src))
+        self.sources: dict[str, tuple[str, str]] = {
+            str(sid): (str(name), str(lic))
+            for sid, name, lic in self.db.execute("SELECT id, name, license FROM srcs")
+        }
+        self._masks: dict[tuple[str, str], int] = {}
 
-    def lookup(self, host: str, parts: list[str] | None = None) -> tuple[int, int, dict[str, int]]:
-        """(category mask, source mask, {listed name: its category mask}) of ``host``."""
+    def mask(self, category: str, variant: str | None = None) -> int:
+        """Feed bits of ``category`` in ``variant`` (unknown/None: the default variant).
+
+        A variant names sources; a source feeding the category that no variant names (an
+        admin's own source for it) counts in every variant.
+        """
+        variants = self.variants.get(category) or {}
+        if variant not in variants:
+            variant = self.default_variant.get(category, "")
+        key = (category, variant or "")
+        found = self._masks.get(key)
+        if found is not None:
+            return found
+        chosen = variants.get(variant or "", set())
+        named = set().union(*variants.values()) if variants else set()
+        mask = 0
+        for bit, (src, cat) in self.feeds.items():
+            if cat == category and (not variants or src in chosen or src not in named):
+                mask |= 1 << bit
+        self._masks[key] = mask
+        return mask
+
+    def lookup(self, host: str, parts: list[str] | None = None) -> tuple[int, dict[str, int]]:
+        """(feed mask, {listed name: its feed mask}) of ``host``."""
         names = parts or suffixes(host)
         marks = ",".join("?" * len(names))
-        cmask = smask = 0
+        fmask = 0
         hits: dict[str, int] = {}
-        for name, cats, srcs in self.db.execute(
-            f"SELECT n, c, s FROM d WHERE n IN ({marks})", names
-        ):
-            cmask |= int(cats)
-            smask |= int(srcs)
-            hits[str(name)] = int(cats)
-        return cmask, smask, hits
+        for name, blob in self.db.execute(f"SELECT n, f FROM d WHERE n IN ({marks})", names):
+            value = int.from_bytes(blob, "little")
+            fmask |= value
+            hits[str(name)] = value
+        return fmask, hits
 
     def close(self) -> None:
         self.db.close()
+
+
+def read_custom(directory: str) -> tuple[dict[str, frozenset[str]], dict[str, str]]:
+    """The admin's own categories next to the catalog: ({id: names}, {id: label})."""
+    lists: dict[str, frozenset[str]] = {}
+    labels: dict[str, str] = {}
+    try:
+        with open(os.path.join(directory, "categories.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        labels = {str(k): str(v) for k, v in (data or {}).items()}
+    except (OSError, ValueError, AttributeError):
+        labels = {}
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return lists, labels
+    for entry in entries:
+        if entry.startswith(OWN_PREFIX) and entry.endswith(".domains"):
+            lists[entry[: -len(".domains")]] = read_domains(os.path.join(directory, entry))
+    return lists, labels
 
 
 @dataclass
@@ -228,6 +276,7 @@ def decide(
     catalog: Catalog | None,
     now: float,
     catalog_error: str = "",
+    custom: dict[str, frozenset[str]] | None = None,
 ) -> Decision:
     """The filter's verdict for ``host``; see the module docstring for the order."""
     if not host:
@@ -236,11 +285,6 @@ def decide(
         # The control plane writes filter.json atomically; a broken one was edited by hand.
         return Decision(CATALOG_UNAVAILABLE, detail=policy.broken)
     parts = suffixes(host)
-    if policy.exam_active(now):
-        entry = listed(host, policy.exam_allowed, parts)
-        if entry:
-            return Decision(EXAM_ALLOWED, entry=entry)
-        return Decision(EXAM)
     entry = listed(host, policy.allowed, parts)
     if entry:
         return Decision(EXCEPTION, entry=entry)
@@ -251,17 +295,25 @@ def decide(
     entry = listed(host, protected, parts)
     if entry:
         return Decision(PROTECTED, entry=entry)
+    custom = custom or {}
+    fmask, hits = catalog.lookup(host, parts) if catalog is not None else (0, {})
+    for category in active:
+        own = custom.get(category)
+        if own is not None:
+            entry = listed(host, own, parts)
+            if entry:
+                return Decision(CATEGORY, category=category, entry=entry)
+        if catalog is None:
+            continue
+        mask = catalog.mask(category, policy.variants.get(category))
+        if fmask & mask:
+            entry = next((n for n, f in hits.items() if f & mask), None)
+            return Decision(CATEGORY, category=category, entry=entry)
     if catalog is None:
         closed = [c for c in active if c in policy.fail_closed]
         if closed:
             return Decision(CATALOG_UNAVAILABLE, category=closed[0], detail=catalog_error)
         return Decision(NONE, detail=f"catalog unavailable, not failing closed: {catalog_error}")
-    cmask, _smask, hits = catalog.lookup(host, parts)
-    for category in active:
-        bit = catalog.bits.get(category)
-        if bit is not None and cmask & (1 << bit):
-            entry = next((n for n, c in hits.items() if c & (1 << bit)), None)
-            return Decision(CATEGORY, category=category, entry=entry)
     return Decision(NONE)
 
 

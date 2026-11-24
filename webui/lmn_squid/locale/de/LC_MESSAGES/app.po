@@ -703,17 +703,11 @@ msgstr "Ohne diese Option enthält die Keytab auch den bisherigen Schlüssel, da
 msgid "Optional: the keytab, new instances and disabling the service account use it."
 msgstr "Optional: Keytab, neue Instanzen und das Deaktivieren des Dienstkontos verwenden ihn."
 
-msgid "A domain listed here and its subdomains are reachable although the blocklist or a filter category names them. Not during the exam mode."
-msgstr "Eine hier eingetragene Domain und ihre Subdomains sind erreichbar, auch wenn die Sperrliste oder eine Filterkategorie sie nennt. Nicht im Prüfungsmodus."
-
 msgid "Applied to every chosen instance."
 msgstr "Auf alle gewählten Instanzen angewendet."
 
 msgid "Apply"
 msgstr "Anwenden"
-
-msgid "Apply a profile:"
-msgstr "Vorlage anwenden:"
 
 msgid "Apply the filter to other instances"
 msgstr "Filter auf weitere Instanzen anwenden"
@@ -733,9 +727,6 @@ msgstr "Katalog"
 msgid "Catalog update started; it takes about a minute. Reload the catalog state afterwards."
 msgstr "Katalog-Aktualisierung gestartet; sie dauert etwa eine Minute. Danach den Katalogstatus neu laden."
 
-msgid "Categories:"
-msgstr "Kategorien:"
-
 msgid "Changed: save to apply"
 msgstr "Geändert: zum Übernehmen speichern"
 
@@ -748,24 +739,6 @@ msgstr "Alle Instanzen mit dieser Rolle wählen"
 msgid "DuckDuckGo"
 msgstr "DuckDuckGo"
 
-msgid "Duration (minutes)"
-msgstr "Dauer (Minuten)"
-
-msgid "End exam mode now"
-msgstr "Prüfungsmodus jetzt beenden"
-
-msgid "Exam mode"
-msgstr "Prüfungsmodus"
-
-msgid "Exam mode active until"
-msgstr "Prüfungsmodus aktiv bis"
-
-msgid "Exam mode ended."
-msgstr "Prüfungsmodus beendet."
-
-msgid "Exam mode is active."
-msgstr "Prüfungsmodus ist aktiv."
-
 msgid "Exceptions"
 msgstr "Ausnahmen"
 
@@ -774,9 +747,6 @@ msgstr "Ausnahmen: Reiter „Ausnahmen“. Sperrseite nur bei HTTP; bei HTTPS er
 
 msgid "Filter"
 msgstr "Filter"
-
-msgid "Filter categories, SafeSearch, exam mode"
-msgstr "Filterkategorien, SafeSearch, Prüfungsmodus"
 
 msgid "Filter not set up yet."
 msgstr "Filter noch nicht eingerichtet."
@@ -832,15 +802,6 @@ msgstr "Keine Proxy-Instanzen."
 msgid "Not applied everywhere, see the list."
 msgstr "Nicht überall angewendet, siehe Liste."
 
-msgid "Only the listed domains (and their subdomains) are reachable through this instance until the time is up; it ends by itself. Domains without proxy login are blocked too."
-msgstr "Bis zum Ablauf sind über diese Instanz nur die eingetragenen Domains (und ihre Subdomains) erreichbar; der Modus endet von selbst. Domains ohne Proxy-Anmeldung sind ebenfalls gesperrt."
-
-msgid "Reachable domains (one per line)"
-msgstr "Erreichbare Domains (eine pro Zeile)"
-
-msgid "Reachable:"
-msgstr "Erreichbar:"
-
 msgid "Reload catalog state"
 msgstr "Katalogstatus neu laden"
 
@@ -862,26 +823,14 @@ msgstr "Suchmaschinen ohne SafeSearch werden jetzt ebenfalls gesperrt (empfohlen
 msgid "Sources"
 msgstr "Quellen"
 
-msgid "Start exam mode"
-msgstr "Prüfungsmodus starten"
-
-msgid "Start the exam mode now? Until it ends only the listed domains are reachable through this instance, for every user, also for domains without proxy login."
-msgstr "Prüfungsmodus jetzt starten? Bis zum Ende sind über diese Instanz nur die eingetragenen Domains erreichbar, für alle Benutzer, auch bei Domains ohne Proxy-Anmeldung."
-
 msgid "Statistics"
 msgstr "Statistik"
 
 msgid "Sun"
 msgstr "So"
 
-msgid "Template: school server only"
-msgstr "Vorlage: nur Schulserver"
-
 msgid "The catalog is older than 7 days: check the nightly update."
 msgstr "Der Katalog ist älter als 7 Tage: nächtliche Aktualisierung prüfen."
-
-msgid "The exam mode is not copied."
-msgstr "Der Prüfungsmodus wird nicht übertragen."
 
 msgid "The proxy connects to the SafeSearch address of the service; the certificate stays valid, nothing is decrypted. Search engines that cannot be forced are in the category \"Search engines without SafeSearch\"."
 msgstr "Der Proxy verbindet zur SafeSearch-Adresse des Dienstes; das Zertifikat bleibt gültig, nichts wird entschlüsselt. Suchmaschinen, bei denen sich SafeSearch nicht erzwingen lässt, stehen in der Kategorie „Suchmaschinen ohne SafeSearch“."
@@ -913,14 +862,8 @@ msgstr "aktiv"
 msgid "allowed: exception of this instance"
 msgstr "erlaubt: Ausnahme dieser Instanz"
 
-msgid "allowed: on the list of the running exam"
-msgstr "erlaubt: auf der Liste der laufenden Prüfung"
-
 msgid "allowed: on the protected list (never blocked by a category)"
 msgstr "erlaubt: auf der Schutzliste (nie durch eine Kategorie gesperrt)"
-
-msgid "blocked: exam mode (only the exam domains are reachable)"
-msgstr "gesperrt: Prüfungsmodus (nur die Prüfungsdomains sind erreichbar)"
 
 msgid "blocked: filter category"
 msgstr "gesperrt: Filterkategorie"
@@ -936,12 +879,6 @@ msgstr "Kategorien"
 
 msgid "domains"
 msgstr "Domains"
-
-msgid "e.g. moodle.school.example"
-msgstr "z. B. moodle.schule.example"
-
-msgid "exam until"
-msgstr "Prüfung bis"
 
 msgid "filter problem"
 msgstr "Filterproblem"
@@ -991,8 +928,215 @@ msgstr "empfohlen"
 msgid "time window"
 msgstr "Zeitfenster"
 
-msgid "until"
-msgstr "bis"
-
 msgid "update running"
 msgstr "Aktualisierung läuft"
+
+msgid "* = other lists than recommended"
+msgstr "* = andere Listen als empfohlen"
+
+msgid "A domain listed here and its subdomains are reachable although the blocklist or a filter category names them."
+msgstr "Eine hier eingetragene Domain und ihre Subdomains sind erreichbar, auch wenn die Sperrliste oder eine Filterkategorie sie nennt."
+
+msgid "Active categories"
+msgstr "Aktive Kategorien"
+
+msgid "Add source"
+msgstr "Quelle hinzufügen"
+
+msgid "Apply template (then save)"
+msgstr "Vorlage übernehmen (danach speichern)"
+
+msgid "Category"
+msgstr "Kategorie"
+
+msgid "Change"
+msgstr "Änderung"
+
+msgid "Create category"
+msgstr "Kategorie anlegen"
+
+msgid "Description (optional)"
+msgstr "Beschreibung (optional)"
+
+msgid "Edit domains"
+msgstr "Domains bearbeiten"
+
+msgid "Examples:"
+msgstr "Beispiele:"
+
+msgid "Filter categories and SafeSearch"
+msgstr "Filterkategorien und SafeSearch"
+
+msgid "Filter: school, role, server"
+msgstr "Filtern: Schule, Rolle, Server"
+
+msgid "Format"
+msgstr "Format"
+
+msgid "Id"
+msgstr "Kennung"
+
+msgid "Licence of the list"
+msgstr "Lizenz der Liste"
+
+msgid "List saved; effective within seconds on every instance that uses it."
+msgstr "Liste gespeichert; wirkt innerhalb von Sekunden in jeder Instanz, die sie nutzt."
+
+msgid "Lists:"
+msgstr "Listen:"
+
+msgid "Max. MB"
+msgstr "Max. MB"
+
+msgid "Min. entries"
+msgstr "Min. Einträge"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "No category: the chosen instances will block only their own blocklist."
+msgstr "Keine Kategorie: die gewählten Instanzen sperren dann nur ihre eigene Sperrliste."
+
+msgid "No changes: the settings already match the template."
+msgstr "Keine Änderungen: die Einstellungen entsprechen schon der Vorlage."
+
+msgid "Only lists whose licence allows automated use by the school; a download with fewer than the minimum entries or a list that shrinks by half is refused and the old catalog stays."
+msgstr "Nur Listen, deren Lizenz die automatische Nutzung durch die Schule erlaubt; ein Download mit weniger als den Mindesteinträgen oder eine Liste, die um die Hälfte schrumpft, wird abgelehnt und der alte Katalog bleibt."
+
+msgid "Own categories"
+msgstr "Eigene Kategorien"
+
+msgid "Own category created."
+msgstr "Eigene Kategorie angelegt."
+
+msgid "Own lists"
+msgstr "Eigene Listen"
+
+msgid "Own source added; the catalog is updated in the background."
+msgstr "Eigene Quelle hinzugefügt; der Katalog wird im Hintergrund aktualisiert."
+
+msgid "Own sources"
+msgstr "Eigene Quellen"
+
+msgid "Preview of the template"
+msgstr "Vorschau der Vorlage"
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "Remove it? Instances that use an own category ignore it from then on."
+msgstr "Wirklich entfernen? Instanzen, die eine eigene Kategorie nutzen, ignorieren sie danach."
+
+msgid "Requests are refused while the catalog is missing"
+msgstr "Anfragen werden abgelehnt, solange der Katalog fehlt"
+
+msgid "Save list"
+msgstr "Liste speichern"
+
+msgid "Search categories, sources, example domains"
+msgstr "Kategorien, Quellen, Beispiel-Domains suchen"
+
+msgid "Settings to apply:"
+msgstr "Zu übernehmende Einstellungen:"
+
+msgid "Some chosen lists are not in the catalog yet; they are being downloaded (about two minutes):"
+msgstr "Einige gewählte Listen sind noch nicht im Katalog; sie werden geladen (etwa zwei Minuten):"
+
+msgid "Template:"
+msgstr "Vorlage:"
+
+msgid "URL (https)"
+msgstr "URL (https)"
+
+msgid "a domain list of the school IT, effective within seconds, usable like any category"
+msgstr "eine Domainliste der Schul-IT, wirkt innerhalb von Sekunden, nutzbar wie jede Kategorie"
+
+msgid "a list on the internet (https only), downloaded and checked like the packaged ones at every catalog update"
+msgstr "eine Liste im Internet (nur https), bei jeder Katalog-Aktualisierung geladen und geprüft wie die mitgelieferten"
+
+msgid "adblock (||example.org^)"
+msgstr "Adblock (||example.org^)"
+
+msgid "all off"
+msgstr "alle aus"
+
+msgid "all on"
+msgstr "alle an"
+
+msgid "as of"
+msgstr "Stand"
+
+msgid "back to the recommended lists"
+msgstr "zurück auf die empfohlenen Listen"
+
+msgid "choose shown"
+msgstr "angezeigte wählen"
+
+msgid "clear shown"
+msgstr "angezeigte abwählen"
+
+msgid "e.g. CC BY-SA 4.0"
+msgstr "z. B. CC BY-SA 4.0"
+
+msgid "entries"
+msgstr "Einträge"
+
+msgid "hosts file"
+msgstr "hosts-Datei"
+
+msgid "not downloaded yet"
+msgstr "noch nicht geladen"
+
+msgid "not in the chosen lists"
+msgstr "nicht in den gewählten Listen"
+
+msgid "now"
+msgstr "jetzt"
+
+msgid "on"
+msgstr "an"
+
+msgid "one domain per line"
+msgstr "eine Domain pro Zeile"
+
+msgid "one domain per line (with all subdomains)"
+msgstr "eine Domain pro Zeile (mit allen Subdomains)"
+
+msgid "own entries"
+msgstr "eigene Einträge"
+
+msgid "recommended"
+msgstr "empfohlen"
+
+msgid "switched off"
+msgstr "wird abgeschaltet"
+
+msgid "switched on"
+msgstr "wird eingeschaltet"
+
+msgid "time windows removed"
+msgstr "Zeitfenster entfallen"
+
+msgid "time-controlled"
+msgstr "zeitgesteuert"
+
+msgid "wildcard (*.example.org)"
+msgstr "Wildcard (*.example.org)"
+
+msgid "youth protection"
+msgstr "Jugendschutz"
+
+msgid "The control plane of this proxy server is too old for this function: update linuxmuster-squid there first."
+msgstr "Control Plane zu alt für diese Funktion: erst linuxmuster-squid auf diesem Proxy-Server aktualisieren."
+
+msgid "Description, examples, sources"
+msgstr "Beschreibung, Beispiele, Quellen"
+
+msgid "Details of a category (description, examples, sources and licences):"
+msgstr "Details einer Kategorie (Beschreibung, Beispiele, Quellen und Lizenzen):"
+
+msgid "Fold all groups"
+msgstr "Alle Gruppen zuklappen"
+
+msgid "Time windows in"
+msgstr "Zeitfenster in"

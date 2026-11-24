@@ -3,19 +3,26 @@
 """The host-wide category catalog: download the list sources, build one SQLite file (ADR-022).
 
 ``<catalog_dir>/current.sqlite`` (a symlink to ``catalog-<timestamp>.sqlite``) maps every listed
-domain to a bit mask of school categories and a bit mask of the sources that list it. The
-directory is mounted read-only into every instance container at ``/etc/squid/catalog``; the
-external ACL helper there opens the file read-only and notices a new version by itself.
+domain to a bit mask of *feeds*: one feed is one source for one category (UT1's archive feeds
+many categories). The table ``vars`` holds each category's variants (which sources), so the
+helper in the container decides from this file and the instance's ``filter.json`` alone. The
+directory is mounted read-only into every container at ``/etc/squid/catalog``; the helper there
+opens the file read-only and notices a new version by itself.
 
-The build streams: each source is parsed line by line into ``name<TAB>category bit<TAB>source
-bit`` lines on disk, GNU ``sort`` (external merge sort, bounded buffer) orders them, and the
-sorted stream is merged and inserted in order. No list is held in memory, whatever its size.
+What is built: the default variant of every category outside the expert group, every source
+that an instance on this host uses (its chosen variant, an expert category), the admin's own
+sources, and UT1's archive (one download for all its categories). Other sources are not
+downloaded. A setting that needs a source the catalog lacks starts an update (``api.py``).
+
+The build streams: each source is parsed line by line into ``name<TAB>feed bit`` lines on disk,
+GNU ``sort`` (external merge sort, bounded buffer) orders them, and the sorted stream is merged
+and inserted in order. No list is held in memory, whatever its size.
 
 Safety (decision 7 of the task): a source that cannot be downloaded falls back to its last
-download; a source with fewer entries than its ``min_entries`` or a category that shrinks by more
+download; a source with fewer entries than its ``min_entries`` or a feed that shrinks by more
 than half against the active catalog stops the build, and the active catalog stays. A new file is
-checked (``PRAGMA quick_check``, a lookup) before the symlink is switched atomically; the previous
-version is kept for a rollback.
+checked (``PRAGMA quick_check``, opened like the helper does) before the symlink is switched
+atomically; the previous version is kept for a rollback.
 
 Runs as ``lmnsquid-catalog update`` (systemd timer, as user lmnsquid) or started by the API
 (``POST /v1/catalog/update``); one build at a time (flock).
@@ -26,6 +33,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -55,14 +63,20 @@ log = logging.getLogger("lmnsquid.catalog")
 DATA_DIR = Path(__file__).parent / "data"
 CURRENT = "current.sqlite"
 STATUS = "status.json"
+CUSTOM_DIR = "custom"
+EXPERT = "expert"
+OWN = "own"
 MAX_DOWNLOAD = 512 * 1024 * 1024
 MAX_AGE_DAYS = 7
-SHRINK_LIMIT = 0.5  # a category below half of its previous size stops the build
+MAX_FEEDS = 1024
+SHRINK_LIMIT = 0.5  # a feed below half of its previous size stops the build
 _LABEL = r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?"
 _NAME_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})+$")
+_SINGLE_RE = re.compile(rf"^{_LABEL}$")
 _IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
-_SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
-_CATEGORY_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+CATEGORY_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+FORMATS = ("ut1-tar", "domains", "adblock", "rpz")
 
 
 class CatalogError(Exception):
@@ -84,6 +98,9 @@ class Config:
     def category(self, cat_id: str) -> dict[str, Any] | None:
         return next((c for c in self.categories if c["id"] == cat_id), None)
 
+    def source(self, src_id: str) -> dict[str, Any] | None:
+        return next((s for s in self.sources if s["id"] == src_id), None)
+
     @property
     def category_ids(self) -> list[str]:
         return [c["id"] for c in self.categories]
@@ -92,29 +109,63 @@ class Config:
     def fail_closed(self) -> set[str]:
         return {c["id"] for c in self.categories if c.get("fail_closed")}
 
+    def feeding(self, cat_id: str) -> list[str]:
+        """Ids of the sources that feed ``cat_id``."""
+        return [s["id"] for s in self.sources if cat_id in source_targets(s)]
 
-def load_config(admin_file: str | None = None) -> Config:
-    """The packaged ``sources.yml`` with the admin's ``catalog.yml`` laid over it.
+    def default_variant(self, cat_id: str) -> str:
+        cat = self.category(cat_id) or {}
+        variants = cat.get("variants") or []
+        return next((v["id"] for v in variants if v.get("default")), "")
 
-    Admin keys: ``sources`` (an entry with a known id replaces it, a new id is added),
-    ``disable_sources`` (ids), ``categories`` (new ones or new labels), ``profiles``.
+    def sources_for(self, cat_id: str, variant: str | None = None) -> list[str]:
+        """The sources ``cat_id`` uses in ``variant`` (unknown/None: the default): the
+        variant's sources plus every feeding source no variant names."""
+        cat = self.category(cat_id) or {}
+        variants = {v["id"]: v for v in cat.get("variants") or []}
+        feeding = self.feeding(cat_id)
+        if not variants:
+            return feeding
+        chosen = variants.get(variant or "") or variants[self.default_variant(cat_id)]
+        named = {s for v in variants.values() for s in v["sources"]}
+        return [s for s in feeding if s in chosen["sources"] or s not in named]
+
+
+def source_targets(src: dict[str, Any]) -> list[str]:
+    """The school categories a source feeds."""
+    return list(dict.fromkeys((src.get("map") or {}).values())) or [src.get("category")]
+
+
+def _read_yaml(path: str | None) -> dict[str, Any]:
+    if not path or not os.path.isfile(path):
+        return {}
+    loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if not isinstance(loaded, dict):
+        raise CatalogError(f"{path}: not a mapping")
+    return loaded
+
+
+def load_config(admin_file: str | None = None, custom_file: str | None = None) -> Config:
+    """The packaged ``sources.yml``, the admin's hand-written ``catalog.yml`` and the own
+    sources and categories made through the API (``catalog-custom.yml``), in this order.
+
+    Keys of both files: ``sources`` (same id = replace, new id = add), ``disable_sources``,
+    ``categories`` (new ones, or changed labels), ``profiles``.
     """
     data = yaml.safe_load((DATA_DIR / "sources.yml").read_text(encoding="utf-8"))
-    extra: dict[str, Any] = {}
-    if admin_file and os.path.isfile(admin_file):
-        loaded = yaml.safe_load(Path(admin_file).read_text(encoding="utf-8")) or {}
-        if not isinstance(loaded, dict):
-            raise CatalogError(f"{admin_file}: not a mapping")
-        extra = loaded
     categories = {c["id"]: dict(c) for c in data["categories"]}
-    for cat in extra.get("categories") or []:
-        categories[str(cat["id"])] = {**categories.get(str(cat["id"]), {}), **cat}
     sources = {s["id"]: dict(s) for s in data["sources"]}
-    for src in extra.get("sources") or []:
-        sources[str(src["id"])] = dict(src)
-    for sid in extra.get("disable_sources") or []:
-        sources.pop(str(sid), None)
-    profiles = {**data.get("profiles", {}), **(extra.get("profiles") or {})}
+    profiles = dict(data.get("profiles", {}))
+    for extra, origin in ((_read_yaml(admin_file), "admin"), (_read_yaml(custom_file), "custom")):
+        for cat in extra.get("categories") or []:
+            merged = {**categories.get(str(cat["id"]), {"group": OWN}), **cat}
+            merged.setdefault("origin", origin)
+            categories[str(cat["id"])] = merged
+        for src in extra.get("sources") or []:
+            sources[str(src["id"])] = {**dict(src), "origin": origin}
+        for sid in extra.get("disable_sources") or []:
+            sources.pop(str(sid), None)
+        profiles.update(extra.get("profiles") or {})
     config = Config(
         list(data["groups"]), list(categories.values()), list(sources.values()), profiles
     )
@@ -122,41 +173,67 @@ def load_config(admin_file: str | None = None) -> Config:
     return config
 
 
-def source_targets(src: dict[str, Any]) -> list[str]:
-    """The school categories a source feeds."""
-    return list((src.get("map") or {}).values()) or [src.get("category")]
-
-
 def _validate(config: Config) -> None:
     ids = config.category_ids
-    if len(ids) > 62:
-        raise CatalogError("at most 62 categories")
     groups = {g["id"] for g in config.groups}
     for cat in config.categories:
-        if not _CATEGORY_ID_RE.match(str(cat.get("id", ""))) or cat.get("group") not in groups:
+        if not CATEGORY_ID_RE.match(str(cat.get("id", ""))) or cat.get("group") not in groups:
             raise CatalogError(f"invalid category {cat!r}")
-    if len(config.sources) > 62:
-        raise CatalogError("at most 62 sources")
+        if not cat.get("label"):
+            raise CatalogError(f"category {cat['id']}: label missing")
     for src in config.sources:
-        if not _SOURCE_ID_RE.match(str(src.get("id", ""))):
+        if not SOURCE_ID_RE.match(str(src.get("id", ""))):
             raise CatalogError(f"invalid source id {src.get('id')!r}")
         for target in source_targets(src):
             if target not in ids:
                 raise CatalogError(f"source {src['id']}: unknown category {target!r}")
-        if src.get("format") not in ("ut1-tar", "domains", "adblock", "rpz"):
+        if src.get("format") not in FORMATS:
             raise CatalogError(f"source {src['id']}: unknown format {src.get('format')!r}")
         if bool(src.get("url")) == bool(src.get("path")):
             raise CatalogError(f"source {src['id']}: needs exactly one of url and path")
         if src.get("url") and not str(src["url"]).startswith("https://"):
             raise CatalogError(f"source {src['id']}: only https:// URLs")
+    for cat in config.categories:
+        variants = cat.get("variants") or []
+        if not variants:
+            continue
+        if sum(1 for v in variants if v.get("default")) != 1:
+            raise CatalogError(f"category {cat['id']}: exactly one default variant")
+        # a variant may name a source an admin disabled: it then simply has fewer sources
+    for pid, profile in config.profiles.items():
+        for cat_id in profile.get("categories") or []:
+            if cat_id not in ids:
+                raise CatalogError(f"profile {pid}: unknown category {cat_id!r}")
+
+
+def needed_sources(config: Config, selections: Iterable[dict[str, Any]]) -> list[str]:
+    """Sources to download: the defaults of every category outside the expert and own groups,
+    what ``selections`` (the instances' filter.json) use, every own source of the admin."""
+    needed: set[str] = set()
+    for cat in config.categories:
+        if cat["group"] not in (EXPERT, OWN):
+            needed.update(config.sources_for(cat["id"]))
+    for selection in selections:
+        variants = selection.get("variants") or {}
+        for cat_id in selection.get("categories") or []:
+            if config.category(cat_id):
+                needed.update(config.sources_for(cat_id, variants.get(cat_id)))
+    needed.update(s["id"] for s in config.sources if s.get("origin") in ("admin", "custom"))
+    return [s["id"] for s in config.sources if s["id"] in needed]
+
+
+def selections_of(blocklists_dir: Path | None) -> list[dict[str, Any]]:
+    if blocklists_dir is None:
+        return []
+    return [read_json(p) for p in sorted(blocklists_dir.glob("*/filter.json"))]
 
 
 # ----------------------------------------------------------------------------- parsing
-def normalize_name(raw: str) -> str | None:
+def normalize_name(raw: str, allow_single_label: bool = False) -> str | None:
     """One list entry as a lower-case ASCII domain with at least two labels, or ``None``.
 
-    IP addresses and single labels are dropped: a single label (``com``) would put a whole
-    top-level domain into a category.
+    IP addresses are dropped, single labels too (``com`` would put a whole top-level domain
+    into a category) unless the source is a list of top-level domains on purpose.
     """
     name = raw.strip().lower().strip(".")
     if not name or len(name) > 253:
@@ -166,12 +243,14 @@ def normalize_name(raw: str) -> str | None:
             name = name.encode("idna").decode("ascii")
         except UnicodeError:
             return None
-    if _IPV4_RE.match(name) or not _NAME_RE.match(name):
+    if _IPV4_RE.match(name):
         return None
-    return name
+    if _NAME_RE.match(name) or (allow_single_label and _SINGLE_RE.match(name)):
+        return name
+    return None
 
 
-def parse_line(line: str, fmt: str) -> str | None:
+def parse_line(line: str, fmt: str, allow_single_label: bool = False) -> str | None:
     """The domain a line of a ``domains``/``adblock``/``rpz`` list names, else ``None``."""
     text = line.strip()
     if not text or text[0] in "#!;":
@@ -202,7 +281,7 @@ def parse_line(line: str, fmt: str) -> str | None:
         text = parts[0]
     if text.startswith("||"):
         text = text[2:].split("^", 1)[0]
-    return normalize_name(text.removeprefix("*."))
+    return normalize_name(text.removeprefix("*."), allow_single_label)
 
 
 def iter_lines(stream: IO[bytes]) -> Iterator[str]:
@@ -230,9 +309,10 @@ def iter_source(src: dict[str, Any], path: str) -> Iterator[tuple[str, str]]:
                     if name:
                         yield name, category
         return
+    single = bool(src.get("allow_single_label"))
     with open(path, "rb") as fh:
         for line in iter_lines(fh):
-            name = parse_line(line, src["format"])
+            name = parse_line(line, src["format"], single)
             if name:
                 yield name, src["category"]
 
@@ -262,6 +342,7 @@ def fetch(src: dict[str, Any], cache_dir: Path, state: dict[str, Any]) -> tuple[
         path = src["path"]
         return (path if os.path.isabs(path) else str(DATA_DIR / path)), "local"
     target = cache_dir / f"{src['id']}.download"
+    limit = int(src.get("max_bytes") or MAX_DOWNLOAD)
     known = state.get(src["id"]) or {}
     request = urllib.request.Request(src["url"], headers={"User-Agent": _user_agent()})
     if target.is_file() and known.get("url") == src["url"]:
@@ -278,8 +359,8 @@ def fetch(src: dict[str, Any], cache_dir: Path, state: dict[str, Any]) -> tuple[
                 with os.fdopen(fd, "wb") as out:
                     while chunk := resp.read(1 << 20):
                         size += len(chunk)
-                        if size > MAX_DOWNLOAD:
-                            raise CatalogError(f"{src['id']}: larger than {MAX_DOWNLOAD} bytes")
+                        if size > limit:
+                            raise CatalogError(f"{src['id']}: larger than {limit} bytes")
                         out.write(chunk)
                 os.replace(tmp, target)
             finally:
@@ -306,54 +387,89 @@ def fetch(src: dict[str, Any], cache_dir: Path, state: dict[str, Any]) -> tuple[
 
 # ----------------------------------------------------------------------------- building
 def _previous_counts(catalog_dir: Path) -> dict[str, int]:
+    """Entries per feed (``source/category``) of the active catalog."""
     current = catalog_dir / CURRENT
     if not current.exists():
         return {}
     try:
         db = sqlite3.connect(f"file:{current}?mode=ro", uri=True)
         try:
-            return {str(i): int(n) for i, n in db.execute("SELECT id, count FROM cats")}
+            return {
+                f"{s}/{c}": int(n)
+                for s, c, n in db.execute("SELECT source, category, count FROM feeds")
+            }
         finally:
             db.close()
     except sqlite3.Error:
         return {}
 
 
-def _merge(sorted_file: str) -> Iterator[tuple[str, int, int]]:
+def _merge(sorted_file: str) -> Iterator[tuple[str, int]]:
     name: str | None = None
-    cats = srcs = 0
+    feeds = 0
     with open(sorted_file, encoding="ascii") as fh:
         for line in fh:
-            n, c, s = line.rstrip("\n").split("\t")
+            n, b = line.rstrip("\n").split("\t")
             if n != name:
                 if name is not None:
-                    yield name, cats, srcs
-                name, cats, srcs = n, 0, 0
-            cats |= 1 << int(c)
-            srcs |= 1 << int(s)
+                    yield name, feeds
+                name, feeds = n, 0
+            feeds |= 1 << int(b)
     if name is not None:
-        yield name, cats, srcs
+        yield name, feeds
+
+
+def _bits(value: int) -> Iterator[int]:
+    while value:
+        low = value & -value
+        yield low.bit_length() - 1
+        value ^= low
 
 
 def build_file(
-    config: Config, inputs: Iterable[tuple[dict[str, Any], str]], target: Path, work: Path
+    config: Config,
+    inputs: Iterable[tuple[dict[str, Any], str]],
+    target: Path,
+    work: Path,
+    fetched: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write the catalog of ``inputs`` (source, downloaded path) to ``target``; return counts."""
-    bits = {cat_id: i for i, cat_id in enumerate(config.category_ids)}
+    fetched = fetched or {}
+    inputs = list(inputs)
+    fingerprint = inputs_fingerprint(config, inputs)
     unsorted = work / "entries.tsv"
-    source_rows: list[tuple[str, int, str, str, str, int]] = []
+    feed_bits: dict[tuple[str, str], int] = {}
+    feed_rows: list[tuple[int, str, str]] = []
+    source_rows: list[tuple[Any, ...]] = []
     with open(unsorted, "w", encoding="ascii") as out:
-        for sbit, (src, path) in enumerate(inputs):
+        for src, path in inputs:
             n = 0
             for name, category in iter_source(src, path):
-                out.write(f"{name}\t{bits[category]}\t{sbit}\n")
+                key = (src["id"], category)
+                bit = feed_bits.get(key)
+                if bit is None:
+                    bit = feed_bits[key] = len(feed_bits)
+                    if bit >= MAX_FEEDS:
+                        raise CatalogError(f"more than {MAX_FEEDS} feeds")
+                    feed_rows.append((bit, src["id"], category))
+                out.write(f"{name}\t{bit}\n")
                 n += 1
             if n < int(src.get("min_entries", 1)):
                 raise CatalogError(
                     f"{src['id']}: {n} entries, fewer than min_entries {src.get('min_entries')}"
                 )
+            info = fetched.get(src["id"]) or {}
             source_rows.append(
-                (src["id"], sbit, src["name"], src["license"], src.get("url") or "", n)
+                (
+                    src["id"],
+                    src["name"],
+                    src["license"],
+                    src.get("url") or "",
+                    src.get("homepage") or "",
+                    n,
+                    info.get("fetched"),
+                    info.get("last_modified"),
+                )
             )
     sorted_file = work / "entries.sorted"
     subprocess.run(
@@ -374,43 +490,79 @@ def build_file(
         env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"},
     )
     unsorted.unlink()
-    counts = dict.fromkeys(bits, 0)
+    nbytes = max(1, (len(feed_bits) + 7) // 8)
+    feed_cat = {bit: cat for (_src, cat), bit in feed_bits.items()}
+    # every (category, variant) as a feed mask, for the counts
+    var_masks: dict[str, list[tuple[str, int]]] = {}
+    var_rows: list[tuple[str, str, str]] = []
+    for cat in config.categories:
+        variants = cat.get("variants") or [{"id": "", "sources": config.feeding(cat["id"])}]
+        for variant in variants:
+            srcs = set(config.sources_for(cat["id"], variant["id"] or None))
+            mask = 0
+            for (src_id, category), bit in feed_bits.items():
+                if category == cat["id"] and src_id in srcs:
+                    mask |= 1 << bit
+            var_masks.setdefault(cat["id"], []).append((variant["id"], mask))
+            if variant["id"]:
+                var_rows += [(cat["id"], variant["id"], s) for s in variant["sources"]]
+    feed_counts = dict.fromkeys(feed_bits.values(), 0)
+    var_counts: dict[tuple[str, str], int] = {
+        (c, v): 0 for c, vs in var_masks.items() for v, _m in vs
+    }
     db = sqlite3.connect(target)
     try:
         db.executescript(
             "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-16000;"
             "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);"
-            "CREATE TABLE cats(id TEXT PRIMARY KEY, bit INTEGER, label TEXT, grp TEXT,"
-            " fail_closed INTEGER, count INTEGER);"
-            "CREATE TABLE srcs(id TEXT PRIMARY KEY, bit INTEGER, name TEXT, license TEXT,"
-            " url TEXT, count INTEGER);"
-            "CREATE TABLE d(n TEXT PRIMARY KEY, c INTEGER, s INTEGER) WITHOUT ROWID;"
+            "CREATE TABLE cats(id TEXT PRIMARY KEY, label TEXT, grp TEXT, fail_closed INTEGER,"
+            " defvar TEXT);"
+            "CREATE TABLE feeds(bit INTEGER PRIMARY KEY, source TEXT, category TEXT,"
+            " count INTEGER);"
+            "CREATE TABLE vars(category TEXT, variant TEXT, source TEXT);"
+            "CREATE TABLE varcounts(category TEXT, variant TEXT, count INTEGER);"
+            "CREATE TABLE srcs(id TEXT PRIMARY KEY, name TEXT, license TEXT, url TEXT,"
+            " homepage TEXT, count INTEGER, fetched REAL, last_modified TEXT);"
+            "CREATE TABLE d(n TEXT PRIMARY KEY, f BLOB) WITHOUT ROWID;"
         )
 
-        def rows() -> Iterator[tuple[str, int, int]]:
-            for name, cats, srcs in _merge(str(sorted_file)):
-                for cat_id, bit in bits.items():
-                    if cats & (1 << bit):
-                        counts[cat_id] += 1
-                yield name, cats, srcs
+        def rows() -> Iterator[tuple[str, bytes]]:
+            for name, feeds in _merge(str(sorted_file)):
+                cats = set()
+                for bit in _bits(feeds):
+                    feed_counts[bit] += 1
+                    cats.add(feed_cat[bit])
+                for cat_id in cats:
+                    for variant, mask in var_masks.get(cat_id, ()):
+                        if feeds & mask:
+                            var_counts[(cat_id, variant)] += 1
+                yield name, feeds.to_bytes(nbytes, "little")
 
-        db.executemany("INSERT INTO d VALUES (?, ?, ?)", rows())
+        db.executemany("INSERT INTO d VALUES (?, ?)", rows())
         total = db.execute("SELECT count(*) FROM d").fetchone()[0]
         db.executemany(
-            "INSERT INTO cats VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO cats VALUES (?, ?, ?, ?, ?)",
             [
                 (
                     c["id"],
-                    bits[c["id"]],
                     c["label"],
                     c["group"],
                     int(bool(c.get("fail_closed"))),
-                    counts[c["id"]],
+                    config.default_variant(c["id"]),
                 )
                 for c in config.categories
             ],
         )
-        db.executemany("INSERT INTO srcs VALUES (?, ?, ?, ?, ?, ?)", source_rows)
+        db.executemany(
+            "INSERT INTO feeds VALUES (?, ?, ?, ?)",
+            [(bit, s, c, feed_counts[bit]) for bit, s, c in feed_rows],
+        )
+        db.executemany("INSERT INTO vars VALUES (?, ?, ?)", var_rows)
+        db.executemany(
+            "INSERT INTO varcounts VALUES (?, ?, ?)",
+            [(c, v, n) for (c, v), n in var_counts.items()],
+        )
+        db.executemany("INSERT INTO srcs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", source_rows)
         db.executemany(
             "INSERT INTO meta VALUES (?, ?)",
             [
@@ -418,6 +570,7 @@ def build_file(
                 ("built", str(time.time())),
                 ("domains", str(total)),
                 ("builder", _user_agent()),
+                ("inputs", fingerprint),
             ],
         )
         db.commit()
@@ -426,15 +579,69 @@ def build_file(
     finally:
         db.close()
         sorted_file.unlink(missing_ok=True)
-    return {"domains": total, "categories": counts}
+    default_counts = {c: var_counts.get((c, config.default_variant(c)), 0) for c in var_masks}
+    return {
+        "domains": total,
+        "feeds": len(feed_bits),
+        "categories": default_counts,
+        "feed_counts": {f"{s}/{c}": feed_counts[b] for b, s, c in feed_rows},
+    }
+
+
+def inputs_fingerprint(config: Config, inputs: Iterable[tuple[dict[str, Any], str]]) -> str:
+    """What a catalog is built from: the configuration (categories, variants, sources) and,
+    per used source, the identity of its file (size and mtime of a download, which change only
+    when the source sent new content; the content hash of a local file)."""
+    digest = hashlib.sha256()
+    digest.update(str(filterdecision.FORMAT).encode())
+    digest.update(
+        json.dumps(
+            [config.groups, config.categories, config.sources], sort_keys=True, default=str
+        ).encode()
+    )
+    for src, path in inputs:
+        if src.get("path"):
+            try:
+                ident = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            except OSError:
+                ident = "missing"
+        else:
+            try:
+                st = os.stat(path)
+                ident = f"{st.st_size}:{st.st_mtime_ns}"
+            except OSError:
+                ident = "missing"
+        digest.update(f"\n{src['id']}={ident}".encode())
+    return digest.hexdigest()
+
+
+def _current_inputs(catalog_dir: Path) -> str | None:
+    current = catalog_dir / CURRENT
+    if not current.exists():
+        return None
+    try:
+        db = sqlite3.connect(f"file:{current}?mode=ro", uri=True)
+        try:
+            row = db.execute("SELECT v FROM meta WHERE k='inputs'").fetchone()
+            fmt = db.execute("SELECT v FROM meta WHERE k='format'").fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return None
+    if not row or not fmt or str(fmt[0]) != str(filterdecision.FORMAT):
+        return None
+    return str(row[0])
 
 
 def check_shrink(new: dict[str, int], old: dict[str, int]) -> None:
-    for cat_id, before in old.items():
-        after = new.get(cat_id, 0)
+    """Feeds present before and now: none may lose more than half of its entries."""
+    for key, before in old.items():
+        if key not in new:
+            continue  # no longer built (nobody uses it): not a shrink
+        after = new[key]
         if before >= 100 and after < before * SHRINK_LIMIT:
             raise CatalogError(
-                f"category {cat_id} would shrink from {before} to {after} entries "
+                f"{key} would shrink from {before} to {after} entries "
                 f"(more than {int((1 - SHRINK_LIMIT) * 100)} %): download suspicious, "
                 "the active catalog stays"
             )
@@ -485,6 +692,11 @@ class Paths:
     admin_config: str | None = None
     protected_file: str | None = None
     catalog_url: str | None = None
+    custom_file: str | None = None
+    blocklists_dir: Path | None = None
+
+    def config(self) -> Config:
+        return load_config(self.admin_config, self.custom_file)
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
@@ -547,20 +759,27 @@ def update(paths: Paths) -> dict[str, Any]:
 
 
 def _update_from_sources(paths: Paths) -> dict[str, Any]:
-    config = load_config(paths.admin_config)
+    config = paths.config()
     state_file = paths.cache_dir / "sources-state.json"
     state = read_json(state_file)
+    wanted = set(needed_sources(config, selections_of(paths.blocklists_dir)))
     inputs: list[tuple[dict[str, Any], str]] = []
     fetched: dict[str, str] = {}
     for src in config.sources:
+        if src["id"] not in wanted:
+            continue
         path, how = fetch(src, paths.cache_dir, state)
         inputs.append((src, path))
         fetched[src["id"]] = how
     _write_json(state_file, state)
+    # Every source unchanged (304, same local file), the same set of sources and the same
+    # configuration: the active catalog is exactly what a build would produce.
+    if inputs_fingerprint(config, inputs) == _current_inputs(paths.catalog_dir):
+        return {"unchanged": True, "sources": fetched}
     with tempfile.TemporaryDirectory(dir=paths.cache_dir, prefix="build.") as work:
         target = Path(work) / "catalog.sqlite"
-        built = build_file(config, inputs, target, Path(work))
-        check_shrink(built["categories"], _previous_counts(paths.catalog_dir))
+        built = build_file(config, inputs, target, Path(work), state)
+        check_shrink(built["feed_counts"], _previous_counts(paths.catalog_dir))
         filterdecision.Catalog(str(target)).close()  # opens like the helper does
         final = publish(paths.catalog_dir, target)
     return {**built, "file": final.name, "size": final.stat().st_size, "sources": fetched}
@@ -578,10 +797,12 @@ def _update_from_mirror(paths: Paths) -> dict[str, Any]:
             while chunk := src_fh.read(1 << 20):
                 dst.write(chunk)
         try:
-            cat = filterdecision.Catalog(str(target))
-            cat.close()
+            filterdecision.Catalog(str(target)).close()
             db = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
-            counts = {str(i): int(n) for i, n in db.execute("SELECT id, count FROM cats")}
+            counts = {
+                f"{s}/{c}": int(n)
+                for s, c, n in db.execute("SELECT source, category, count FROM feeds")
+            }
             ok = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
             db.close()
         except (sqlite3.Error, ValueError) as exc:
@@ -591,7 +812,7 @@ def _update_from_mirror(paths: Paths) -> dict[str, Any]:
         check_shrink(counts, _previous_counts(paths.catalog_dir))
         final = publish(paths.catalog_dir, target)
     return {
-        "categories": counts,
+        "feed_counts": counts,
         "file": final.name,
         "size": final.stat().st_size,
         "sources": {"mirror": how},
@@ -606,8 +827,49 @@ def read_json(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _catalog_facts(current: Path) -> dict[str, Any]:
+    """What the active catalog holds, for status(); raises when it is unusable."""
+    cat = filterdecision.Catalog(str(current))
+    try:
+        db = cat.db
+        feeds = [
+            (s, c, int(n)) for s, c, n in db.execute("SELECT source, category, count FROM feeds")
+        ]
+        varcounts = {
+            (str(c), str(v)): int(n)
+            for c, v, n in db.execute("SELECT category, variant, count FROM varcounts")
+        }
+        srcs = {
+            str(r[0]): {
+                "id": r[0],
+                "name": r[1],
+                "license": r[2],
+                "url": r[3],
+                "homepage": r[4],
+                "count": r[5],
+                "fetched": r[6],
+                "last_modified": r[7],
+            }
+            for r in db.execute(
+                "SELECT id, name, license, url, homepage, count, fetched, last_modified FROM srcs"
+            )
+        }
+        domains = db.execute("SELECT v FROM meta WHERE k='domains'").fetchone()
+        return {
+            "built": cat.built,
+            "feeds": feeds,
+            "varcounts": varcounts,
+            "srcs": srcs,
+            "domains": int(domains[0]) if domains else None,
+        }
+    finally:
+        cat.close()
+
+
 def status(paths: Paths, config: Config | None = None) -> dict[str, Any]:
-    """Everything a client shows about the catalog: age, sizes, sources, licences, last run."""
+    """Everything a client shows about the catalog: age, size, every category with its
+    description, examples, variants (sources, licences, entries, last download) and the
+    profiles; and the last update run."""
     run = read_json(paths.cache_dir / STATUS)
     building = is_building(paths.cache_dir)
     if run.get("state") == "running" and not building:
@@ -622,60 +884,111 @@ def status(paths: Paths, config: Config | None = None) -> dict[str, Any]:
         "groups": [],
         "profiles": {},
     }
-    if config is not None:
-        info["groups"] = config.groups
-        info["profiles"] = config.profiles
-    counts: dict[str, int] = {}
+    facts: dict[str, Any] = {"feeds": [], "varcounts": {}, "srcs": {}}
     current = paths.catalog_dir / CURRENT
     try:
-        cat = filterdecision.Catalog(str(current))
-        try:
-            counts = {str(i): int(n) for i, n in cat.db.execute("SELECT id, count FROM cats")}
-            src_rows = list(cat.db.execute("SELECT id, name, license, url, count FROM srcs"))
-            domains = cat.db.execute("SELECT v FROM meta WHERE k='domains'").fetchone()
-        finally:
-            cat.close()
-        age = (time.time() - cat.built) / 86400
+        facts = _catalog_facts(current)
+        # a run that found every source unchanged confirms the catalog as current
+        checked = max(facts["built"], float(run.get("last_success") or 0))
+        age = (time.time() - checked) / 86400
         info.update(
             available=True,
-            built=cat.built,
+            built=facts["built"],
+            checked=checked,
             age_days=round(age, 2),
             old=age > MAX_AGE_DAYS,
-            domains=int(domains[0]) if domains else None,
+            domains=facts["domains"],
             file=os.path.basename(os.path.realpath(current)),
             size=current.stat().st_size,
-            sources=[
-                {"id": s, "name": n, "license": lic, "url": u, "count": c}
-                for s, n, lic, u, c in src_rows
-            ],
         )
     except (OSError, sqlite3.Error, ValueError) as exc:
         info["error"] = "no catalog yet" if not current.exists() else f"catalog unusable: {exc}"
-    if config is not None:
-        info["categories"] = [
+    if config is None:
+        info["sources"] = list(facts["srcs"].values())
+        return info
+    custom_lists, _labels = filterdecision.read_custom(str(paths.catalog_dir / CUSTOM_DIR))
+    feed_count = {(s, c): n for s, c, n in facts["feeds"]}
+    info["groups"] = config.groups
+    info["profiles"] = config.profiles
+
+    def source_view(src_id: str, cat_id: str) -> dict[str, Any]:
+        src = config.source(src_id) or {"id": src_id, "name": src_id, "license": "?"}
+        built = facts["srcs"].get(src_id) or {}
+        return {
+            "id": src_id,
+            "name": src["name"],
+            "license": src["license"],
+            "homepage": src.get("homepage") or "",
+            "own": src.get("origin") == "custom",
+            "in_catalog": (src_id, cat_id) in feed_count,
+            "count": feed_count.get((src_id, cat_id)),
+            "fetched": built.get("fetched"),
+            "last_modified": built.get("last_modified"),
+        }
+
+    for cat in config.categories:
+        cat_id = cat["id"]
+        variants = cat.get("variants") or [{"id": "", "label": "", "default": True}]
+        variant_views = []
+        for variant in variants:
+            srcs = config.sources_for(cat_id, variant["id"] or None)
+            views = [source_view(s, cat_id) for s in srcs]
+            variant_views.append(
+                {
+                    "id": variant["id"],
+                    "label": variant.get("label") or "",
+                    "default": bool(variant.get("default")),
+                    "warning": variant.get("warning") or "",
+                    "sources": views,
+                    "count": facts["varcounts"].get((cat_id, variant["id"])),
+                    "missing": [v["id"] for v in views if not v["in_catalog"]],
+                }
+            )
+        default = next(v for v in variant_views if v["default"])
+        info["categories"].append(
             {
-                **c,
-                "count": counts.get(c["id"]),
-                "sources": [
-                    {"id": s["id"], "name": s["name"], "license": s["license"]}
-                    for s in config.sources
-                    if c["id"] in source_targets(s)
-                ],
+                "id": cat_id,
+                "group": cat["group"],
+                "label": cat["label"],
+                "description": " ".join(str(cat.get("description") or "").split()),
+                "examples": cat.get("examples") or [],
+                "warning": " ".join(str(cat.get("warning") or "").split()),
+                "fail_closed": bool(cat.get("fail_closed")),
+                "expert": cat["group"] == EXPERT,
+                "own": cat["group"] == OWN,
+                "variants": variant_views,
+                "count": default["count"],
+                "own_entries": len(custom_lists.get(cat_id, ()))
+                if cat_id in custom_lists
+                else None,
             }
-            for c in config.categories
-        ]
-    if not info["sources"] and config is not None:
-        info["sources"] = [
-            {
-                "id": s["id"],
-                "name": s["name"],
-                "license": s["license"],
-                "url": s.get("url") or "",
-                "count": None,
-            }
-            for s in config.sources
-        ]
+        )
+    info["sources"] = [
+        {
+            **source_view(s["id"], (source_targets(s) or [""])[0]),
+            "url": s.get("url") or "",
+            "categories": source_targets(s),
+            "count": (facts["srcs"].get(s["id"]) or {}).get("count"),
+        }
+        for s in config.sources
+    ]
     return info
+
+
+def missing_for(paths: Paths, config: Config, selection: dict[str, Any]) -> list[str]:
+    """Downloaded sources ``selection`` (a filter.json) uses that the active catalog lacks."""
+    try:
+        have = {s for s, _c, _n in _catalog_facts(paths.catalog_dir / CURRENT)["feeds"]}
+    except (OSError, sqlite3.Error, ValueError):
+        have = set()
+    variants = selection.get("variants") or {}
+    used = {
+        src
+        for cat_id in selection.get("categories") or []
+        if config.category(cat_id)
+        for src in config.sources_for(cat_id, variants.get(cat_id))
+    }
+    return sorted(s for s in used if s not in have)
 
 
 def catalog_needed(blocklists_dir: Path, catalog_dir: Path) -> bool:
@@ -696,6 +1009,8 @@ def paths_from_settings(settings: Any) -> Paths:
         admin_config=settings.catalog_config,
         protected_file=settings.protected_file,
         catalog_url=settings.catalog_url,
+        custom_file=settings.catalog_custom,
+        blocklists_dir=Path(settings.blocklists_dir),
     )
 
 
@@ -725,6 +1040,7 @@ def main(argv: list[str] | None = None) -> int:
     except Busy as exc:
         log.error("%s", exc)
         return 75
+    result.pop("feed_counts", None)
     print(json.dumps(result, indent=1))
     return 0 if result["state"] == "ok" else 1
 

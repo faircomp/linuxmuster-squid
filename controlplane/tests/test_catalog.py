@@ -109,23 +109,70 @@ def test_packaged_config_is_valid_and_complete() -> None:
     ):
         assert wanted in ids
     assert config.fail_closed == {"porn", "gambling", "violence", "drugs", "dating"}
-    # not offered: "DO NOT USE" and the expert categories of the research (section 2.1)
+    # not offered: "DO NOT USE", allow lists and those whose block harms (research 2.1, 7)
     ut1 = next(s for s in config.sources if s["id"] == "ut1")
     for never in (
         "examen_pix",
         "tricheur_pix",
         "update",
         "liste_blanche",
+        "liste_bu",
+        "child",
+        "educational_games",
         "jobsearch",
         "webmail",
         "remote-control",
         "shortener",
-        "mixed_adult",
+        "bank",
+        "press",
+        "radio",
+        "translation",
+        "sexual_education",
+        "cleaning",
+        "webhosting",
     ):
         assert never not in ut1["map"]
-    for profile in ("students", "teachers"):
+    # the remaining UT1 categories are offered as experts, with a warning where the research
+    # sees false positives
+    assert config.category("mixed_adult")["group"] == "expert"
+    assert config.category("mixed_adult")["warning"]
+    for profile in ("students", "primary", "teachers", "staff", "guests"):
         assert set(config.profiles[profile]["categories"]) <= set(ids)
-    assert {s["license"] for s in config.sources} >= {"CC BY-SA 4.0", "GPL-3.0"}
+        assert config.profiles[profile]["label"]
+    licences = {s["license"] for s in config.sources}
+    assert licences >= {"CC BY-SA 4.0", "GPL-3.0", "MIT", "Unlicense"}
+    for cat in config.categories:
+        assert cat.get("description") is not None, cat["id"]
+        variants = cat.get("variants") or []
+        if variants:
+            assert sum(1 for v in variants if v.get("default")) == 1, cat["id"]
+            for v in variants:
+                assert set(v["sources"]) <= {s["id"] for s in config.sources}, (cat["id"], v)
+    # strict levels carry a warning
+    ads = {v["id"]: v for v in config.category("ads")["variants"]}
+    assert ads["light"]["default"] and ads["pro"]["warning"] and ads["proplus"]["warning"]
+    assert config.sources_for("ads") == ["hagezi-light"]
+    assert config.sources_for("ads", "pro") == ["hagezi-pro"]
+
+
+def test_only_needed_sources_are_downloaded() -> None:
+    config = cm.load_config()
+    base = set(cm.needed_sources(config, []))
+    assert {"ut1", "hagezi-light", "hagezi-tif-medium", "hagezi-nsfw"} <= base
+    # stricter variants and expert categories only once an instance uses them
+    assert not {"hagezi-pro", "hagezi-tif-full", "hagezi-spam-tlds", "sw-adult"} & base
+    used = set(
+        cm.needed_sources(
+            config,
+            [
+                {"categories": ["ads", "abused_tlds"], "variants": {"ads": "pro"}},
+            ],
+        )
+    )
+    assert {"hagezi-pro", "hagezi-spam-tlds"} <= used
+    # an admin's own source is always fetched
+    config.sources.append({"id": "own-x", "origin": "custom", "category": "ads"})
+    assert "own-x" in cm.needed_sources(config, [])
 
 
 def test_admin_config_adds_replaces_and_disables_sources(tmp_path: Path) -> None:
@@ -222,11 +269,12 @@ def test_build_merges_sources_and_categories(tmp_path: Path) -> None:
     )
     cat = fd.Catalog(str(current))
     try:
-        cmask, smask, hits = cat.lookup("www.a.example")
-        assert cmask == (1 << cat.bits["porn"]) | (1 << cat.bits["ads"])
-        assert len([b for b in cat.sources if smask & (1 << b)]) == 2
-        counts = dict(cat.db.execute("SELECT id, count FROM cats"))
-        assert counts["porn"] == 2 and counts["ads"] == 2 and counts["games"] == 0
+        fmask, hits = cat.lookup("www.a.example")
+        assert fmask & cat.mask("porn") and fmask & cat.mask("ads")
+        assert set(hits) == {"a.example"}
+        feeds = {c: n for _s, c, n in cat.db.execute("SELECT source, category, count FROM feeds")}
+        assert feeds == {"porn": 2, "ads": 2}
+        assert cat.mask("games") == 0
         assert cat.db.execute("SELECT count(*) FROM d").fetchone()[0] == 3
     finally:
         cat.close()
@@ -261,12 +309,12 @@ def test_min_entries_refuses_a_short_source(tmp_path: Path) -> None:
 
 
 def test_shrink_check() -> None:
-    cm.check_shrink({"porn": 600}, {"porn": 1000})
-    cm.check_shrink({"ai": 10}, {"ai": 90})  # small categories may move freely
+    cm.check_shrink({"ut1/porn": 600}, {"ut1/porn": 1000})
+    cm.check_shrink({"ut1/ai": 10}, {"ut1/ai": 90})  # small feeds may move freely
     with pytest.raises(cm.CatalogError, match="shrink"):
-        cm.check_shrink({"porn": 499}, {"porn": 1000})
-    with pytest.raises(cm.CatalogError):
-        cm.check_shrink({}, {"porn": 1000})
+        cm.check_shrink({"ut1/porn": 499}, {"ut1/porn": 1000})
+    # a feed nobody uses any more is not built: that is no shrink
+    cm.check_shrink({}, {"hagezi-pro/ads": 1000})
 
 
 def test_publish_switches_atomically_and_keeps_one_previous(tmp_path: Path) -> None:
@@ -328,7 +376,13 @@ def test_update_builds_publishes_and_reports(tmp_path: Path) -> None:
     assert info["available"] and not info["old"] and info["domains"] == 300
     assert info["last_run"]["state"] == "ok"
     porn = next(c for c in info["categories"] if c["id"] == "porn")
-    assert porn["count"] == 300 and porn["sources"][0]["license"] == "CC0"
+    assert porn["count"] == 300
+    variant = porn["variants"][0]
+    assert variant["default"] and variant["sources"][-1]["license"] == "CC0"
+    assert variant["sources"][-1]["in_catalog"] and variant["sources"][-1]["count"] == 300
+    assert porn["description"] and porn["examples"] and porn["fail_closed"]
+    expert = next(c for c in info["categories"] if c["id"] == "abused_tlds")
+    assert expert["expert"] and expert["warning"]
     protected = (paths.catalog_dir / "protected.domains").read_text().split()
     assert "own-school.example" in protected and "windowsupdate.com" in protected
 
@@ -445,3 +499,50 @@ def test_redirect_away_from_https_is_refused() -> None:
     handler = cm._HttpsOnly()
     with pytest.raises(urllib.error.HTTPError):
         handler.redirect_request(None, None, 302, "Found", {}, "http://plain.example/")
+
+
+def test_single_labels_only_for_a_tld_list(tmp_path: Path) -> None:
+    assert cm.parse_line("zip", "domains") is None
+    assert cm.parse_line("zip", "domains", allow_single_label=True) == "zip"
+    path = tmp_path / "tlds.txt"
+    path.write_text("# TLDs\nzip\nmov\n")
+    src = {"id": "t", "format": "domains", "category": "abused_tlds", "allow_single_label": True}
+    assert sorted(cm.iter_source(src, str(path))) == [
+        ("mov", "abused_tlds"),
+        ("zip", "abused_tlds"),
+    ]
+
+
+def test_unchanged_inputs_skip_the_rebuild(tmp_path: Path) -> None:
+    paths = _paths(tmp_path, _local_sources(tmp_path, 300))
+    first = cm.update(paths)
+    assert first["state"] == "ok" and not first.get("unchanged")
+    built = os.readlink(paths.catalog_dir / cm.CURRENT)
+    second = cm.update(paths)
+    assert second["state"] == "ok" and second["unchanged"] is True
+    assert os.readlink(paths.catalog_dir / cm.CURRENT) == built
+    info = cm.status(paths)
+    assert info["checked"] >= info["built"] and not info["old"]
+    # a changed source, a changed configuration: built again
+    time.sleep(1.05)
+    (tmp_path / "lists" / "p.domains").write_text("".join(f"p{i}.example\n" for i in range(301)))
+    assert not cm.update(paths).get("unchanged")
+    time.sleep(1.05)
+    admin = yaml.safe_load(Path(paths.admin_config).read_text())
+    admin["categories"] = [{"id": "porn", "label": "Porno (geändert)"}]
+    Path(paths.admin_config).write_text(yaml.safe_dump(admin))
+    assert not cm.update(paths).get("unchanged")
+
+
+def test_a_confirmed_old_catalog_is_not_old(tmp_path: Path) -> None:
+    current = make_catalog(tmp_path / "catalog", {"ads": ["a.example"]})
+    db = sqlite3.connect(os.path.realpath(current))
+    db.execute("UPDATE meta SET v=? WHERE k='built'", (str(time.time() - 8 * 86400),))
+    db.commit()
+    db.close()
+    paths = _paths(tmp_path)
+    paths.cache_dir.mkdir()
+    (paths.cache_dir / cm.STATUS).write_text(
+        json.dumps({"state": "ok", "last_success": time.time()})
+    )
+    assert not cm.status(paths)["old"]

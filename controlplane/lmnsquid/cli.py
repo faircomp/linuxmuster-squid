@@ -43,10 +43,32 @@ def _get_client() -> httpx.Client:
     )
 
 
+def error_lines(status: int, text: str) -> list[str]:
+    """An error answer as readable lines: one per invalid field of a 422, else the sentence."""
+    try:
+        detail = json.loads(text).get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, list):
+        lines = []
+        for item in detail:
+            if not isinstance(item, dict):
+                continue
+            loc = [str(x) for x in item.get("loc") or [] if x not in ("body", "query", "path")]
+            msg = str(item.get("msg") or "invalid").removeprefix("Value error, ")
+            lines.append(f"error {status}: {'.'.join(loc) or 'input'}: {msg}")
+        if lines:
+            return lines
+    if isinstance(detail, str) and detail:
+        return [f"error {status}: {detail}"]
+    return [f"error {status}: {text.strip() or 'no details'}"]
+
+
 def _emit(resp: httpx.Response) -> None:
-    """Print the response as pretty JSON; exit non-zero on HTTP error."""
+    """Print the response as pretty JSON; exit non-zero on HTTP error (readable lines)."""
     if resp.status_code >= 400:
-        typer.secho(f"error {resp.status_code}: {resp.text}", fg=typer.colors.RED, err=True)
+        for line in error_lines(resp.status_code, resp.text):
+            typer.secho(line, fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
     if resp.status_code == 204 or not resp.content:
         typer.echo("ok")
@@ -234,7 +256,7 @@ def noauth_reload(ctx: typer.Context) -> None:
 
 allowlist_app = typer.Typer(
     help="Per-instance exceptions (ADR-022): a listed domain and its subdomains are let through "
-    "although the instance's blocklist or a filter category names them. Not in exam mode. "
+    "although the instance's blocklist or a filter category names them. "
     "Changes take effect after `reload`.",
     no_args_is_help=True,
 )
@@ -313,6 +335,120 @@ def catalog_update(
             raise typer.Exit(1)
 
 
+@catalog_app.command("categories")
+def catalog_categories() -> None:
+    """Categories by group: id, label, entries, variants (* = default), sources and licences."""
+    with _get_client() as c:
+        resp = c.get("/v1/catalog")
+        if resp.status_code >= 400:
+            _emit(resp)
+        info = resp.json()
+    labels = {g["id"]: g["label"] for g in info.get("groups", [])}
+    for group in info.get("groups", []):
+        cats = [x for x in info.get("categories", []) if x["group"] == group["id"]]
+        if not cats:
+            continue
+        typer.echo(f"\n{labels[group['id']]}")
+        for cat in cats:
+            count = cat.get("count")
+            typer.echo(f"  {cat['id']:<22} {cat['label']} ({'-' if count is None else count})")
+            for var in cat.get("variants", []):
+                srcs = ", ".join(f"{s['name']} [{s['license']}]" for s in var["sources"])
+                mark = "*" if var["default"] else " "
+                vid = var["id"] or "-"
+                typer.echo(f"     {mark} {vid:<10} {srcs}")
+
+
+custom_app = typer.Typer(
+    help="Own list sources (URL, https only, checked like the packaged ones) and own categories "
+    "with a hand-entered domain list (effective at once). Use them like any category.",
+    no_args_is_help=True,
+)
+catalog_app.add_typer(custom_app, name="own")
+
+
+@custom_app.command("show")
+def own_show() -> None:
+    """Own sources and categories."""
+    with _get_client() as c:
+        _emit(c.get("/v1/catalog/custom"))
+
+
+@custom_app.command("add-category")
+def own_add_category(
+    cat_id: str = typer.Argument(..., help="own_<name>"),
+    label: str = typer.Option(..., help="name shown in the WebUI and on the block page"),
+    description: str = typer.Option(""),
+) -> None:
+    """Create an own category."""
+    with _get_client() as c:
+        _emit(
+            c.post(
+                "/v1/catalog/custom/categories",
+                json={"id": cat_id, "label": label, "description": description},
+            )
+        )
+
+
+@custom_app.command("remove-category")
+def own_remove_category(cat_id: str) -> None:
+    """Remove an own category with its list and its own sources."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/catalog/custom/categories/{quote(cat_id, safe='')}"))
+
+
+@custom_app.command("domains")
+def own_domains(
+    cat_id: str,
+    add: list[str] = typer.Option([], "--add", help="domain (repeat)"),
+    remove: list[str] = typer.Option([], "--remove", help="domain (repeat)"),
+) -> None:
+    """Show or change the domain list of an own category (effective within seconds)."""
+    url = f"/v1/catalog/custom/categories/{quote(cat_id, safe='')}/domains"
+    with _get_client() as c:
+        resp = c.get(url)
+        if resp.status_code >= 400 or not (add or remove):
+            _emit(resp)
+            return
+        domains = [d for d in resp.json()["domains"] if d not in remove] + list(add)
+        _emit(c.put(url, json={"domains": domains}))
+
+
+@custom_app.command("add-source")
+def own_add_source(
+    src_id: str = typer.Argument(..., help="own-<name>"),
+    url: str = typer.Option(..., help="https URL of the list"),
+    category: str = typer.Option(..., help="category id (packaged or own_...)"),
+    license_: str = typer.Option(..., "--license", help="licence of the list (shown to users)"),
+    name: Optional[str] = typer.Option(None),
+    fmt: str = typer.Option(
+        "domains", "--format", help="domains | hosts | wildcard | adblock | rpz"
+    ),
+    min_entries: int = typer.Option(10, help="fewer entries = download refused"),
+    max_mb: int = typer.Option(50, help="size limit of the download"),
+) -> None:
+    """Add a list source; the catalog is updated in the background."""
+    body = {
+        "id": src_id,
+        "name": name or src_id,
+        "url": url,
+        "category": category,
+        "license": license_,
+        "format": fmt,
+        "min_entries": min_entries,
+        "max_mb": max_mb,
+    }
+    with _get_client() as c:
+        _emit(c.post("/v1/catalog/custom/sources", json=body))
+
+
+@custom_app.command("remove-source")
+def own_remove_source(src_id: str) -> None:
+    """Remove an own source (gone from the catalog at the next update)."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/catalog/custom/sources/{quote(src_id, safe='')}"))
+
+
 @catalog_app.command("lookup")
 def catalog_lookup(domain: str) -> None:
     """The categories and sources that list a domain (independent of an instance)."""
@@ -321,7 +457,7 @@ def catalog_lookup(domain: str) -> None:
 
 
 filter_app = typer.Typer(
-    help="Per-instance filter (ADR-022): categories, schedules, SafeSearch, exam mode, "
+    help="Per-instance filter (ADR-022): categories and their variants, schedules, SafeSearch, "
     '"why is X blocked?" and statistics. Changes apply at once to a running instance.',
     no_args_is_help=True,
 )
@@ -336,7 +472,7 @@ def _filter(ctx: typer.Context, name: str = typer.Argument(..., help="instance n
 
 @filter_app.command("show")
 def filter_show(ctx: typer.Context) -> None:
-    """Show categories, schedules, SafeSearch and the exam mode."""
+    """Show categories, variants, schedules and SafeSearch."""
     with _get_client() as c:
         _emit(c.get(f"/v1/instances/{ctx.obj}/filter"))
 
@@ -361,6 +497,11 @@ def filter_set(
     add: list[str] = typer.Option([], "--add", help="activate a category (repeat)"),
     remove: list[str] = typer.Option([], "--remove", help="deactivate a category (repeat)"),
     none: bool = typer.Option(False, "--none", help="deactivate every category"),
+    variant: list[str] = typer.Option(
+        [],
+        "--variant",
+        help="<category>=<variant> (repeat), e.g. ads=normal; ids: `catalog categories`",
+    ),
     google: Optional[bool] = typer.Option(None, help="SafeSearch for Google search"),
     youtube: Optional[str] = typer.Option(
         None, help="YouTube restricted mode: off|strict|moderate"
@@ -375,6 +516,12 @@ def filter_set(
         cats += [x for x in add if x not in cats]
         cats = [x for x in cats if x not in remove]
         settings["categories"] = cats
+        for item in variant:
+            cat_id, sep, var_id = item.partition("=")
+            if not sep or not cat_id or not var_id:
+                typer.secho(f"--variant {item!r}: expected <category>=<variant>", err=True)
+                raise typer.Exit(2)
+            settings.setdefault("variants", {})[cat_id] = var_id
         settings["schedules"] = {k: v for k, v in settings["schedules"].items() if k in cats}
         safe = settings["safesearch"]
         for key, value in (
@@ -388,11 +535,30 @@ def filter_set(
         _put_settings(c, ctx.obj, settings)
 
 
+def profile_diff(current: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
+    """What applying ``profile`` changes in ``current`` (the preview before applying)."""
+    now, new = set(current.get("categories") or []), set(profile.get("categories") or [])
+    safe_now = current.get("safesearch") or {}
+    safe_new = profile.get("safesearch") or {}
+    return {
+        "categories_on": sorted(new - now),
+        "categories_off": sorted(now - new),
+        "variants_reset": sorted((current.get("variants") or {}).keys() & new),
+        "schedules_dropped": sorted(current.get("schedules") or {}),
+        "safesearch": {
+            k: [safe_now.get(k), v] for k, v in safe_new.items() if safe_now.get(k) != v
+        },
+    }
+
+
 @filter_app.command("profile")
 def filter_profile(
-    ctx: typer.Context, profile: str = typer.Argument(..., help="students | teachers")
+    ctx: typer.Context,
+    profile: str = typer.Argument(..., help="students | primary | teachers | staff | guests"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="only show what would change"),
 ) -> None:
-    """Apply a profile: its categories and SafeSearch replace the current ones."""
+    """Apply a profile: its categories (default variants) and SafeSearch replace the current
+    ones, schedules are dropped. --dry-run shows the changes first."""
     with _get_client() as c:
         catalog = c.get("/v1/catalog")
         if catalog.status_code >= 400:
@@ -406,11 +572,16 @@ def filter_profile(
             )
             raise typer.Exit(1)
         chosen = profiles[profile]
+        current = _current(c, ctx.obj)
+        if dry_run:
+            typer.echo(json.dumps(profile_diff(current, chosen), indent=2, ensure_ascii=False))
+            return
         _put_settings(
             c,
             ctx.obj,
             {
                 "categories": chosen["categories"],
+                "variants": chosen.get("variants", {}),
                 "schedules": {},
                 "safesearch": chosen.get("safesearch", {}),
             },
@@ -446,36 +617,6 @@ def filter_unschedule(ctx: typer.Context, category: str) -> None:
         settings = _current(c, ctx.obj)
         settings["schedules"].pop(category, None)
         _put_settings(c, ctx.obj, settings)
-
-
-@filter_app.command("exam-start")
-def filter_exam_start(
-    ctx: typer.Context,
-    minutes: int = typer.Option(..., help="duration; the exam mode ends by itself"),
-    allow: list[str] = typer.Option([], "--allow", help="reachable domain (repeat)"),
-    school_server: bool = typer.Option(
-        True, help="also allow the school's AD domain (the realm in lower case)"
-    ),
-) -> None:
-    """Exam mode: only the allowed domains, at once, until the time is up. Domains without
-    proxy login (noauth) are NOT reachable in exam mode."""
-    with _get_client() as c:
-        domains = list(allow)
-        if school_server:
-            inst = c.get(f"/v1/instances/{ctx.obj}")
-            if inst.status_code >= 400:
-                _emit(inst)
-            domains.append(str(inst.json()["realm"]).lower())
-        _emit(
-            c.post(f"/v1/instances/{ctx.obj}/exam", json={"minutes": minutes, "allowed": domains})
-        )
-
-
-@filter_app.command("exam-stop")
-def filter_exam_stop(ctx: typer.Context) -> None:
-    """End the exam mode now."""
-    with _get_client() as c:
-        _emit(c.delete(f"/v1/instances/{ctx.obj}/exam"))
 
 
 @filter_app.command("lookup")

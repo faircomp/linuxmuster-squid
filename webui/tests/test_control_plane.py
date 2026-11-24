@@ -175,7 +175,7 @@ def test_unknown_instance_is_404(webui: WebUI, cp: dict[str, Any]) -> None:
 
 
 def test_filter_through_the_plugin(webui: WebUI, cp: dict[str, Any]) -> None:
-    """Category filter (ADR-022): catalog, settings, exam mode, lookup, stats, bulk."""
+    """Category filter (ADR-022): catalog, settings, variants, own lists, lookup, stats, bulk."""
     add(webui, "a", cp["url"], cp["fingerprint"])
     base = "/api/lmn/squid/a/instances"
     for role in ("students", "teachers"):
@@ -193,13 +193,37 @@ def test_filter_through_the_plugin(webui: WebUI, cp: dict[str, Any]) -> None:
     assert body["settings"]["categories"] == ["porn"]
     status, body = webui.call("PUT", flt, {"categories": ["nope"]})
     assert status == 422
-    # exam mode
-    exam = f"{base}/default-school-students/exam"
-    status, body = webui.call("POST", exam, {"minutes": 30, "allowed": ["moodle.example"]})
-    assert status == 200 and body["exam"]["active"], body
-    assert webui.call("POST", exam, {"minutes": 30, "allowed": "x"})[0] == 422
-    status, body = webui.call("DELETE", exam)
-    assert status == 200 and body["exam"] is None
+    # variants pass through; an unknown one is the API's 422
+    status, body = webui.call(
+        "PUT", flt, {"categories": ["porn", "ads"], "variants": {"ads": "pro"}}
+    )
+    assert status == 200 and body["settings"]["variants"] == {"ads": "pro"}, body
+    assert webui.call("PUT", flt, {"categories": ["ads"], "variants": {"ads": "x"}})[0] == 422
+    # own categories and sources through the plugin
+    own = "/api/lmn/squid/a/catalog/custom"
+    status, body = webui.call("POST", f"{own}/categories", {"id": "own_x", "label": "Eigene"})
+    assert status == 200, body
+    status, body = webui.call("PUT", f"{own}/categories/own_x/domains", {"domains": ["a.example"]})
+    assert (status, body["domains"]) == (200, ["a.example"])
+    assert webui.call("GET", f"{own}/categories/own_x/domains")[1]["domains"] == ["a.example"]
+    status, body = webui.call(
+        "POST",
+        f"{own}/sources",
+        {
+            "id": "own-l",
+            "name": "L",
+            "url": "http://plain.example/l",
+            "category": "own_x",
+            "license": "CC0",
+            "junk": 1,
+        },
+    )
+    assert status == 422
+    seen = len(cp["recorder"].seen)
+    assert webui.call("DELETE", f"{own}/categories/../x")[0] in (404, 422)
+    assert webui.call("DELETE", f"{own}/categories/evil")[0] == 422
+    assert len(cp["recorder"].seen) == seen
+    assert webui.call("DELETE", f"{own}/categories/own_x")[0] == 200
     # lookup and statistics
     status, body = webui.call("GET", f"{flt}/lookup", query={"domain": "example.org"})
     # porn is active and there is no catalog yet: fail-closed, and the lookup says so
@@ -234,3 +258,24 @@ def test_filter_through_the_plugin(webui: WebUI, cp: dict[str, Any]) -> None:
         webui.call("POST", "/api/lmn/squid/filter/bulk", {"targets": targets, "settings": "x"})[0]
         == 422
     )
+
+
+def test_an_old_control_plane_is_named_too_old(webui: WebUI, cp: dict[str, Any]) -> None:
+    """An endpoint the control plane lacks (FastAPI's bare 404) is "zu alt", not "Not Found";
+    an unknown instance on a current one stays a 404 with its own sentence."""
+    from lmn_squid.client import ControlPlaneClient, ControlPlaneError
+
+    add(webui, "a", cp["url"], cp["fingerprint"])
+    conn = webui.handler.store.get("a")
+    try:
+        ControlPlaneClient(conn).request("GET", "/v1/no-such-endpoint")
+    except ControlPlaneError as exc:
+        assert exc.kind == "too_old" and "zu alt" in exc.message and exc.http_status() == 409
+    else:
+        raise AssertionError("no error")
+    status, body = webui.call(
+        "POST",
+        "/api/lmn/squid/filter/bulk",
+        {"targets": [{"conn": "a", "name": "nope-students"}], "settings": {"categories": []}},
+    )
+    assert body["results"][0]["error"] == "http" and body["results"][0]["status"] == 404

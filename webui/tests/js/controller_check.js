@@ -274,36 +274,90 @@ hzs.startKeytab();
 assert.strictEqual(hzs.keytabForm.jobId, undefined);
 assert.strictEqual(hzs.keytabForm.precheck.checks[0].message, 'nicht der Proxy dieser Verbindung');
 
-// --- category filter (ADR-022): profile, SafeSearch pre-select, schedules, body, bulk ---------
+// --- category filter (ADR-022): groups, search, variants, profile preview, bulk, own lists ---
+const V = (id, label, def, warning, sources) => ({id, label, default: def, warning: warning || '', sources: sources || [], count: 5, missing: []});
 const CATALOG = {available: true, built: 1795000000, domains: 5, building: false, last_run: {state: 'ok'},
-    groups: [{id: 'youth', label: 'Jugendschutz'}, {id: 'bypass', label: 'Umgehung'}, {id: 'distraction', label: 'Ablenkung'}],
-    categories: [{id: 'porn', group: 'youth', label: 'Pornografie', count: 3, sources: []},
-        {id: 'nosafesearch', group: 'bypass', label: 'Suchmaschinen ohne SafeSearch', count: 1, sources: []},
-        {id: 'social', group: 'distraction', label: 'Soziale Netzwerke', count: 1, sources: []}],
-    profiles: {students: {label: 'Schüler', categories: ['porn', 'nosafesearch'], safesearch: {google: true, youtube: 'strict', bing: false, duckduckgo: false}},
-        teachers: {label: 'Lehrkräfte', categories: [], safesearch: {google: false, youtube: 'off', bing: false, duckduckgo: false}}}};
-const FV = {name: 'one-students', configured: false, settings: {categories: [], schedules: {}, safesearch: {google: false, youtube: 'off', bing: false, duckduckgo: false}}, exam: null, summary: {}};
+    groups: [{id: 'youth', label: 'Jugendschutz'}, {id: 'bypass', label: 'Umgehung'}, {id: 'ads', label: 'Werbung'}, {id: 'distraction', label: 'Ablenkung'}, {id: 'expert', label: 'Experten'}],
+    categories: [
+        {id: 'porn', group: 'youth', label: 'Pornografie', description: 'explizit', examples: ['pornhub.com'], fail_closed: true, count: 3,
+            variants: [V('both', 'UT1 und HaGeZi', true, '', [{name: 'UT1', license: 'CC BY-SA 4.0'}]), V('ut1', 'nur UT1', false)]},
+        {id: 'nosafesearch', group: 'bypass', label: 'Suchmaschinen ohne SafeSearch', description: '', examples: [], count: 1, variants: [V('', '', true)]},
+        {id: 'ads', group: 'ads', label: 'Werbung und Tracking', description: '', examples: ['doubleclick.net'], count: 1,
+            variants: [V('light', 'Light', true), V('pro', 'Pro', false, 'bricht Seiten', [{name: 'HaGeZi Multi Pro', license: 'GPL-3.0'}])]},
+        {id: 'social', group: 'distraction', label: 'Soziale Netzwerke', description: '', examples: ['instagram.com'], count: 1, variants: [V('', '', true)]},
+        {id: 'shopping', group: 'expert', label: 'Online-Shopping', description: '', examples: [], warning: 'Schulmaterial', count: 1, variants: [V('', '', true)]}],
+    profiles: {students: {label: 'Schüler', description: 'x', categories: ['porn', 'nosafesearch'], safesearch: {google: true, youtube: 'strict', bing: false, duckduckgo: false}},
+        teachers: {label: 'Lehrkräfte', description: 'y', categories: [], safesearch: {google: false, youtube: 'off', bing: false, duckduckgo: false}}}};
+const FV = {name: 'one-students', configured: false, settings: {categories: ['social'], variants: {}, schedules: {social: [{days: ['mo'], start: '08:00', end: '09:00'}]}, safesearch: {google: false, youtube: 'off', bing: false, duckduckgo: false}}, summary: {}};
 const RF = Object.assign({}, ROUTES, {
     'GET /api/lmn/squid/b/catalog': {status: 200, data: CATALOG},
+    'GET /api/lmn/squid/a/catalog': {status: 200, data: CATALOG},
     'GET /api/lmn/squid/b/instances/one-students/filter': {status: 200, data: FV},
-    'PUT /api/lmn/squid/b/instances/one-students/filter': {status: 200, data: Object.assign({}, FV, {configured: true, applied: false, reason: 'image'})},
-    'POST /api/lmn/squid/b/instances/one-students/exam': {status: 200, data: Object.assign({}, FV, {exam: {active: true, until: 1795003600, allowed: ['dev.lmschule.de']}})},
+    'PUT /api/lmn/squid/b/instances/one-students/filter': {status: 200, data: Object.assign({}, FV, {configured: true, applied: false, reason: 'image', missing_sources: ['hagezi-pro']})},
     'POST /api/lmn/squid/filter/bulk': {status: 200, data: {results: [{conn: 'b', name: 'one-students', ok: true, applied: true}, {conn: 'a', name: 'one-teachers', ok: false, error: 'unreachable', message: 'down'}]}},
+    'GET /api/lmn/squid/b/catalog/custom': {status: 200, data: {sources: [], categories: [{id: 'own_x', label: 'Eigene', domains: 1}]}},
+    'POST /api/lmn/squid/b/catalog/custom/categories': {status: 200, data: {id: 'own_y'}},
+    'POST /api/lmn/squid/b/catalog/custom/sources': {status: 422, data: {error: 'http', status: 422, detail: [{loc: ['body', 'url'], msg: 'Value error, an https:// URL'}]}},
+    'GET /api/lmn/squid/b/catalog/custom/categories/own_x/domains': {status: 200, data: {domains: ['a.example']}},
+    'PUT /api/lmn/squid/b/catalog/custom/categories/own_x/domains': {status: 200, data: {domains: ['a.example', 'b.example']}},
 });
 const hf = harness(RF, {});
 const fs_ = hf.scope;
 const studentsRow = fs_.servers.b.instances.find((i) => i.name === 'one-students');
-studentsRow.realm = 'DEV.LMSCHULE.DE';
 assert.strictEqual(fs_.suggestedProfile(studentsRow), 'students');
 assert.strictEqual(fs_.suggestedProfile({role: 'teachers'}), 'teachers');
-assert.strictEqual(fs_.suggestedProfile({role: 'guests'}), null);
+assert.strictEqual(fs_.suggestedProfile({role: 'gaeste'}), null);
+assert.strictEqual(fs_.suggestedProfile({role: 'guests'}), 'guests');
+assert.strictEqual(fs_.suggestedProfile({role: 'grundschule-students'}), 'primary');
+assert.strictEqual(fs_.suggestedProfile({role: 'verwaltung'}), 'staff');
 fs_.openDetail(fs_.connections[1], studentsRow, 'filter');
 const f = fs_.detail.filter;
-assert.ok(f && f.catalog.grouped.length === 3, 'catalog grouped');
-assert.strictEqual(f.view.configured, false);
-fs_.applyProfile('students');
+assert.ok(f && f.catalog.grouped.length === 5, 'catalog grouped');
+// groups: youth/bypass open by default, distraction open because social is on, expert closed
+assert.deepStrictEqual(Object.keys(f.ui.open).filter((k) => f.ui.open[k]).sort(), ['bypass', 'distraction', 'youth']);
+const groups = {};
+f.catalog.grouped.forEach((g) => { groups[g.group.id] = g; });
+assert.strictEqual(fs_.groupActive(groups.distraction), 1);
+assert.strictEqual(fs_.catState(f.catalog.byId.social), 'scheduled');
+assert.strictEqual(fs_.catState(f.catalog.byId.porn), 'off');
+// search: label, example domains and source names match; a search opens every group
+f.ui.query = 'doubleclick';
+assert.ok(fs_.catMatches(f.catalog.byId.ads) && !fs_.catMatches(f.catalog.byId.porn));
+assert.ok(fs_.groupVisible(groups.ads) && !fs_.groupVisible(groups.youth));
+assert.ok(fs_.groupOpen(groups.expert));
+f.ui.query = 'hagezi multi pro';
+assert.ok(fs_.catMatches(f.catalog.byId.ads));
+f.ui.query = '';
+// all on / all off of a group
+fs_.setGroup(groups.youth, true);
+assert.strictEqual(f.checked.porn, true);
+fs_.setGroup(groups.youth, false);
+assert.strictEqual(f.checked.porn, false);
+// variants: only non-default ones are sent; the warning of the chosen one is shown
+f.checked.ads = true;
+f.variants.ads = 'light';
+assert.deepStrictEqual(fs_.filterBody(f).variants, {});
+f.variants.ads = 'pro';
+assert.deepStrictEqual(fs_.filterBody(f).variants, {ads: 'pro'});
+assert.strictEqual(fs_.variantOf(f.catalog.byId.ads).warning, 'bricht Seiten');
+f.variants.ads = 'nope';
+assert.deepStrictEqual(fs_.filterBody(f).variants, {});
+f.variants.ads = 'pro';
+// profile preview: nothing changes until it is applied
+fs_.previewProfile('students');
+const diff = f.preview.diff;
+assert.deepStrictEqual(diff.on, ['Pornografie', 'Suchmaschinen ohne SafeSearch']);
+assert.deepStrictEqual(diff.off.sort(), ['Soziale Netzwerke', 'Werbung und Tracking']);
+assert.deepStrictEqual(diff.schedules, ['Soziale Netzwerke']);
+assert.ok(diff.safesearch.some((x) => x.key === 'youtube' && x.to === 'strict'));
+assert.strictEqual(f.checked.social, true);
+fs_.cancelPreview();
+assert.strictEqual(f.preview, null);
+fs_.previewProfile('students');
+fs_.applyPreview();
 assert.deepStrictEqual(fs_.filterBody(f).categories, ['porn', 'nosafesearch']);
-assert.strictEqual(fs_.filterBody(f).safesearch.youtube, 'strict');
+assert.deepStrictEqual(fs_.filterBody(f).schedules, {});
+assert.strictEqual(f.dirty, true);
 // SafeSearch switched on without the category: the category is pre-selected and said so
 f.checked.nosafesearch = false;
 f.safesearch.bing = true;
@@ -314,25 +368,24 @@ assert.ok(hf.notes.some((n) => n[0] === 'warn' && /SafeSearch/.test(n[1])));
 f.checked.social = true;
 fs_.addWindow('social');
 f.schedules.social[0].days = {fr: true, mo: true};
-const body = fs_.filterBody(f);
-assert.deepStrictEqual(body.categories, ['porn', 'nosafesearch', 'social']);
-assert.deepStrictEqual(body.schedules, {social: [{days: ['mo', 'fr'], start: '07:45', end: '13:15'}]});
-f.checked.social = false;
-assert.deepStrictEqual(fs_.filterBody(f).schedules, {});
-// save: stored but the image has no filter -> a warning, not a success
+assert.deepStrictEqual(fs_.filterBody(f).schedules, {social: [{days: ['mo', 'fr'], start: '07:45', end: '13:15'}]});
+// save: stored but the image has no filter, and lists still to download: warnings
 fs_.saveFilter();
 assert.ok(hf.notes.some((n) => n[0] === 'warn' && /Update image/.test(n[1])));
-// exam: the school server template uses the realm, the exam body carries minutes + domains
-fs_.examServerTemplate();
-assert.strictEqual(fs_.detail.filter.exam.allowedText, 'dev.lmschule.de');
-fs_.detail.filter.exam.minutes = '30';
-fs_.examStart();
-const examIdx = hf.calls.indexOf('POST /api/lmn/squid/b/instances/one-students/exam');
-assert.deepStrictEqual(hf.bodies[examIdx], {minutes: 30, allowed: ['dev.lmschule.de']});
-assert.strictEqual(fs_.detail.filter.view.exam.active, true);
-// bulk: every instance with the role, one result per instance
+assert.ok(hf.notes.some((n) => n[0] === 'warn' && /hagezi-pro/.test(n[1])));
+// bulk: summary by group, changes per instance, filter and role selection
+fs_.servers.a.instances[1].state.filter = {configured: true, active: ['porn', 'social'], variants: {}, scheduled: []};
 fs_.openBulk();
 assert.strictEqual(fs_.bulkSelected(), 1);
+assert.ok(fs_.bulk.summary.length >= 1);
+const teachersRow = fs_.bulk.rows.find((r) => r.inst.name === 'one-teachers');
+// after the save the form shows the stored answer (social only): porn would go
+assert.deepStrictEqual(teachersRow.diff, {on: 0, off: 1, now: 2});
+fs_.bulk.query = 'server b';
+assert.ok(fs_.bulk.rows.every((r) => fs_.bulkRowVisible(r) === (r.conn.name === 'b')));
+fs_.bulkSelectVisible(true);
+assert.strictEqual(fs_.bulkSelected(), 2);
+fs_.bulk.query = '';
 fs_.bulk.role = 'teachers';
 fs_.bulkSelectRole();
 assert.deepStrictEqual(fs_.bulk.rows.filter((r) => r.selected).map((r) => r.inst.name).sort(), ['beta-teachers', 'default-school-teachers', 'one-teachers']);
@@ -342,11 +395,42 @@ assert.strictEqual(hf.bodies[bulkIdx].targets.length, 3);
 assert.ok(hf.notes.some((n) => n[0] === 'warn' && /Not applied everywhere/.test(n[1])));
 assert.strictEqual(fs_.bulkResultText({ok: true, applied: true}), 'active');
 fs_.closeBulk(); assert.strictEqual(fs_.bulk, null);
-// overview: rows sorted by school, closes through its function
+// overview: rows sorted by school; active categories by group with variant/schedule marks
 fs_.openFilterOverview();
 assert.strictEqual(fs_.filterOverview.rows[0].inst.school, 'default-school');
+const og = fs_.overviewGroups(fs_.connections[0], {active: ['porn', 'ads'], variants: {ads: 'pro'}, scheduled: ['ads']});
+assert.deepStrictEqual(og.map((g) => [g.group.id, g.items.length, g.total]), [['youth', 1, 1], ['ads', 1, 1]]);
+assert.deepStrictEqual(og[1].items[0], {label: 'Werbung und Tracking', variant: 'Pro', scheduled: true});
 fs_.closeFilterOverview(); assert.strictEqual(fs_.filterOverview, null);
 assert.strictEqual(fs_.filterText({state: {filter: {configured: false}}}), 'not set up');
 assert.strictEqual(fs_.filterText({state: {filter: {configured: true, categories: 4}}}), '4 categories');
+// own lists of a server
+fs_.openOwn(fs_.connections[1]);
+assert.strictEqual(fs_.own.data.categories[0].id, 'own_x');
+fs_.own.newCat = {id: 'own_y', label: 'Y', description: ''};
+fs_.addOwn('categories');
+assert.deepStrictEqual(hf.bodies[hf.calls.indexOf('POST /api/lmn/squid/b/catalog/custom/categories')], {id: 'own_y', label: 'Y', description: ''});
+fs_.own.newSrc.url = 'http://x';
+fs_.addOwn('sources');
+assert.ok(fs_.own.errors.url && fs_.own.error);
+fs_.editOwnDomains({id: 'own_x', label: 'Eigene'});
+assert.strictEqual(fs_.own.edit.text, 'a.example');
+fs_.own.edit.text = 'a.example\nb.example, ';
+fs_.saveOwnDomains();
+assert.deepStrictEqual(hf.bodies[hf.calls.indexOf('PUT /api/lmn/squid/b/catalog/custom/categories/own_x/domains')], {domains: ['a.example', 'b.example']});
+assert.strictEqual(fs_.own.edit, null);
+fs_.closeOwn(); assert.strictEqual(fs_.own, null);
+// server times in the server's zone, named; schedules show their zone
+assert.strictEqual(fs_.timeText(1795525200, 'Europe/Berlin'), '24.11.2026, 14:00 (Europe/Berlin)');
+assert.strictEqual(fs_.timeText(1795525200, 'UTC'), '24.11.2026, 13:00 (UTC)');
+fs_.openDetail(fs_.connections[1], studentsRow, 'filter');
+assert.strictEqual(fs_.scheduleZone(), 'Europe/Berlin');
+fs_.detail.filter.view.timezone = 'Etc/UTC';
+assert.strictEqual(fs_.scheduleZone(), 'Etc/UTC');
+// details on demand, all groups folded at once
+fs_.toggleInfo(fs_.detail.filter.catalog.byId.ads);
+assert.strictEqual(fs_.detail.filter.ui.info.ads, true);
+fs_.setAllOpen(false);
+assert.ok(Object.keys(fs_.detail.filter.ui.open).every((k) => !fs_.detail.filter.ui.open[k]));
 
 console.log('controller checks: ok');

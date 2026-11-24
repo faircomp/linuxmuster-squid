@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Category filter through the API (ADR-022): settings, apply/reload, exam mode, exceptions,
+"""Category filter through the API (ADR-022): settings, variants, own lists, apply/reload, exceptions,
 lookup, statistics, catalog endpoints; plus the filter store (SafeSearch hosts, models)."""
 
 from __future__ import annotations
@@ -42,8 +42,12 @@ def _filter_file(settings: Any) -> dict[str, Any]:
         ("get", "/v1/catalog/lookup?domain=a.example"),
         ("get", f"/v1/instances/{NAME}/filter"),
         ("put", f"/v1/instances/{NAME}/filter"),
-        ("post", f"/v1/instances/{NAME}/exam"),
-        ("delete", f"/v1/instances/{NAME}/exam"),
+        ("get", "/v1/catalog/custom"),
+        ("post", "/v1/catalog/custom/categories"),
+        ("delete", "/v1/catalog/custom/categories/own_x"),
+        ("put", "/v1/catalog/custom/categories/own_x/domains"),
+        ("post", "/v1/catalog/custom/sources"),
+        ("delete", "/v1/catalog/custom/sources/own-x"),
         ("get", f"/v1/instances/{NAME}/filter/lookup?domain=a.example"),
         ("get", f"/v1/instances/{NAME}/filter/stats"),
         ("get", f"/v1/instances/{NAME}/allowlist"),
@@ -62,12 +66,7 @@ def test_unconfigured_instance_has_no_filter(
     assert view["configured"] is False and view["settings"]["categories"] == []
     assert not (Path(settings.blocklists_dir) / NAME / "filter.json").exists()
     state = client.get("/v1/status", headers=auth_headers).json()[0]
-    assert state["filter"] == {
-        "configured": False,
-        "categories": 0,
-        "exam_until": None,
-        "problem": None,
-    }
+    assert state["filter"]["configured"] is False and state["filter"]["active"] == []
 
 
 def test_set_categories_writes_and_reloads(
@@ -85,7 +84,7 @@ def test_set_categories_writes_and_reloads(
     data = _filter_file(settings)
     assert data["categories"] == ["porn", "ads"]
     assert data["fail_closed"] == ["porn"]
-    assert data["timezone"] == "Europe/Berlin" and data["exam"] is None
+    assert data["timezone"] == "Europe/Berlin" and "exam" not in data
     # the protected list is put next to the catalog for the helper
     assert (Path(settings.catalog_dir) / "protected.domains").is_file()
     # no catalog yet: the status says requests are refused
@@ -123,61 +122,129 @@ def test_stopped_instance_stores_for_the_next_start(
     assert body["applied"] is False and body["reason"] == "not_running"
 
 
-# ---------------------------------------------------------------- exam mode
-def test_exam_start_and_stop(
-    client: Any, auth_headers: Any, created: str, settings: Any, docker: Any
+# ---------------------------------------------------------------- variants, missing sources
+def test_variants_are_validated_stored_and_summarised(
+    client: Any, auth_headers: Any, created: str, settings: Any
 ) -> None:
-    _put(client, auth_headers, categories=["porn"])
+    resp = _put(client, auth_headers, categories=["ads"], variants={"ads": "pro"})
+    assert resp.status_code == 200, resp.text
+    assert _filter_file(settings)["variants"] == {"ads": "pro"}
+    assert resp.json()["settings"]["variants"] == {"ads": "pro"}
+    assert _put(client, auth_headers, categories=["ads"], variants={"ads": "x"}).status_code == 422
+    assert _put(client, auth_headers, categories=["ads"], variants={"zz": "x"}).status_code == 422
+    sched = {"ads": [{"days": ["mo"], "start": "08:00", "end": "09:00"}]}
+    _put(client, auth_headers, categories=["ads", "porn"], variants={"ads": "pro"}, schedules=sched)
+    flt = client.get("/v1/status", headers=auth_headers).json()[0]["filter"]
+    assert flt["active"] == ["ads", "porn"] and flt["variants"] == {"ads": "pro"}
+    assert flt["scheduled"] == ["ads"]
+
+
+def test_a_source_the_catalog_lacks_starts_an_update(
+    client: Any, auth_headers: Any, created: str, settings: Any, app: Any
+) -> None:
+    make_catalog(settings.catalog_dir, {"ads": ["a.example"]})
+    started: list[int] = []
+    app.state.spawn_catalog_update = lambda: started.append(1)
+    body = _put(client, auth_headers, categories=["ads"], variants={"ads": "pro"}).json()
+    assert "hagezi-pro" in body["missing_sources"] and body["catalog_update_started"]
+    assert started == [1]
+
+
+def test_exam_data_of_an_older_build_is_dropped(tmp_path: Path) -> None:
+    store = fm.FilterStore(str(tmp_path), "UTC", resolver=lambda _n: None)
+    store.lists.ensure("s-students")
+    (tmp_path / "s-students" / "filter.json").write_text(
+        json.dumps({"format": 1, "categories": ["porn"], "exam": {"until": 9e9, "allowed": []}})
+    )
+    assert store.settings("s-students").categories == ["porn"]
+    assert "exam" not in store.write("s-students", store.settings("s-students"), set())
+
+
+# ---------------------------------------------------------------- own sources and categories
+def test_own_categories_and_sources(
+    client: Any, auth_headers: Any, created: str, settings: Any, app: Any
+) -> None:
+    app.state.spawn_catalog_update = lambda: None
+    base = "/v1/catalog/custom"
     resp = client.post(
-        f"/v1/instances/{NAME}/exam",
-        json={"minutes": 45, "allowed": ["Moodle.School.LAN", "example.lan"]},
+        f"{base}/categories",
+        json={"id": "own_lessons", "label": "Unterrichtsstörer", "description": "von der IT"},
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    exam = resp.json()["exam"]
-    assert exam["active"] and exam["allowed"] == ["example.lan", "moodle.school.lan"]
-    assert 44 * 60 < exam["until"] - time.time() <= 45 * 60
-    assert _filter_file(settings)["categories"] == ["porn"]  # settings kept
-    # a later settings change keeps the running exam
-    _put(client, auth_headers, categories=["porn", "ads"])
-    assert _filter_file(settings)["exam"]["allowed"] == ["example.lan", "moodle.school.lan"]
-    state = client.get("/v1/status", headers=auth_headers).json()[0]
-    assert state["filter"]["exam_until"]
-    resp = client.delete(f"/v1/instances/{NAME}/exam", headers=auth_headers)
-    assert resp.status_code == 200 and resp.json()["exam"] is None
-    assert docker.reloaded.count(NAME) == 4
-
-
-def test_exam_refused_without_a_running_filter_image(
-    client: Any, auth_headers: Any, instance_data: dict[str, Any], settings: Any
-) -> None:
-    client.post(
-        "/v1/instances", json={**instance_data, "image": "ghcr.io/x/old:1"}, headers=auth_headers
-    )
-    resp = client.post(f"/v1/instances/{NAME}/exam", json={"minutes": 10}, headers=auth_headers)
-    assert resp.status_code == 409
-    client.post(f"/v1/instances/{NAME}/stop", headers=auth_headers)
-    resp = client.post(f"/v1/instances/{NAME}/exam", json={"minutes": 10}, headers=auth_headers)
-    assert resp.status_code == 409
-    assert not (Path(settings.blocklists_dir) / NAME / "filter.json").exists()
-
-
-@pytest.mark.parametrize(
-    "body", [{"minutes": 0}, {"minutes": 721}, {"minutes": 5, "allowed": ["bad domain"]}]
-)
-def test_exam_body_validation(
-    client: Any, auth_headers: Any, created: str, body: dict[str, Any]
-) -> None:
     assert (
-        client.post(f"/v1/instances/{NAME}/exam", json=body, headers=auth_headers).status_code
+        client.post(
+            f"{base}/categories", json={"id": "lessons", "label": "x"}, headers=auth_headers
+        ).status_code
         == 422
     )
-
-
-def test_expired_exam_is_cleared_on_the_next_write(tmp_path: Path) -> None:
-    store = fm.FilterStore(str(tmp_path), "UTC", resolver=lambda _n: None)
-    store.write("s-students", fm.FilterSettings(), set(), {"until": time.time() - 1, "allowed": []})
-    assert store.read("s-students")["exam"] is None
+    resp = client.put(
+        f"{base}/categories/own_lessons/domains",
+        json={"domains": ["Game.Example", "b.example"]},
+        headers=auth_headers,
+    )
+    assert resp.json()["domains"] == ["b.example", "game.example"]
+    assert (
+        client.put(
+            f"{base}/categories/own_lessons/domains",
+            json={"domains": ["a b"]},
+            headers=auth_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"{base}/categories/own_nope/domains", json={"domains": []}, headers=auth_headers
+        ).status_code
+        == 404
+    )
+    custom_dir = Path(settings.catalog_dir) / "custom"
+    assert (custom_dir / "own_lessons.domains").read_text() == "b.example\ngame.example\n"
+    assert json.loads((custom_dir / "categories.json").read_text()) == {
+        "own_lessons": "Unterrichtsstörer"
+    }
+    # usable like a catalog category, and explained
+    assert _put(client, auth_headers, categories=["own_lessons"]).status_code == 200
+    hit = client.get(
+        f"/v1/instances/{NAME}/filter/lookup",
+        params={"domain": "www.game.example"},
+        headers=auth_headers,
+    ).json()
+    assert hit["blocked"] and hit["category_label"] == "Unterrichtsstörer"
+    info = client.get("/v1/catalog", headers=auth_headers).json()
+    own = next(c for c in info["categories"] if c["id"] == "own_lessons")
+    assert own["own"] and own["own_entries"] == 2
+    # own sources: https only, known category, size limits
+    src = {
+        "id": "own-list",
+        "name": "Liste",
+        "url": "https://lists.example/x.txt",
+        "category": "own_lessons",
+        "license": "CC0",
+        "format": "hosts",
+        "min_entries": 5,
+    }
+    resp = client.post(f"{base}/sources", json=src, headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["format"] == "domains"
+    for bad in (
+        {"url": "http://lists.example/x"},
+        {"category": "nope"},
+        {"max_mb": 500},
+        {"id": "list"},
+        {"format": "csv"},
+    ):
+        assert (
+            client.post(f"{base}/sources", json={**src, **bad}, headers=auth_headers).status_code
+            == 422
+        ), bad
+    data = client.get(base, headers=auth_headers).json()
+    assert [s["id"] for s in data["sources"]] == ["own-list"]
+    assert data["categories"][0]["domains"] == 2
+    assert client.delete(f"{base}/sources/own-list", headers=auth_headers).status_code == 204
+    assert client.delete(f"{base}/sources/own-list", headers=auth_headers).status_code == 404
+    assert client.delete(f"{base}/categories/own_lessons", headers=auth_headers).status_code == 204
+    assert not (custom_dir / "own_lessons.domains").exists()
 
 
 # ---------------------------------------------------------------- exceptions
@@ -259,7 +326,8 @@ def test_stats(client: Any, auth_headers: Any, created: str, docker: Any) -> Non
 
 def test_catalog_endpoints(client: Any, auth_headers: Any, app: Any, settings: Any) -> None:
     info = client.get("/v1/catalog", headers=auth_headers).json()
-    assert info["available"] is False and info["profiles"]["students"]["label"] == "Schüler"
+    assert info["available"] is False
+    assert set(info["profiles"]) == {"students", "primary", "teachers", "staff", "guests"}
     assert any(g["id"] == "youth" for g in info["groups"])
     started: list[int] = []
     app.state.spawn_catalog_update = lambda: started.append(1)
@@ -270,7 +338,7 @@ def test_catalog_endpoints(client: Any, auth_headers: Any, app: Any, settings: A
     with cm.build_lock(Path(settings.catalog_cache_dir)):
         assert client.post("/v1/catalog/update", headers=auth_headers).status_code == 409
     schema = client.get("/v1/schema", headers=auth_headers).json()
-    assert "filter_settings" in schema and "exam_start" in schema
+    assert "filter_settings" in schema and "own_source" in schema
 
 
 # ---------------------------------------------------------------- store details
@@ -324,3 +392,15 @@ def test_window_model() -> None:
     ):
         with pytest.raises(ValidationError):
             fm.Window(**bad)
+
+
+def test_schedule_time_zone_is_configured_not_the_hosts(tmp_path: Path) -> None:
+    assert fm.FilterStore(str(tmp_path)).timezone == "Europe/Berlin"
+    assert fm.FilterStore(str(tmp_path), "America/New_York").timezone == "America/New_York"
+    assert fm.FilterStore(str(tmp_path), "Mars/Olympus").timezone == "Europe/Berlin"
+    store = fm.FilterStore(str(tmp_path), None, resolver=lambda _n: None)
+    assert store.write("s-students", fm.FilterSettings(), set())["timezone"] == "Europe/Berlin"
+
+
+def test_catalog_answer_names_the_time_zone(client: Any, auth_headers: Any) -> None:
+    assert client.get("/v1/catalog", headers=auth_headers).json()["timezone"] == "Europe/Berlin"

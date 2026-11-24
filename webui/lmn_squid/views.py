@@ -20,6 +20,7 @@ WebUI's own address (:func:`check_same_origin`).
 from __future__ import annotations
 
 import ipaddress
+import re
 import logging
 import time
 from functools import wraps
@@ -61,7 +62,9 @@ PREFIX = r"/api/lmn/squid"
 CONN = r"(?P<conn>[^/]+)"
 NAME = r"(?P<name>[^/]+)"
 LIST_KINDS = ("blocklist", "noauth", "allowlist")
-FILTER_KEYS = ("categories", "schedules", "safesearch")
+# own category (own_x) or own source (own-x) id as the control plane accepts it
+CUSTOM_ID_RE = re.compile(r"^own[_-][a-z0-9_-]{1,30}$")
+FILTER_KEYS = ("categories", "variants", "schedules", "safesearch")
 BULK_MAX = 200
 HOSTKEY_TTL = 900.0
 
@@ -343,6 +346,7 @@ class Handler(HttpPlugin):
                 "display_name": str(body.get("display_name") or ""),
                 "schools": [str(body.get("school"))],
                 "keytab": bool(body.get("keytab", True)),
+                "timezone": site_mod.local_timezone(),
             }
             if not sshsetup.USER_RE.match(str(payload["user"])) or not payload["password"]:
                 raise EndpointReturn(
@@ -784,37 +788,69 @@ class Handler(HttpPlugin):
         )
         return {"results": results}
 
-    @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/exam")
-    @authorize(PERM_CHANGE)
+    # ------------------------------------------- own sources and categories (per server)
+    @get(PREFIX + "/" + CONN + r"/catalog/custom")
+    @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
-    def handle_exam_start(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        data = _body(http_context)
-        allowed = data.get("allowed") or []
-        if not isinstance(allowed, list):
-            raise EndpointReturn(
-                422, {"error": "invalid", "field": "allowed", "message": "a list of domains"}
-            )
-        body = {"minutes": data.get("minutes"), "allowed": allowed}
-        self._audit(
-            "exam start",
-            conn=conn,
-            name=name,
-            minutes=body["minutes"],
-            allowed=",".join(str(d) for d in allowed),
-        )
-        return self._client(conn).request(
-            "POST", instance_path(name, "exam"), body=body, timeouts=(SHORT[0], 60.0)
-        )
+    def handle_custom_get(self, http_context: Any, conn: str = "") -> Any:
+        return self._client(conn).request("GET", "/v1/catalog/custom")
 
-    @delete(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/exam")
+    @post(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
-    def handle_exam_stop(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        self._audit("exam stop", conn=conn, name=name)
+    def handle_custom_add(self, http_context: Any, conn: str = "", kind: str = "") -> Any:
+        """An own category or source; the control plane validates every field."""
+        body = _body(http_context)
+        keys = (
+            ("id", "label", "description")
+            if kind == "categories"
+            else ("id", "name", "url", "format", "category", "license", "min_entries", "max_mb")
+        )
+        body = {k: body[k] for k in keys if k in body}
+        self._audit(f"own {kind} add", conn=conn, id=body.get("id"), url=body.get("url"))
+        return self._client(conn).request("POST", f"/v1/catalog/custom/{kind}", body=body)
+
+    @delete(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)/(?P<item>[^/]+)")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_remove(
+        self, http_context: Any, conn: str = "", kind: str = "", item: str = ""
+    ) -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        self._audit(f"own {kind} remove", conn=conn, id=item)
+        self._client(conn).request("DELETE", f"/v1/catalog/custom/{kind}/{item}")
+        return {"removed": item}
+
+    @get(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_domains_get(self, http_context: Any, conn: str = "", item: str = "") -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        return self._client(conn).request("GET", f"/v1/catalog/custom/categories/{item}/domains")
+
+    @put(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_domains_put(self, http_context: Any, conn: str = "", item: str = "") -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        domains = _body(http_context).get("domains") or []
+        if not isinstance(domains, list):
+            raise EndpointReturn(
+                422, {"error": "invalid", "field": "domains", "message": "a list of domains"}
+            )
+        self._audit("own category domains", conn=conn, id=item, count=len(domains))
         return self._client(conn).request(
-            "DELETE", instance_path(name, "exam"), timeouts=(SHORT[0], 60.0)
+            "PUT",
+            f"/v1/catalog/custom/categories/{item}/domains",
+            body={"domains": [str(d) for d in domains]},
         )
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter/lookup")

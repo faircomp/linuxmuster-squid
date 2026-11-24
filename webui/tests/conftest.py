@@ -318,6 +318,7 @@ def control_plane(tmp_path: Path, token: str) -> Iterator[dict[str, Any]]:
         catalog_dir=str(tmp_path / "catalog"),
         catalog_cache_dir=str(tmp_path / "catalog-cache"),
         catalog_config=str(tmp_path / "catalog.yml"),
+        catalog_custom=str(tmp_path / "catalog-custom.yml"),
         protected_file=str(tmp_path / "protected.domains"),
         filter_timezone="Europe/Berlin",
     )

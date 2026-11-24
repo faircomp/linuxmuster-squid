@@ -296,6 +296,7 @@ class Setup:
     display_name: str
     schools: list[str]
     keytab: bool
+    timezone: str = ""  # the school server's zone, set on the VM too (filter schedules)
 
     @property
     def short(self) -> str:
@@ -333,6 +334,9 @@ class Setup:
             display_name=str(p.get("display_name") or ""),
             schools=[str(s) for s in p.get("schools") or []],
             keytab=bool(p.get("keytab", True)),
+            timezone=str(p.get("timezone") or "")
+            if TZ_RE.match(str(p.get("timezone") or ""))
+            else "",
         )
 
 
@@ -400,10 +404,22 @@ def preflight_findings(facts: dict[str, str], now: float) -> tuple[list[str], li
     return errors, warnings
 
 
-def time_script(serverip: str) -> str:
+TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$")
+
+
+def time_script(serverip: str, timezone: str = "") -> str:
+    """NTP from the school server, and its time zone (idempotent; only a valid zone name)."""
     ip = shlex.quote(serverip)
+    tz = ""
+    if TZ_RE.match(timezone):
+        zone = shlex.quote(timezone)
+        tz = (
+            f"if [ -e /usr/share/zoneinfo/{zone} ] && "
+            f'[ "$(timedatectl show -p Timezone --value)" != {zone} ]; then '
+            f"timedatectl set-timezone {zone}; fi; "
+        )
     return (
-        "set -e; if systemctl is-active -q chrony; then "
+        "set -e; " + tz + "if systemctl is-active -q chrony; then "
         "mkdir -p /etc/chrony/sources.d; "
         f"printf 'server %s iburst\\n' {ip} > /etc/chrony/sources.d/linuxmuster-squid.sources; "
         "chronyc reload sources >/dev/null; "
@@ -414,6 +430,7 @@ def time_script(serverip: str) -> str:
         "for i in $(seq 1 20); do "
         '[ "$(timedatectl show -p NTPSynchronized --value)" = yes ] && break; sleep 1; done; '
         f"echo server={ip}; "
+        'echo "timezone=$(timedatectl show -p Timezone --value)"; '
         'echo "synced=$(timedatectl show -p NTPSynchronized --value)"; '
         "if systemctl is-active -q chrony; then "
         "echo \"offset=$(chronyc tracking | awk -F': ' '/^System time/ {print $2}')\"; "
@@ -429,6 +446,8 @@ def time_summary(out: str) -> tuple[str, str]:
     text = f"NTP-Server {facts.get('server', '?')}, synchronisiert: {'ja' if synced else 'nein'}"
     if facts.get("offset", "").strip():
         text += f", Abweichung {facts['offset'].strip()}"
+    if facts.get("timezone", "").strip():
+        text += f", Zeitzone {facts['timezone'].strip()}"
     if not synced:
         text += " (noch nicht; Kerberos verträgt höchstens 5 Minuten Abweichung)"
     return ("ok" if synced else "warning"), text
@@ -641,7 +660,10 @@ def run_setup(
 
         current = "time"
         rep.set(current, "running")
-        rep.set(current, *time_summary(remote.must(current, time_script(s.serverip), timeout=90.0)))
+        rep.set(
+            current,
+            *time_summary(remote.must(current, time_script(s.serverip, s.timezone), timeout=90.0)),
+        )
 
         for current, script in (
             ("dns", dns_script(s.serverip, s.domain, s.server_fqdn)),
@@ -809,7 +831,7 @@ def preflight_control_plane(cp: ControlPlaneClient) -> list[dict[str, Any]]:
         names = keytab_mod.secret_names(instances)
         cp.request("GET", f"/v1/secrets/{names[0]}")
     except ControlPlaneError as exc:
-        if exc.kind == "http" and exc.status == 404:
+        if exc.status == 404:
             raise StepFailed(
                 "keytab",
                 "Control Plane zu alt: der Proxy kennt den Keytab-Empfang (PUT /v1/secrets) "

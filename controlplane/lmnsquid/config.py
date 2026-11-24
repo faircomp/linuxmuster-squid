@@ -31,9 +31,12 @@ class Settings(BaseSettings):
     catalog_dir: str = "/var/lib/linuxmuster-squid/catalog"
     catalog_cache_dir: str = "/var/lib/linuxmuster-squid/catalog-cache"
     catalog_config: str = "/etc/linuxmuster-squid/catalog.yml"
+    catalog_custom: str = "/etc/linuxmuster-squid/catalog-custom.yml"  # API-managed own sources
     protected_file: str = "/etc/linuxmuster-squid/protected.domains"
     catalog_url: str | None = None  # a finished catalog from an internal mirror instead
-    filter_timezone: str | None = None  # schedules; None = the host's /etc/timezone
+    # Time zone of the filter's schedules: school time, not the proxy host's clock zone (a VM
+    # from a cloud image runs in UTC). Also the zone the WebUI shows server times in.
+    filter_timezone: str = "Europe/Berlin"
     docker_host: str | None = None
     bind_host: str = "127.0.0.1"
     bind_port: int = 8080

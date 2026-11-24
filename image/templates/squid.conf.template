@@ -62,9 +62,9 @@ acl blocked_domains dstdomain "/run/lmnsquid/lists/blocked.domains"
 # whoever owns the address and must never put an IP on this list.
 acl noauth_domains dstdomain -n "/run/lmnsquid/lists/noauth.domains"
 
-# --- Category filter, exceptions, exam mode (ADR-022) ---
+# --- Category filter and exceptions (ADR-022) ---
 # allowed.domains = the instance's exceptions: they beat its own blocklist (empty = no change).
-# The helper decides exam mode, exceptions, the protected list and the catalog categories from
+# The helper decides exceptions, the protected list, the catalog categories and own lists from
 # /etc/squid/lists/filter.json and /etc/squid/catalog (both read-only mounts); without a
 # filter.json it answers ERR (no match) for everything. OK = block, with the category as a
 # transaction annotation (note) for the block page and the statistics log.
@@ -120,11 +120,11 @@ http_access deny CONNECT connect_ip6_literal
 http_access allow localhost manager        # cache manager from localhost (manual debug; healthcheck uses a 407 probe)
 http_access deny manager
 http_access deny noauth_domains blocked_domains !allowed_domains   # listed AND blocked: the blocklist wins -> 403
-http_access deny noauth_domains filter_blocked    # categories and exam mode apply here too (ADR-022)
+http_access deny noauth_domains filter_blocked    # categories apply here too (ADR-022)
 http_access allow noauth_domains school_net       # listed + school subnet -> no proxy auth (ADR-016)
 http_access deny !authenticated            # no ticket -> 407 (Negotiate challenge)
 http_access deny blocked_domains !allowed_domains   # blocked domain -> 403 (also for teachers), unless an exception
-http_access deny filter_blocked            # category / exam mode -> 403 with the block page (ADR-022)
+http_access deny filter_blocked            # category -> 403 with the block page (ADR-022)
 http_access allow authenticated role_group ${INTERNET_ACL_REF} school_net   # in role (+internet) group + subnet -> 200
 http_access deny all                       # authenticated, but not in group -> 403
 
