@@ -13,7 +13,11 @@ if getent group docker >/dev/null 2>&1; then
 fi
 
 mkdir -p /etc/linuxmuster-squid/secrets /etc/linuxmuster-squid/blocklists \
-         /var/lib/linuxmuster-squid/instances
+         /var/lib/linuxmuster-squid/instances \
+         /var/lib/linuxmuster-squid/catalog /var/lib/linuxmuster-squid/catalog-cache
+# The catalog directory is mounted read-only into every container, where squid's helper reads
+# it as user proxy (ADR-022).
+chmod 755 /var/lib/linuxmuster-squid /var/lib/linuxmuster-squid/catalog
 
 # Config with a random API token (only if it does not exist yet)
 CFG=/etc/linuxmuster-squid/config.yml
@@ -164,8 +168,21 @@ else
     deb-systemd-helper update-state "$UNIT" >/dev/null || true
 fi
 
+# The nightly catalog timer (ADR-022), by the same rules: enabled on a new installation, the
+# admin's decision kept afterwards. It downloads nothing while no instance uses categories.
+TIMER=linuxmuster-squid-catalog.timer
+deb-systemd-helper unmask "$TIMER" >/dev/null || true
+if deb-systemd-helper --quiet was-enabled "$TIMER"; then
+    deb-systemd-helper enable "$TIMER" >/dev/null || true
+else
+    deb-systemd-helper update-state "$TIMER" >/dev/null || true
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
+    if [ "$(systemctl is-enabled "$TIMER" 2>/dev/null)" = enabled ]; then
+        deb-systemd-invoke start "$TIMER" || true
+    fi
     # Enabled: restart on an upgrade (loads the new code, starts a stopped service), start on
     # a new installation. Disabled or masked: only try-restart, so a service that still runs
     # gets the new code and a stopped one stays stopped (restart would do the same for a

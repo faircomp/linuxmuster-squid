@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=linuxmuster-squid: nightly update of the filter's category catalog
+
+[Timer]
+# Night, spread over two hours so schools do not all hit the list servers at once (UT1 is
+# rate-limited); a missed run (host off) is caught up after boot.
+OnCalendar=*-*-* 01:30
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
