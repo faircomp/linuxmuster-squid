@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Category catalog of the filter (ADR-022): the school categories offered, the list sources they
+# are built from and the two profiles. The package ships no list content, only this description;
+# `lmnsquid catalog update` downloads the sources on the proxy host. An admin extends or overrides
+# it in /etc/linuxmuster-squid/catalog.yml (same keys; sources with the same id replace these,
+# `disable_sources: [id, ...]` drops some). Basis: work/linuxmuster-squid/recherche-filterlisten.md
+# (2026-11-24), section 2.1.
+#
+# Category ids are stable (they are stored per instance in filter.json); bits are given at build
+# time. fail_closed: requests are refused while the catalog is missing or broken and such a
+# category is active (youth protection, decision 7 of the task).
+
+groups:
+  - {id: youth, label: "Jugendschutz"}
+  - {id: security, label: "Sicherheit"}
+  - {id: bypass, label: "Umgehung"}
+  - {id: ads, label: "Werbung und Tracking"}
+  - {id: telemetry, label: "Telemetrie (je Hersteller)"}
+  - {id: distraction, label: "Ablenkung"}
+  - {id: misc, label: "Weitere"}
+
+categories:
+  - {id: porn, group: youth, label: "Pornografie", fail_closed: true}
+  - {id: gambling, group: youth, label: "Glücksspiel", fail_closed: true}
+  - {id: violence, group: youth, label: "Gewalt, Hass und Extremismus", fail_closed: true}
+  - {id: drugs, group: youth, label: "Drogen", fail_closed: true}
+  - {id: dating, group: youth, label: "Dating", fail_closed: true}
+  - {id: security, group: security, label: "Malware und Phishing"}
+  - {id: vpn_proxy, group: bypass, label: "VPN, Proxys und Anonymisierer"}
+  - {id: doh, group: bypass, label: "DNS-over-HTTPS-Resolver"}
+  - {id: nosafesearch, group: bypass, label: "Suchmaschinen ohne SafeSearch"}
+  - {id: ads, group: ads, label: "Werbung und Tracking"}
+  - {id: telemetry_microsoft, group: telemetry, label: "Telemetrie Microsoft (Windows, Office)"}
+  - {id: telemetry_apple, group: telemetry, label: "Telemetrie Apple"}
+  - {id: telemetry_amazon, group: telemetry, label: "Telemetrie Amazon"}
+  - {id: telemetry_samsung, group: telemetry, label: "Telemetrie Samsung"}
+  - {id: telemetry_huawei, group: telemetry, label: "Telemetrie Huawei"}
+  - {id: telemetry_xiaomi, group: telemetry, label: "Telemetrie Xiaomi"}
+  - {id: telemetry_tiktok, group: telemetry, label: "Telemetrie TikTok"}
+  - {id: social, group: distraction, label: "Soziale Netzwerke"}
+  - {id: games, group: distraction, label: "Spiele"}
+  - {id: chat, group: distraction, label: "Chat und Messenger"}
+  - {id: streaming, group: distraction, label: "Streaming und Video"}
+  - {id: warez, group: misc, label: "Downloads, Warez und Filehoster"}
+  - {id: ai, group: misc, label: "KI-Dienste"}
+  - {id: cheating, group: misc, label: "Prüfungsbetrug"}
+
+# format: ut1-tar (UT1 archive, `map` from UT1 category to school category) | domains (one name
+# per line; also accepts hosts lines, `*.name`, `||name^` and leading dots) | adblock | rpz.
+# Every entry means the domain and all its subdomains. min_entries: a download with fewer
+# entries is refused (the previous catalog stays).
+hagezi: &hagezi
+  name: "HaGeZi DNS Blocklists"
+  license: "GPL-3.0"
+  homepage: "https://github.com/hagezi/dns-blocklists"
+  format: domains
+
+sources:
+  - id: ut1
+    name: "UT1 Université Toulouse Capitole"
+    license: "CC BY-SA 4.0"
+    homepage: "https://dsi.ut-capitole.fr/blacklists/"
+    url: "https://dsi.ut-capitole.fr/blacklists/download/blacklists.tar.gz"
+    format: ut1-tar
+    min_entries: 1000000
+    map:
+      adult: porn
+      lingerie: porn
+      gambling: gambling
+      agressif: violence
+      sect: violence
+      dangerous_material: violence
+      drogue: drugs
+      dating: dating
+      malware: security
+      phishing: security
+      cryptojacking: security
+      stalkerware: security
+      ddos: security
+      vpn: vpn_proxy
+      redirector: vpn_proxy
+      residential-proxies: vpn_proxy
+      doh: doh
+      social_networks: social
+      games: games
+      chat: chat
+      audio-video: streaming
+      warez: warez
+      filehosting: warez
+      download: warez
+      ai: ai
+      tricheur: cheating
+  - {<<: *hagezi, id: hagezi-nsfw, category: porn, min_entries: 10000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-gambling, category: gambling, min_entries: 10000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.medium-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-tif, category: security, min_entries: 50000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-bypass, category: vpn_proxy, min_entries: 1000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-doh, category: doh, min_entries: 500,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-nosafesearch, category: nosafesearch, min_entries: 20,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nosafesearch-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-light, category: ads, min_entries: 10000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-microsoft, category: telemetry_microsoft, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.winoffice-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-apple, category: telemetry_apple, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.apple-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-amazon, category: telemetry_amazon, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.amazon-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-samsung, category: telemetry_samsung, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.samsung-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-huawei, category: telemetry_huawei, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.huawei-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-xiaomi, category: telemetry_xiaomi, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.xiaomi-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-native-tiktok, category: telemetry_tiktok, min_entries: 10,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.tiktok-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-social, category: social, min_entries: 500,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social-onlydomains.txt"}
+  - {<<: *hagezi, id: hagezi-antipiracy, category: warez, min_entries: 1000,
+     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/anti.piracy-onlydomains.txt"}
+  # Host names of AI services UT1 `ai` does not name (paths such as deepl.com/write cannot be
+  # filtered without decrypting); maintained in the package.
+  - id: lmn-ai
+    name: "linuxmuster-squid (Ergänzung KI-Dienste)"
+    license: "GPL-3.0-or-later"
+    homepage: "https://github.com/faircomp/linuxmuster-squid"
+    path: "ai-extra.domains"
+    format: domains
+    category: ai
+    min_entries: 1
+
+# Proposed when an instance is set up ("Vorlage anwenden"); never applied automatically to an
+# existing instance (an upgrade changes nothing).
+profiles:
+  students:
+    label: "Schüler"
+    categories: [porn, gambling, violence, drugs, dating, security, vpn_proxy, doh, nosafesearch]
+    safesearch: {google: true, youtube: strict, bing: true, duckduckgo: true}
+  teachers:
+    label: "Lehrkräfte"
+    categories: [security, vpn_proxy, doh]
+    safesearch: {google: false, youtube: "off", bing: false, duckduckgo: false}

@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     instances_dir: str = "/etc/linuxmuster-squid/instances"
     secrets_dir: str = "/etc/linuxmuster-squid/secrets"
     blocklists_dir: str = "/etc/linuxmuster-squid/blocklists"  # <name>/blocked.domains per instance
+    # Category filter (ADR-022): the catalog (mounted read-only into every container), the
+    # downloads and build state (never mounted), the admin's additions.
+    catalog_dir: str = "/var/lib/linuxmuster-squid/catalog"
+    catalog_cache_dir: str = "/var/lib/linuxmuster-squid/catalog-cache"
+    catalog_config: str = "/etc/linuxmuster-squid/catalog.yml"
+    protected_file: str = "/etc/linuxmuster-squid/protected.domains"
+    catalog_url: str | None = None  # a finished catalog from an internal mirror instead
+    filter_timezone: str | None = None  # schedules; None = the host's /etc/timezone
     docker_host: str | None = None
     bind_host: str = "127.0.0.1"
     bind_port: int = 8080
