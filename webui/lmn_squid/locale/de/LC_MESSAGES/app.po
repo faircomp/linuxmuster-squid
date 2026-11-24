@@ -699,3 +699,6 @@ msgstr "Der Proxy-Server lehnt die Adresse dieses Servers ab (tls_allowed_client
 
 msgid "Without this the keytab also keeps the previous key, so tickets the clients already hold keep working until they expire."
 msgstr "Ohne diese Option enthält die Keytab auch den bisherigen Schlüssel, damit Tickets, die die Clients schon haben, bis zu ihrem Ablauf weiter funktionieren."
+
+msgid "Optional: the keytab, new instances and disabling the service account use it."
+msgstr "Optional: Keytab, neue Instanzen und das Deaktivieren des Dienstkontos verwenden ihn."

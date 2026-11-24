@@ -145,7 +145,7 @@ def test_hand_broken_file_is_reported_not_crashing(webui: WebUI, tmp_path: Path)
     path.parent.mkdir(parents=True)
     path.write_text("connections: {}\n")
     status, body = webui.call("GET", "/api/lmn/squid/connections")
-    assert (status, body["error"]) == (500, "config")
+    assert (status, body["error"]) == (409, "config")
     assert "'connections' muss eine Liste sein" in body["message"] and str(path) in body["message"]
 
 
@@ -193,7 +193,7 @@ def test_yaml_syntax_error_names_file_and_line(webui: WebUI, tmp_path: Path) -> 
         ("DELETE", "/api/lmn/squid/connections/a", None),
     ):
         status, answer = webui.call(method, url, body)
-        assert (status, answer["error"]) == (500, "config"), (method, answer)
+        assert (status, answer["error"]) == (409, "config"), (method, answer)
         assert (
             "kein gültiges YAML in Zeile" in answer["message"]
             and "Traceback" not in answer["message"]
@@ -244,7 +244,7 @@ def test_format_version_and_migration_hook(webui: WebUI, tmp_path: Path) -> None
     data["version"] = connections.FORMAT_VERSION + 1
     path.write_text(yaml.safe_dump(data))
     status, body = webui.call("GET", "/api/lmn/squid/connections")
-    assert status == 500 and "neueren Plugin" in body["message"]
+    assert status == 409 and "neueren Plugin" in body["message"]
 
 
 def test_migrate_runs_on_every_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,3 +281,24 @@ def test_set_fields_keeps_a_concurrent_edit(tmp_path: Path) -> None:
         "",
     )
     assert store.set_fields("nope", fqdn="x.lmn.lan") is None
+
+
+# --------------------------------------- lab 2026-11-24, B1: an edit keeps what it does not name
+def test_update_keeps_fields_the_form_does_not_send(webui: WebUI, tmp_path: Path) -> None:
+    data = conn(fqdn="proxy.lmn.lan")
+    assert webui.call("POST", "/api/lmn/squid/connections", data)[0] == 200
+    # the edit dialog of the 7.3.11 pre-releases sent no fqdn
+    edit = {k: v for k, v in conn(token="", display_name="Neu").items() if k != "fqdn"}
+    status, body = webui.call("PUT", "/api/lmn/squid/connections/schule-a", edit)
+    assert status == 200 and body["fqdn"] == "proxy.lmn.lan" and body["display_name"] == "Neu"
+    # every field works the same way: only display_name sent, the rest stays
+    status, body = webui.call("PUT", "/api/lmn/squid/connections/schule-a", {"display_name": "X"})
+    assert status == 200
+    assert (body["url"], body["fingerprint"], body["schools"], body["fqdn"], body["token_set"]) == (
+        "https://10.0.0.5:8443", "ab" * 31 + "cd", ["default-school", "one"], "proxy.lmn.lan", True,
+    )  # fmt: skip
+    # sent explicitly empty, a field is cleared
+    status, body = webui.call(
+        "PUT", "/api/lmn/squid/connections/schule-a", {"fqdn": "", "schools": []}
+    )
+    assert status == 200 and body["fqdn"] == "" and body["schools"] == []

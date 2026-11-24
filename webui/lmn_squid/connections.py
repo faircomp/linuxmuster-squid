@@ -151,6 +151,12 @@ def validate(data: dict[str, Any], existing: Connection | None = None) -> Connec
     """
     if not isinstance(data, dict):
         raise ConnectionConfigError("", "connection must be an object")
+    if existing is not None:
+        # An update changes only the fields it names: one the form does not send (fqdn, set
+        # by the setup) keeps its stored value instead of being cleared. The token has its
+        # own rule below (empty = keep, only for the same address and pin).
+        stored = existing.stored()
+        data = {**{k: v for k, v in stored.items() if k != "token"}, **data}
     name = existing.name if existing else str(data.get("name") or "")
     if not NAME_RE.match(name) or name in RESERVED_NAMES:
         raise ConnectionConfigError(

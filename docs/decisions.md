@@ -396,7 +396,10 @@ privileged (adminCount, membership in an admin/operator group); otherwise the jo
 no foreign or privileged account's key ends up in a container. **Remove:** deleting a
 connection can disable the account (optional, default off, again only the plugin's account);
 accounts and SPNs are never deleted automatically and survive `apt-get purge` of the plugin.
-**Why:** the key leaves the DC only over the TLS connection whose
+`samba-tool user setpassword` enables a disabled account as a side effect (Samba's
+`samdb.setpassword` calls `enable_account`, python3-samba 4.19): a keytab job or a re-setup on a
+disabled plugin account therefore re-enables it and says so in its output ("war deaktiviert und
+wurde wieder aktiviert"); the admin started it on purpose. **Why:** the key leaves the DC only over the TLS connection whose
 certificate the admin pinned, never via a workstation, a shell history or an SSH copy; the
 token holder could already replace the whole host, so a write-only secret path adds no power.
 **Price:** the WebUI process creates AD accounts and SPNs; that is the global administrator's
@@ -446,7 +449,11 @@ held; dpkg keeps changed conffiles (`--force-confdef --force-confold`); a workin
 (docker-ce or docker.io) is left alone and apt never removes packages (`--no-remove`); the .deb
 is copied into a root-only directory and checked and installed from there; cloud-init keeps the
 host name (`preserve_hostname`); the preflight refuses an address that is not on the target;
-the `tls` step checks the listener itself and shows the journal on failure; every SSH channel
+the `tls` step checks the listener itself and shows the journal on failure; a
+`linuxmuster-squid` on the VM newer than the bundled one stops the `package` step before
+apt with a German sentence (no downgrade); the status files of the detached steps are root-only
+(0700/0600) and, like the staged .deb, removed after every job, successful or failed, unless a
+step of it still works; a dropped SSH session is reported in German with "start again"; every SSH channel
 has a read timeout, the transport a keepalive, SFTP a timeout; the script's stdin is
 `/dev/null`, so a password sudo did not read cannot reach a command. The pre-release version of
 the API (`7.3.11rc1`) is compared with the package's (`7.3.11~rc1`) by the rule of

@@ -51,8 +51,8 @@ CONNECT_TIMEOUT = 15.0
 KEEPALIVE = 15
 SFTP_TIMEOUT = 120.0
 EXIT_STATUS_WAIT = 30.0
-# Remote state of the detached steps: rc and log readable without sudo (no secrets in
-# them); the staged .deb in a root-only directory (the SSH user cannot swap it).
+# Remote state of the detached steps (rc and log) and the staged .deb: root-only directories
+# (0700, files 0600), removed after every job, successful or not.
 STATUS_DIR = "/run/lmn-squid-setup.status"
 STAGE_DIR = "/run/lmn-squid-setup"
 POLL = 5.0
@@ -226,7 +226,7 @@ class Remote:
         log, rc = f"{STATUS_DIR}/{step}.log", f"{STATUS_DIR}/{step}.rc"
         deadline = clock() + timeout
         active = f"systemctl is-active {unit} || true"
-        while self.must(step, active, root=False, timeout=30.0).strip() in (
+        while self.must(step, active, timeout=30.0).strip() in (
             "active",
             "activating",
             "deactivating",
@@ -235,10 +235,13 @@ class Remote:
             if clock() > deadline:
                 raise StepFailed(step, f"{unit} eines früheren Laufs arbeitet noch")
             sleep(POLL)
-        inner = f"exec >{log} 2>&1 </dev/null; ( {script} ); echo $? > {rc}.tmp; mv {rc}.tmp {rc}"
+        inner = (
+            f"umask 077; exec >{log} 2>&1 </dev/null; ( {script} ); "
+            f"echo $? > {rc}.tmp; mv {rc}.tmp {rc}"
+        )
         self.must(
             step,
-            f"set -e; install -d -m 0755 -o root -g root {STATUS_DIR}; "
+            f"set -e; install -d -m 0700 -o root -g root {STATUS_DIR}; "
             f"systemctl reset-failed {unit} >/dev/null 2>&1 || true; rm -f {log} {rc} {rc}.tmp; "
             f"systemd-run --unit={unit} --collect --quiet "
             f"--description='linuxmuster-squid setup: {step}' /bin/sh -c {shlex.quote(inner)}",
@@ -249,12 +252,12 @@ class Remote:
             f'echo "state=$(systemctl is-active {unit})"'
         )
         while True:
-            facts = parse_preflight(self.must(step, poll, root=False, timeout=30.0))
+            facts = parse_preflight(self.must(step, poll, timeout=30.0))
             if "rc" in facts:
                 break
             if facts.get("state", "").strip() not in ("active", "activating", "reloading"):
                 # ended without writing its rc: killed (reboot, OOM, systemctl stop)
-                facts = parse_preflight(self.must(step, poll, root=False, timeout=30.0))
+                facts = parse_preflight(self.must(step, poll, timeout=30.0))
                 if "rc" in facts:
                     break
                 raise StepFailed(step, f"{unit} endete ohne Ergebnis (abgebrochen?)")
@@ -265,7 +268,8 @@ class Remote:
                     "weiter, die Einrichtung später erneut starten (sie wartet darauf)",
                 )
             sleep(POLL)
-        _, out = self.run(f"tail -c 3500 {log}", root=False, timeout=30.0)
+        _, out = self.run(f"tail -c 6000 {log}", timeout=30.0)
+        out = clean_output(out)[-3500:]
         code = facts["rc"].strip()
         if code != "0":
             raise StepFailed(step, f"Exit {code}\n{out}")
@@ -465,7 +469,36 @@ def hosts_script(ip: str, fqdn: str, short: str) -> str:
 
 APT = (
     "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 "
-    "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -q"
+    "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
+    "-o Dpkg::Progress-Fancy=0 -o APT::Color=0 -q"
+)
+
+# dpkg's own progress ("(Reading database ... 5%") is written with carriage returns and
+# not silenced by apt's -q: dropped from what the WebUI shows.
+_PROGRESS = re.compile(r"^\(Reading database \.\.\. *\d+%\s*$")
+
+
+def clean_output(text: str) -> str:
+    lines = []
+    for line in text.replace("\r", "\n").splitlines():
+        if _PROGRESS.match(line.strip()) or not line.strip():
+            continue
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def ssh_lost(exc: BaseException) -> bool:
+    """A dropped SSH session (paramiko's SSHException/EOFError, a socket error)."""
+    return isinstance(exc, (EOFError, OSError)) or type(exc).__name__ in (
+        "SSHException",
+        "ChannelException",
+        "NoValidConnectionsError",
+    )
+
+
+SSH_LOST = (
+    "Die SSH-Verbindung zur VM ist abgerissen ({error}). Ein laufender Paketvorgang läuft auf "
+    "der VM zu Ende. Setup erneut starten, alle Schritte sind wiederholbar."
 )
 
 # cloud-init may still install packages or rewrite /etc/hosts and the host name right after
@@ -522,6 +555,15 @@ def package_script(remote_deb: str, sha: str) -> str:
         + APT
         + f" install -y --no-remove {shlex.quote(staged)}"
     )
+
+
+# After every job: the status and staging directories go, unless a detached step of it still
+# works (a step that timed out keeps running; it needs its files).
+CLEANUP = (
+    "if systemctl list-units --no-legend --state=active,activating 'lmn-squid-setup-*' "
+    f"| grep -q .; then echo 'Paketvorgang läuft noch, {STAGE_DIR} bleibt'; "
+    f"else rm -rf {STAGE_DIR} {STATUS_DIR}; fi"
+)
 
 
 def tls_script(ip: str, serverip: str) -> str:
@@ -612,6 +654,24 @@ def run_setup(
         current = "package"
         rep.set(current, "running")
         deb, version, sha = packaged_deb(package_dir)
+        found = parse_preflight(
+            remote.must(
+                current,
+                "v=$(dpkg-query -W -f='${Version}' linuxmuster-squid 2>/dev/null || true); "
+                'echo "installed=$v"; if [ -n "$v" ] && '
+                f'dpkg --compare-versions "$v" gt {shlex.quote(version)}; '
+                "then echo newer=yes; else echo newer=no; fi",
+                root=False,
+            )
+        )
+        if found.get("newer") == "yes":
+            raise StepFailed(
+                current,
+                f"Auf dem Proxy ist linuxmuster-squid {found.get('installed')} installiert, "
+                f"neuer als {version} aus diesem Plugin. Das Setup stuft nicht herunter: zuerst "
+                "linuxmuster-squid-webui auf dem Schulserver auf diese Version (oder neuer) "
+                "aktualisieren. Auf dem Proxy wurde nichts geändert.",
+            )
         remote_tmp = remote.must(
             current, "mktemp -d /tmp/lmn-squid-setup.XXXXXXXX", root=False
         ).strip()
@@ -619,7 +679,18 @@ def run_setup(
             raise StepFailed(current, f"unerwartetes Temp-Verzeichnis {remote_tmp!r}")
         remote_deb = f"{remote_tmp}/{deb.name}"
         remote.put(str(deb), remote_deb)
-        out = remote.detached(current, package_script(remote_deb, sha), timeout=1800.0, sleep=sleep)
+        try:
+            out = remote.detached(
+                current, package_script(remote_deb, sha), timeout=1800.0, sleep=sleep
+            )
+        except StepFailed as exc:
+            if "DOWNGRADED" in exc.detail or "were downgraded" in exc.detail:
+                raise StepFailed(
+                    current,
+                    "apt wollte linuxmuster-squid herunterstufen und hat abgebrochen; nichts "
+                    f"entfernt.\n{exc.detail}",
+                ) from None
+            raise
         installed = remote.must(
             current, "dpkg-query -W -f='${Version}' linuxmuster-squid", root=False
         ).strip()
@@ -683,7 +754,7 @@ def run_setup(
         rep.set(current, "running")
         remote.must(current, f"rm -rf {shlex.quote(remote_tmp)}", root=False)
         remote_tmp = ""
-        remote.must(current, f"rm -rf {STAGE_DIR} {STATUS_DIR}")
+        remote.must(current, CLEANUP)
         # drop any cached sudo credential; nothing was installed for SSH access
         remote.run("sudo -K", root=False)
         rep.set(
@@ -693,18 +764,27 @@ def run_setup(
         )
         rep.finish()
     except StepFailed as exc:
-        rep.set(exc.step or current, "failed", exc.detail)
-        rep.finish(f"Schritt „{exc.step or current}“ fehlgeschlagen")
-    except Exception as exc:  # noqa: BLE001 - every failure ends the job with its step
-        rep.set(current, "failed", f"{type(exc).__name__}: {getattr(exc, 'message', exc)}")
+        current = exc.step or current
+        rep.set(current, "failed", exc.detail)
         rep.finish(f"Schritt „{current}“ fehlgeschlagen")
+    except Exception as exc:  # noqa: BLE001 - every failure ends the job with its step
+        error = f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"
+        if ssh_lost(exc):
+            rep.set(current, "failed", SSH_LOST.format(error=error))
+            rep.finish(f"Schritt „{current}“ fehlgeschlagen: SSH-Verbindung abgerissen")
+        else:
+            rep.set(current, "failed", error)
+            rep.finish(f"Schritt „{current}“ fehlgeschlagen")
     finally:
         if client is not None:
+            # best effort after a failure (the session may be gone): the temp upload, the
+            # staged copy and the step status do not stay on the VM
+            cleanup = [(CLEANUP, True)] if current not in ("ssh", "preflight", "cleanup") else []
             if remote_tmp:
+                cleanup.insert(0, (f"rm -rf {shlex.quote(remote_tmp)}", False))
+            for script, root in cleanup:
                 try:
-                    Remote(client, s.user, s.sudo_password).run(
-                        f"rm -rf {shlex.quote(remote_tmp)}", root=False
-                    )
+                    Remote(client, s.user, s.sudo_password).run(script, root=root, timeout=30.0)
                 except Exception:  # noqa: BLE001 - best effort cleanup after a failure
                     pass
             client.close()
@@ -722,6 +802,9 @@ def provision_and_deliver(
     host's instances use, then each instance restarted and waited for until healthy."""
     account = keytab_mod.account_name(fqdn)
     try:
+        # setpassword enables the account as a side effect (Samba's samdb.setpassword calls
+        # enable_account): the admin started this on purpose, so it is done, but said.
+        was_disabled = keytab_mod.is_disabled(keytab_mod.account_attrs(account, run))
         state = keytab_mod.ensure_account(account, run)
         rotate = "" if state == "angelegt" else ("drop" if drop_old else "keep")
         data, _log = keytab_mod.export(fqdn, account, run, rotate=rotate)
@@ -738,6 +821,8 @@ def provision_and_deliver(
         "drop": "neuer Schlüssel, der vorige ist ungültig",
     }[rotate]
     text = f"Dienstkonto {account} ({state}; {key}), Keytab als {', '.join(names)} übertragen"
+    if was_disabled and rotate:
+        text = f"Dienstkonto {account} war deaktiviert und wurde wieder aktiviert. " + text
     if instances:
         text += (
             f", {len(instances) - len(failed)}/{len(instances)} Instanzen neu gestartet und gesund"

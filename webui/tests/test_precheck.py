@@ -203,6 +203,16 @@ def test_known_connection_is_refused() -> None:
     assert "connection" in errors(res)
 
 
+def test_setting_up_the_same_connection_again() -> None:
+    """Lab 2026-11-24, point 1: a re-setup of the same host under the same name is said so."""
+    for same in (("proxy", "10.0.0.5", ""), ("proxy", "proxy.lmn.lan", "proxy.lmn.lan")):
+        res = run(FakeEnv(), same_name=same)
+        check = next(c for c in res.checks if c.id == "connection")
+        assert check.status == "ok" and "besteht schon" in check.message, same
+    res = run(FakeEnv(), same_name=("proxy", "10.0.0.9", "other.lmn.lan"))
+    assert "anderen Namen" in errors(res)["connection"]
+
+
 def test_unreadable_devices_csv() -> None:
     class Broken(FakeEnv):
         def devices_text(self, school: str) -> str:

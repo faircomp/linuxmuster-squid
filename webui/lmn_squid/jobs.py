@@ -52,7 +52,11 @@ KEEP_SECONDS = 24 * 3600
 JOB_TIMEOUT = 90 * 60
 # A job not yet holding its locks this long after its start has lost its runner.
 START_GRACE = 120
-ABORTED = "Auftrag abgebrochen: der Prozess lebt nicht mehr (WebUI neu gestartet, Neustart?)"
+ABORTED = (
+    "Auftrag abgebrochen: sein Prozess lebt nicht mehr (beendet, z. B. mit systemctl kill, "
+    "Speichermangel oder Neustart des Schulservers). Erneut starten: alle Schritte sind "
+    "wiederholbar."
+)
 BUSY = "Für dieses Ziel läuft schon ein Auftrag."
 
 

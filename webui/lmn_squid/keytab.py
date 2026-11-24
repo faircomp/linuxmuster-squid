@@ -146,6 +146,19 @@ def account_attrs(account: str, run: Runner = run_cmd) -> dict[str, list[str]] |
     return parse_ldif(res.stdout)
 
 
+UF_ACCOUNTDISABLE = 0x2
+
+
+def is_disabled(attrs: dict[str, list[str]] | None) -> bool:
+    """Whether the account (``account_attrs``) is disabled (userAccountControl bit 0x2)."""
+    for value in (attrs or {}).get("useraccountcontrol", []):
+        try:
+            return bool(int(value) & UF_ACCOUNTDISABLE)
+        except ValueError:
+            return False
+    return False
+
+
 def ensure_account(account: str, run: Runner = run_cmd) -> str:
     """Create the service account if absent (random password nobody knows), no expiry.
 

@@ -183,11 +183,11 @@ def test_detached_step_waits_for_its_unit_and_reports_its_output() -> None:
     host.unit_out["docker"] = "Docker vorhanden"
     sleeps: list[float] = []
     out = remote(host).detached("docker", "true", timeout=600, sleep=sleeps.append)
-    assert out == "Docker vorhanden" and host.units == ["docker"] and len(sleeps) == 3
+    assert out == "Docker vorhanden\n" and host.units == ["docker"] and len(sleeps) == 3
     start = next(c for c, _ in host.log if "systemd-run --unit=lmn-squid-setup-docker" in c)
     assert start.startswith("sudo -S -k -p '' -- ")
     polls = [c for c, _ in host.log if "rc=$(cat" in c]
-    assert polls and all(not c.startswith("sudo") for c in polls)  # polled without sudo
+    assert polls and all(c.startswith("sudo ") for c in polls)  # the status dir is root-only
 
 
 def test_detached_step_failure_and_lost_unit() -> None:
@@ -529,3 +529,99 @@ def test_too_old_paramiko_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "paramiko", old)
     with pytest.raises(RuntimeError, match="paramiko 2.12.0 .* zu alt"):
         sshsetup.connect("10.0.0.5", "admin", "pw", "ssh-ed25519", "AAAA")
+
+
+# ------------------------------------------------------------- lab 2026-11-24, points 2-8
+def test_aborted_job_does_not_blame_a_webui_restart() -> None:
+    assert "WebUI neu gestartet" not in jobs.ABORTED and "wiederholbar" in jobs.ABORTED
+
+
+def test_dropped_ssh_session_is_explained_in_german(tmp_path: Path) -> None:
+    host = FakeHost("7.3.10", "AA" * 32)
+    host.lose_session_at = "lmn-squid-setup-package.service || true"
+    state = run_failing(tmp_path, host)
+    step = next(s for s in state["steps"] if s["id"] == "package")
+    assert step["status"] == "failed"
+    assert "SSH-Verbindung zur VM ist abgerissen" in step["detail"]
+    assert "alle Schritte sind wiederholbar" in step["detail"]
+    assert "SSH-Verbindung abgerissen" in state["error"]
+
+
+def test_downgrade_is_refused_before_apt(tmp_path: Path) -> None:
+    host = FakeHost("7.3.10", "AA" * 32)
+    host.installed, host.newer = "7.3.11", "yes"
+    state = run_failing(tmp_path, host)
+    step = next(s for s in state["steps"] if s["id"] == "package")
+    assert step["status"] == "failed" and "7.3.11 installiert, neuer als 7.3.10" in step["detail"]
+    assert "package" not in host.units and not host.files  # nothing uploaded or installed
+
+
+def test_downgrade_by_apt_gets_a_german_line_and_keeps_the_apt_text(tmp_path: Path) -> None:
+    host = FakeHost("7.3.10", "AA" * 32)
+    host.unit_rc["package"] = 100
+    host.unit_out["package"] = (
+        "The following packages will be DOWNGRADED:\n  linuxmuster-squid\nE: x"
+    )
+    state = run_failing(tmp_path, host)
+    detail = next(s for s in state["steps"] if s["id"] == "package")["detail"]
+    assert (
+        detail.startswith("apt wollte linuxmuster-squid herunterstufen") and "DOWNGRADED" in detail
+    )
+
+
+def test_dpkg_progress_noise_is_dropped() -> None:
+    raw = (
+        "Unpacking docker.io ...\r(Reading database ... 5%\r(Reading database ... 50%\r"
+        "(Reading database ... 74213 files and directories currently installed.)\n\n"
+        "Setting up docker.io (24.0.7) ...\n"
+    )
+    assert sshsetup.clean_output(raw) == (
+        "Unpacking docker.io ...\n(Reading database ... 74213 files and directories currently "
+        "installed.)\nSetting up docker.io (24.0.7) ...\n"
+    )
+    assert "Dpkg::Progress-Fancy=0" in sshsetup.APT
+
+
+def test_target_status_is_private_and_removed_after_a_failure(tmp_path: Path) -> None:
+    host = FakeHost("7.3.10", "AA" * 32)
+    host.unit_rc["docker"] = 1
+    state = run_failing(tmp_path, host)
+    assert state["status"] == "failed"
+    commands = [c for c, _ in host.log]
+    start = next(c for c in commands if "systemd-run --unit=lmn-squid-setup-docker" in c)
+    assert "install -d -m 0700 -o root -g root /run/lmn-squid-setup.status" in start
+    assert "umask 077" in start
+    cleanup = [
+        c for c in commands if "rm -rf /run/lmn-squid-setup /run/lmn-squid-setup.status" in c
+    ]
+    assert cleanup and cleanup[-1].startswith("sudo ")
+    assert "list-units" in cleanup[-1]  # not while a step of the job still works
+
+
+def test_cleanup_script_keeps_files_of_a_running_step(tmp_path: Path) -> None:
+    env, calls = stub_env(tmp_path, {
+        "systemctl": "echo 'lmn-squid-setup-package.service loaded active running x'",
+        "rm": "exit 0",
+    })  # fmt: skip
+    res = run_sh(sshsetup.CLEANUP, env)
+    assert "bleibt" in res.stdout and "rm " not in calls.read_text()
+    env, calls = stub_env(tmp_path, {"systemctl": "exit 0", "rm": "exit 0"})
+    run_sh(sshsetup.CLEANUP, env)
+    assert "rm -rf /run/lmn-squid-setup /run/lmn-squid-setup.status" in calls.read_text()
+
+
+def test_reenabling_a_disabled_account_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lab point 8: samba-tool user setpassword enables the account (samdb.setpassword calls
+    enable_account); the job says so instead of doing it silently."""
+    monkeypatch.setattr(keytab, "RUN_DIR", str(tmp_path))
+    cp = FakeCP(["aa"], {"aa": [HEALTHY]})
+    disabled = FakeSamba(show=OURS + "userAccountControl: 66050\n")
+    text = sshsetup.provision_and_deliver(cp, "proxy.lmn.lan", disabled, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert text.startswith("Dienstkonto squid-proxy war deaktiviert und wurde wieder aktiviert.")
+    enabled = FakeSamba(show=OURS + "userAccountControl: 66048\n")
+    text = sshsetup.provision_and_deliver(cp, "proxy.lmn.lan", enabled, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert "deaktiviert" not in text
+    assert keytab.is_disabled({"useraccountcontrol": ["66050"]})
+    assert not keytab.is_disabled({"useraccountcontrol": ["66048"]})

@@ -250,10 +250,18 @@ class FakeHost:
         self.unit_rc: dict[str, int] = {}
         self.unit_out: dict[str, str] = {}
         self.busy_polls: dict[str, int] = {}
+        self.installed = ""  # linuxmuster-squid already on the VM
+        self.newer = "no"
+        self.lose_session_at = ""  # a command fragment at which the SSH session drops
 
     def answer(self, command: str, stdin: bytes) -> tuple[int, str]:
         if command.startswith("sudo ") and stdin != (SUDO + "\n").encode():
             return 1, "sudo: wrong password"
+        if self.lose_session_at and self.lose_session_at in command:
+            self.lose_session_at = ""
+            raise type("SSHException", (Exception,), {})("SSH session not active")
+        if "compare-versions" in command:
+            return 0, f"installed={self.installed}\nnewer={self.newer}\n"
         unit = re.search(r"lmn-squid-setup-([a-z]+)\.service", command)
         if unit and "systemd-run --unit=" in command:
             self.units.append(unit.group(1))
@@ -266,7 +274,7 @@ class FakeHost:
             return 0, f"rc={self.unit_rc.get(step, 0)}\nstate=inactive\n"
         if unit and "is-active" in command:
             return 0, "inactive\n"
-        log = re.search(r"tail -c 3500 /run/lmn-squid-setup.status/([a-z]+)\.log", command)
+        log = re.search(r"tail -c 6000 /run/lmn-squid-setup.status/([a-z]+)\.log", command)
         if log:
             return 0, self.unit_out.get(log.group(1), f"{log.group(1)} ok\n")
         if "os-release" in command:

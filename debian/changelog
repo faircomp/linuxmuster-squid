@@ -49,7 +49,9 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     one after another and count only when healthy. An existing account
     squid-<host> is used only if the plugin created it and it is not
     privileged. Removing a connection can disable the account in AD
-    (optional); accounts and SPNs are never deleted automatically.
+    (optional); accounts and SPNs are never deleted automatically. A new
+    key re-enables a disabled account (samba-tool does that); the job says
+    so.
   * WebUI plugin, setup of a new VM: waits for cloud-init and finishes an
     interrupted dpkg run first, retries apt-get update while apt is busy,
     keeps an existing Docker (docker-ce or docker.io) instead of replacing
@@ -57,8 +59,10 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     session never leaves dpkg half done, keeps changed config files, keeps
     the host name against cloud-init, checks that the address is on the
     VM, and says why the TLS listener did not start. Release candidates
-    (7.3.N~rcM) no longer fail the version check. Starting the setup again
-    after any failure is safe.
+    (7.3.N~rcM) no longer fail the version check. A newer linuxmuster-squid
+    on the VM stops the setup before apt (no downgrade). Starting the setup
+    again after any failure is safe; temporary files on the VM are removed
+    after every run.
   * WebUI plugin, jobs: setup and keytab jobs run outside the WebUI's
     service (systemd-run), so restarting or upgrading the WebUI no longer
     kills them; a job whose process died is shown as failed instead of
@@ -71,7 +75,8 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
   * WebUI plugin: a damaged connection file gives a German message with
     file and line instead of an error page; one invalid entry no longer
     blocks the others and can be removed from the page. The file now
-    carries a format version. The package depends on samba-common-bin and
+    carries a format version. Editing a connection no longer clears its
+    proxy host name (FQDN); the form has a field for it. The package depends on samba-common-bin and
     ldb-tools (samba-tool, ldbsearch; present on every linuxmuster server)
     and warns when the WebUI does not come back after its restart.
   * Control plane: a TLS listener that cannot start (address gone, port

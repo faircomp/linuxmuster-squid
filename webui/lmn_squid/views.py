@@ -157,7 +157,9 @@ def global_admin_only(fx: Callable[..., Any]) -> Callable[..., Any]:
         except ControlPlaneError as exc:
             raise EndpointReturn(exc.http_status(), exc.as_dict()) from None
         except ConnectionFileError as exc:
-            raise EndpointReturn(500, {"error": "config", "message": exc.message}) from None
+            # 409, not 500: the WebUI answers every 500 with its own "this is likely a bug"
+            # dialog on top of the plugin's message.
+            raise EndpointReturn(409, {"error": "config", "message": exc.message}) from None
         except ConnectionConfigError as exc:
             raise EndpointReturn(
                 422,
@@ -231,14 +233,17 @@ class Handler(HttpPlugin):
         fqdn = str(body.get("fqdn") or "").strip().lower()
         name = str(body.get("name") or "")
         # a setup started again for the same connection may find it already created
-        conns = [c for c in self.store.load().values() if c.name != name]
+        all_conns = self.store.load()
+        conns = [c for c in all_conns.values() if c.name != name]
         hosts = [urlsplit(c.url).hostname or "" for c in conns] + [c.fqdn for c in conns if c.fqdn]
+        same = all_conns.get(name)
         return precheck.run(
             str(body.get("school") or ""),
             fqdn,
             str(body.get("ip") or ""),
             keytab_mod.account_name(fqdn or "x"),
             known_hosts=hosts,
+            same_name=(name, urlsplit(same.url).hostname or "", same.fqdn) if same else None,
         )
 
     # ------------------------------------------------- setup of a new host (D0-D2)

@@ -87,6 +87,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             realm: gettext('The realm in upper case, e.g. SCHOOL.EXAMPLE.'),
             visible_hostname: gettext('A full host name (FQDN), e.g. proxy.school.example.'),
             keytab_secret: gettext('A file name in /etc/linuxmuster-squid/secrets, without slashes.'),
+            fqdn: gettext('A full host name (FQDN), e.g. proxy.school.example.'),
             http_port: gettext('A port from 1 to 65535.'),
             school_subnets: gettext('Networks in CIDR form separated by spaces, e.g. 10.0.0.0/16.'),
             cache_size_mb: gettext('A whole number of megabytes.'),
@@ -437,7 +438,8 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             url: (form.data.url || '').trim(),
             token: form.data.token || '',
             fingerprint: form.data.fingerprint || '',
-            schools: form.data.schools || ''
+            schools: form.data.schools || '',
+            fqdn: (form.data.fqdn || '').trim()
         };
         var req = form.mode === 'add' ?
             $http.post(API + '/connections', body) :

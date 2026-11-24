@@ -142,6 +142,7 @@ def run(
     account: str,
     known_hosts: Iterable[str] = (),
     env: Environment | None = None,
+    same_name: tuple[str, str, str] | None = None,
 ) -> Result:
     """All D0 checks; stops early only where the next checks would make no sense."""
     env = env or Environment()
@@ -196,7 +197,27 @@ def run(
     res.add("not_dc", "ok", "Ziel ist nicht der Schulserver.")
 
     taken = [h for h in known_hosts if h.lower() in (ip, fqdn)]
-    if taken:
+    # same_name: (name, address of its URL, fqdn) of an existing connection with the name the
+    # setup is to create: the same host = set up again (allowed), another host = refused.
+    renew = same_name is not None and (
+        same_name[1].lower() == ip or (bool(same_name[2]) and same_name[2].lower() == fqdn)
+    )
+    if same_name is not None and not renew:
+        res.add(
+            "connection",
+            "error",
+            f"Die Verbindung „{same_name[0]}“ gibt es schon für {same_name[1]}. "
+            "Fix: einen anderen Namen wählen.",
+        )
+    elif renew and not taken:
+        assert same_name is not None
+        res.add(
+            "connection",
+            "ok",
+            f"Verbindung „{same_name[0]}“ zu diesem Host besteht schon: das Setup richtet den "
+            "Host erneut ein und aktualisiert sie.",
+        )
+    elif taken:
         res.add(
             "connection",
             "error",

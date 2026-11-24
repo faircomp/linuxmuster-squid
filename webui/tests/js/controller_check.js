@@ -253,6 +253,12 @@ hzs.connForm.data.display_name = 'A2';
 hzs.connForm.errors = {};
 hzs.saveConnection();
 assert.ok(!hzs.connForm || !hzs.connForm.errors.token);
+// B1: the edit sends the stored FQDN back (the server keeps it anyway)
+hzs.editConnection({name: 'a', display_name: 'A', url: 'https://a:8443', fingerprint: 'ab'.repeat(32), schools: [], fqdn: 'a.lmn.lan'});
+hzs.connForm.data.display_name = 'A3';
+hzs.saveConnection();
+const puts = hz.calls.map((c, i) => [c, i]).filter(([c]) => c === 'PUT /api/lmn/squid/connections/a');
+assert.strictEqual(hz.bodies[puts[puts.length - 1][1]].fqdn, 'a.lmn.lan');
 // keytab refused as busy: the dialog shows the running job instead
 hzs.openKeytab({name: 'a', display_name: 'A', fqdn: 'a.lmn.lan'});
 hzs.startKeytab();
