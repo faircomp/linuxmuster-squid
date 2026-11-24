@@ -261,7 +261,10 @@ connections and asks to exempt its required endpoints; a client-side bypass (pro
 + firewall rules) was not wanted, the traffic should still pass the proxy's domain filter.
 **Price (threat model T16):** a listed domain is reachable by everyone in the school subnets
 without identity: exam accounts reach it in exam mode, the Internetsperre does not apply to it,
-and the access log shows `-` instead of a user for it. **Rollout:** the template is in the
+and the access log shows `-` instead of a user for it. **Amendment (2026-11-24, ADR-022):** the category filter and the exam mode apply to listed
+domains too (`deny noauth_domains filter_blocked` before the allow line): in exam mode a noauth
+domain is reachable only when it is on the exam's list.
+**Rollout:** the template is in the
 data-plane image; `DEFAULT_IMAGE` must point at an image built with it before the release
 that ships the control plane is tagged (RELEASE.md). Until then the list is
 ignored and `lmnsquid noauth <name> reload` answers 409 instead of reporting a reload that
@@ -481,6 +484,86 @@ the lab server):** aj logs per request only method, path, status and size, never
 the passwords of `setup/start` do not reach a log. **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
 memory; Ansible would need ansible-core and sshpass on the DC and the password in a file or
 the environment. **Price:** threat model T19 (password over the network, TOFU) and T20.
+
+### ADR-022 — Category filter: host-wide SQLite catalog, external ACL helper, settings per instance
+**Status:** Proposed (2026-11-24, Kevin: "bau das ein"; task `work/tasks/squid-filterkategorien.md`,
+research `work/linuxmuster-squid/recherche-filterlisten.md`). **Decision:** category lists are not
+squid lists any more. `lmnsquid-catalog update` (nightly systemd timer as `lmnsquid`, or `POST
+/v1/catalog/update`) downloads the sources of the packaged `sources.yml` (UT1 CC BY-SA 4.0 as the
+backbone, HaGeZi GPL-3.0 for ads, security, bypass, telemetry and "no SafeSearch"; extendable in
+`/etc/linuxmuster-squid/catalog.yml`; the package ships no list content) with conditional GETs and
+builds **one SQLite file** per proxy host, `/var/lib/linuxmuster-squid/catalog/current.sqlite`
+(symlink, switched atomically; one previous version kept): domain → bit mask of school categories
+and of sources. The build streams (parse to a file, GNU `sort` on disk, merge, insert in order):
+measured 5.6 million domains, 195 MiB, 70–80 s, 44 MiB RSS plus 64 MiB for `sort`, and it completes
+under a 160 MiB memory limit. The directory is mounted read-only into every container at
+`/etc/squid/catalog`; per instance an `external_acl_type` helper (`lmn-filter-acl`, Python stdlib,
+`concurrency=100`, `ttl=60`, children 1–4 for `%DST` and 1–2 for `%ssl::>sni`) decides with
+`filterdecision.py` (byte-identical in the control plane and the image, a test enforces it) from
+the instance's `filter.json`, `allowed.domains` and the catalog. Order: **exam mode** (only its
+own list) → **exceptions** (`allowed.domains`) → **protected list** → **categories** (with
+schedules). Settings per instance in the instance's list directory (ADR-014, so no mount of its
+own): `filter.json` (categories, schedules, SafeSearch, exam; written by the control plane only),
+`allowed.domains`, `safesearch.hosts`. Changes are applied at once with `squid -k reconfigure`,
+which (measured with squid 6.14) also empties squid's cache of helper answers; a new catalog
+needs no reconfigure (the helper notices the new file within 5 s, squid's cache ttl is 60 s).
+Without `filter.json` the helper blocks nothing: **an upgrade changes no behaviour**; instances
+get no categories automatically, the WebUI says "Filter noch nicht eingerichtet" and proposes
+the profile of the role (students / teachers, §2.1 of the research).
+**squid.conf (image):** `deny filter_blocked` after `deny !authenticated` and the own blocklist
+(→ 403 with a German block page via `deny_info ERR_LMN_BLOCKED`, `%o` = the helper's message,
+ASCII because squid escapes `%o` byte by byte); `deny noauth_domains filter_blocked` before the
+noauth allow line, so categories and the exam mode apply to noauth domains too (ADR-016 amended);
+`ssl_bump terminate filter_blocked_sni`; `hosts_file /run/lmnsquid/hosts` (= the container's
+`/etc/hosts` plus `safesearch.hosts`, built by `lists-sync.sh`); the own blocklist now reads
+`deny blocked_domains !allowed_domains` (an empty exception list = the old rule).
+**Fail-closed:** while the catalog is missing or unusable and a category marked `fail_closed`
+(the five youth protection categories) is active, every request except exceptions and the
+protected list is refused (block page "Filterkatalog nicht verfügbar"); with only other
+categories the filter opens. A hand-broken `filter.json` also refuses. The helper never answers
+`BH` (squid would skip the deny line). A failed update keeps the active catalog: a download error
+falls back to the previous download, a source below its `min_entries` or a category shrinking by
+more than half stops the build; `status` reports the age, older than 7 days is a warning.
+**SafeSearch** through squid's `hosts_file`, no decryption: Google (187 country domains of
+`google.com/supported_domains`, pinned in the package, `www.`, bare and `images.`), YouTube
+restricted strict/moderate, Bing, DuckDuckGo. The control plane resolves the services' addresses
+at every change and every container creation; a failed lookup keeps the last known address
+(Google/YouTube: Google's documented address as the last resort). Measured: CONNECT
+`www.google.de` goes to `216.239.38.120` with a valid certificate; the certificates of
+`strict.bing.com` (for `www.bing.com`, `bing.com`) and `safe.duckduckgo.com` (for
+`duckduckgo.com`, `www.duckduckgo.com`) verify too, whether their content is then filtered is not
+verified. Switching SafeSearch on pre-selects "search engines without SafeSearch".
+**Exam mode** per instance (`POST/DELETE /v1/instances/{name}/exam`): only the listed domains
+(template "school server only" = the realm's DNS domain) until `until`; refused (409, nothing
+stored) unless the running image has the filter. **Statistics:** `filter.log` in the log volume
+with only the day and the category of a filtered request (`logformat lmnfilter %{%Y-%m-%d}tl
+%{category}note`), rotated with the access log's retention; summed by `GET …/filter/stats`.
+**Deviations from the task, and why:** (1) the protected list protects against *categories*
+only, not against the instance's own blocklist: an explicit block by the admin is intent, and
+otherwise an upgrade could unblock entries of existing lists (the task asked for no behaviour
+change). (2) The end of an exam is evaluated by the helper itself (`until` in `filter.json`), no
+systemd timer: it ends even when the control plane is down; squid's answer cache delays it by at
+most 60 s; an expired exam is cleared on the next write. (3) Statistics in a separate file instead
+of `%et` in `access.log`: the access log's format stays as it was (log parsers, `access-logs`),
+and the statistics file carries no person at all, also with the access log switched off.
+(4) Category ids follow §2.1; `mixed_adult` (platforms with mixed content, false positives) and
+the expert categories (`jobsearch`, `webmail`, `remote-control`, `shortener`, …) are not offered;
+ads come from HaGeZi Multi Light only. (5) The CLI help is English like every other command (the
+task assumed German help). (6) The catalog is rebuilt every night even when every source answered
+304 (76 s at low priority; skipping would make the age check meaningless).
+**Why:** squid's `dstdomain` builds a splay tree per list and instance at every start and
+reconfigure (2 million entries: 25 s + 2 × 55 s; UT1 `adult` alone has 4.6 million), the helper
+keeps one file in the page cache per host and lets lists and categories change without a restart;
+squidGuard/ufdbGuard/e2guardian are unmaintained, unpackaged or break the Kerberos chain (research
+§4.1). **Price:** a Python helper per instance (measured 14–17 MiB RSS each, 13 000–14 000
+lookups/s per process against the full catalog, +1.7 ms for the first lookup of a name), the
+catalog directory as a fifth mount (one replacement of every container, done by the `update-all`
+of the release that pins the image), ~0.4 GB on disk (two catalog versions plus downloads),
+python3 and tzdata in the image. HTTPS still shows no block page (ADR-002 unchanged).
+**Rollout:** the helper, template and block page are in the data-plane image: until
+`DEFAULT_IMAGE` points at an image built with them, filter settings are stored but have no effect
+(`PUT …/filter` answers `"applied": false, "reason": "image"`, the exam mode and the exception
+reload answer 409), as for ADR-016.
 
 ---
 

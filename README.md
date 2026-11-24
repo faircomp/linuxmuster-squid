@@ -43,6 +43,11 @@ the same AD/Kerberos infrastructure the school already operates.
   is never decrypted).
   Optional per-instance list of domains reachable without proxy login from the school subnets
   (e.g. Microsoft 365; the blocklist still wins).
+  **Category filter** per instance (ADR-022): youth protection, security, VPN/proxy/DoH bypass,
+  ads, telemetry, distraction, AI services… from UT1 (CC BY-SA 4.0) and HaGeZi (GPL-3.0) lists
+  in one host-wide SQLite catalog (millions of entries without slowing squid down), schedules,
+  SafeSearch (Google, YouTube, Bing, DuckDuckGo) without decryption, exceptions, an exam mode,
+  "why is X blocked?" and anonymous statistics.
 - **Control Plane:** hardened systemd service with **REST API** (FastAPI) and
   **CLI** (Typer, thin client) — creates instances, configures policies, and
   **updates digest-pinned with health-check auto-rollback**. Shipped as a

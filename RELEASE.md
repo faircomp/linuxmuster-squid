@@ -71,7 +71,10 @@ changed template that is not pinned never reaches an installed system. Order: me
 digest") → a PR sets `DEFAULT_IMAGE` to that `@sha256:` digest (by hand while Renovate is
 disabled) → CI green → set the changelog version and tag. The package upgrade then moves every
 instance onto the new image (`update-all` in the postinst, health-gated with rollback).
-**7.3.8** is such a release: the noauth list (ADR-016) and `lists-sync.sh` live in the image;
+The release with the **category filter (ADR-022)** is one too: the helper, the template and the
+block page live in the image, and the containers get the catalog mount; the `update-all` of
+the package upgrade replaces every container once (health-gated) when it moves them onto the
+pinned image. **7.3.8** is such a release: the noauth list (ADR-016) and `lists-sync.sh` live in the image;
 until the digest is pinned, `lmnsquid noauth <name> reload` answers 409 and the lists still
 reach squid unfiltered. The E2E service `squid-old` and the integration test
 `test_real_old_image_ignores_the_noauth_list` deliberately keep testing the image 7.3.7 pins

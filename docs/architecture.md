@@ -102,6 +102,14 @@ Status document. Keep it up to date with every substantive change (see
   manager ACL localhost only; logs → stdout/stderr; healthcheck = an unauthenticated
   request that must return **407** (proves Squid is up *and* enforcing Kerberos).
 
+- **Category filter (ADR-022):** an `external_acl_type` helper (`lmn-filter-acl`, Python,
+  `concurrency`, ttl 60 s) per instance decides from the instance's `filter.json` /
+  `allowed.domains` (list directory) and the host-wide catalog mounted read-only at
+  `/etc/squid/catalog` (one SQLite file, page cache shared by all instances): exam mode →
+  exceptions → protected list → categories with schedules; fail-closed for youth protection.
+  HTTP block page `ERR_LMN_BLOCKED`; SafeSearch via `hosts_file` (`/etc/hosts` +
+  `safesearch.hosts`); anonymous statistics in `filter.log` (day + category).
+
 ## 4. Control Plane
 
 - **REST-API (FastAPI/uvicorn):** CRUD over instance definitions +
@@ -118,6 +126,11 @@ Status document. Keep it up to date with every substantive change (see
   plugin; secret in `config.yml` `chmod 600`; **audit log** of every mutation.
   For clients: `GET /v1/status` (container state of all instances in one call) and
   `GET /v1/schema` (JSON schema of the instance model with its defaults).
+- **Category catalog and filter (ADR-022):** `lmnsquid-catalog update` (nightly timer as
+  `lmnsquid`, or `POST /v1/catalog/update`) downloads UT1/HaGeZi lists and builds the catalog
+  streaming (sort on disk), checked and switched atomically; `GET|PUT …/filter`, `…/exam`,
+  `…/allowlist`, `…/filter/lookup`, `…/filter/stats` write the instance's files and reconfigure
+  the running squid. `filterdecision.py` is shared byte for byte with the image's helper.
 - **Reconciler:** declarative, git-versioned state (`instances/*.yaml`) →
   renders config, reconciles actual against desired state (docker-py).
 - **Updater:** pull-by-**digest** (`image@sha256:`), health-gated, **auto-rollback**

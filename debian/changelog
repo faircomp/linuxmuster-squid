@@ -96,6 +96,39 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     taken) no longer stops the service; the loopback API keeps running and
     "lmnsquid health" shows "tls": "failed: <reason>". PUT /v1/secrets
     enforces its 64 KiB limit while reading the body.
+  * Category filter per instance (ADR-022, docs/operations.md): youth
+    protection, malware/phishing, VPN/proxy/DoH bypass, search engines
+    without SafeSearch, ads, telemetry per vendor, social networks, games,
+    chat, streaming, warez, AI services, cheating; from UT1 (CC BY-SA 4.0)
+    and HaGeZi (GPL-3.0) lists that the proxy host downloads into one
+    catalog (5.6 million domains, ~200 MB, built in about 80 s with under
+    120 MB of memory; nightly timer linuxmuster-squid-catalog.timer, only
+    while an instance uses categories; "lmnsquid catalog update"). squid
+    no longer parses large lists: a helper looks names up, lists and
+    categories change without a restart. Profiles "students"/"teachers",
+    schedules per category, a protected list (Windows Update, Microsoft
+    365, Google Workspace, ... never blocked by a category), exceptions
+    ("lmnsquid allowlist"), "why is X blocked?" and anonymous statistics
+    (day and category only, filter.log). Youth protection fails closed:
+    without a usable catalog such instances refuse requests; build the
+    catalog first. HTTP gets a German block page naming the reason; HTTPS
+    still shows a certificate warning. Nothing changes for an instance
+    until you set its filter ("lmnsquid filter <name> ...", API
+    /v1/instances/<name>/filter).
+  * SafeSearch per instance without decrypting: Google search (all country
+    domains), YouTube restricted mode (strict/moderate), Bing, DuckDuckGo.
+  * Exam mode per instance ("lmnsquid filter <name> exam-start --minutes
+    N --allow <domain>"): only the listed domains, also for domains without
+    proxy login, ends by itself.
+  * Containers get the catalog directory as a read-only mount: the
+    update-all of the package upgrade that brings the data-plane image with
+    the filter replaces every container once (health-gated, as always).
+    Until that image is pinned, filter settings are stored without effect
+    and exam mode is refused.
+  * WebUI plugin: tab "Filter" per instance (categories, schedules,
+    profiles, SafeSearch, exam mode, catalog state with "update now", "why
+    is X blocked?", statistics), tab "Exceptions", "apply to other
+    instances" across proxy servers and an overview "Filter per school".
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

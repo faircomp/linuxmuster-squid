@@ -195,6 +195,20 @@ acceptance list in `deployment-gpo.md`.
   `image/lists-sync.sh` itself (sh + awk) and `normalize_noauth_domain` on the same cases (every
   IPv4 notation, IPv6, single labels, valid names with numeric or hex-looking labels) and
   requires the same verdict; the covered-entry rule likewise against `uncovered()`.
+- **Category filter (ADR-022):** `test_catalog.py` (every list format and the normalisation,
+  UT1 archive mapping, streaming build under a memory bound via tracemalloc, `min_entries`,
+  shrink stop, atomic publish keeping one previous, the update run with its fallbacks, lock,
+  status, conditional GET / 304 / cached download, http redirect refused), `test_filterdecision.py`
+  (rule order, schedules in local time, fail-closed, broken `filter.json`, image copy identical),
+  `test_filter_helper.py` (the image's helper as squid runs it: channel ids, files changing
+  underneath, catalog swap, fail-closed, ASCII message, rate), `test_filter_api.py` and
+  `test_cli.py` (settings, apply/old image/stopped, exam 409, exceptions, lookup, stats, catalog
+  endpoints, SafeSearch hosts with fallback), `test_lists_sync.py` (exceptions list, hosts file),
+  webui (`test_control_plane.py::test_filter_through_the_plugin`, bulk, permissions/CSRF lists,
+  node checks of the filter logic). Measured in the real image with squid 6.14 (local Docker):
+  block page with reason, notes in `filter.log` also for cached answers, reconfigure empties the
+  helper cache, SafeSearch CONNECT to the VIP with a valid certificate, SNI terminate, fail-closed
+  and catalog swap without reconfigure. Lab plan: `work/tasks/squid-filterkategorien.md`.
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke

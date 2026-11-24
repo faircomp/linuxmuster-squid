@@ -181,7 +181,8 @@ lmnsquid blocklist default-school-students reload               # squid re-reads
   file** — entries added with `lmnsquid blocklist add` are lost, so keep manually curated
   instances out of the refresh or re-add them afterwards. The directory must stay owned by
   `lmnsquid` so the API can keep writing (it replaces the file atomically).
-- **Large category lists (known limit):** `lists-sync.sh` reads the whole list at every start
+- **Large category lists:** use the category filter instead (next sections, ADR-022): it reads
+  millions of entries from one file without squid parsing them. Known limit of this list: `lists-sync.sh` reads the whole list at every start
   and reload (measured in the cold verification of 2026-10-30: 2 million entries ≈ 25 s and ≈ 290 MiB), and squid then parses it
   (≈ 55 s for the same list, twice at a start). With lists that size a start can exceed the
   90 s health gate of `update`/`reconcile` and roll back. Keep category selections moderate
@@ -300,6 +301,122 @@ lmnsquid noauth all-students list && lmnsquid noauth all-students reload
   and the endpoints call above; for a client that still fails, look for `TCP_DENIED/407` lines
   of Microsoft names in `lmnsquid logs <name>` before adding anything: every entry widens what
   is reachable without identity.
+
+## Category filter, SafeSearch, exceptions, exam mode (per instance)
+
+Per instance (= per school and role) the proxy can block whole categories (youth protection,
+malware, VPN/proxies, ads, social networks, AI services, …), force SafeSearch, let exceptions
+through, switch to an exam mode and explain why a site is blocked (ADR-022). Nothing is active
+after an upgrade: an instance without filter settings behaves as before.
+
+**The catalog** (one per proxy host): `/var/lib/linuxmuster-squid/catalog/current.sqlite`, built
+from the lists of UT1 (Université Toulouse Capitole, **CC BY-SA 4.0**) and HaGeZi DNS Blocklists
+(**GPL-3.0**); the package ships no list, it downloads them on this host.
+
+```
+lmnsquid catalog update --wait      # first build (about 1-2 minutes, ~50 MB download)
+lmnsquid catalog status             # age, domains, categories with size and sources, last run
+lmnsquid catalog lookup example.org # which categories/sources list a name
+systemctl list-timers linuxmuster-squid-catalog.timer   # nightly 01:30 + up to 2 h random delay
+journalctl -u linuxmuster-squid-catalog.service         # the nightly runs
+```
+
+- The timer runs `lmnsquid-catalog update --if-needed` as `lmnsquid` (MemoryMax 400 MiB, idle
+  I/O): it does nothing while no instance uses categories and no catalog exists. Downloads are
+  conditional (ETag / If-Modified-Since), UT1 rate-limits, so do not run it more often.
+- **Safety:** a source that cannot be downloaded falls back to its last download; a source with
+  fewer entries than its `min_entries` or a category that shrinks by more than half stops the
+  build and the **active catalog stays** (`status` shows `last_run.state: failed` and the
+  error). The previous version stays on disk (`catalog-<time>.sqlite`); rollback by hand:
+  `ln -sfn catalog-<older>.sqlite /var/lib/linuxmuster-squid/catalog/current.sqlite` (atomic
+  enough for the helpers, they pick it up within seconds).
+- `status`, `lmnsquid status` and the WebUI warn when the catalog is **older than 7 days**.
+- Disk: about 0.4 GB (two catalog versions of ~200 MB plus the downloads in
+  `/var/lib/linuxmuster-squid/catalog-cache`).
+- **Own sources / changes:** `/etc/linuxmuster-squid/catalog.yml` (same keys as the packaged
+  `sources.yml` in the venv, `lmnsquid/data/sources.yml`): `sources:` (same id = replace, new id
+  = add; formats `domains`, `adblock`, `rpz`, `ut1-tar`; `url:` https only, or `path:`),
+  `disable_sources: [id, …]`, `categories:` (labels), `profiles:`. A source that needs an
+  account or forbids automated downloads (URLhaus, Phishing Army) is not in the package; add it
+  only under its terms.
+- **Internal mirror:** `catalog_url: https://…/current.sqlite` in `config.yml` makes the host
+  download a finished catalog (checked like a built one) instead of the sources. Whoever serves
+  it passes the lists on: include their licences.
+
+**Settings of an instance:**
+
+```
+lmnsquid filter <name> profile students           # or teachers: categories + SafeSearch of the profile
+lmnsquid filter <name> set --add social --remove dating --google --youtube strict
+lmnsquid filter <name> schedule social --days mo,tu,we,th,fr --from 07:45 --to 13:15
+lmnsquid filter <name> unschedule social          # block it all day again
+lmnsquid filter <name> show
+lmnsquid filter <name> lookup example.org         # why is it (not) blocked: rule, category, entry, source
+lmnsquid filter <name> stats --days 30            # filtered requests per day and category
+```
+
+- Changes are **applied at once** to a running instance (squid reconfigure, also empties squid's
+  answer cache). A stopped instance gets them at its start; an instance on an image without the
+  filter stores them (`"applied": false, "reason": "image"`) until `lmnsquid update <name>`.
+- Category ids and their groups: `lmnsquid catalog status`. Profiles (§2.1/§2.2 of the research):
+  **students** = youth protection (porn, gambling, violence/hate/extremism, drugs, dating),
+  security, VPN/proxies, DoH resolvers, search engines without SafeSearch, SafeSearch on;
+  **teachers** = security, VPN/proxies, DoH. Telemetry and distraction categories are never on
+  by default (telemetry lists can break Office, Windows Update and Defender; YouTube/streaming is
+  used in lessons).
+- **Schedules** (local time of the proxy host, `filter_timezone` in `config.yml` to override): a
+  category with windows blocks only inside them (start inclusive, end exclusive).
+- **Order of the rules:** exam mode → exceptions → protected list → own blocklist → categories.
+  The **protected list** (never blocked by a *category*: Windows Update, Defender, activation,
+  Microsoft 365 core, Google Workspace, YouTube, OCSP/CRL, linuxmuster/edulution/IServ) is
+  packaged and extended in `/etc/linuxmuster-squid/protected.domains` (one domain per line; merged
+  at the next filter change or catalog update). It does not override the instance's own
+  blocklist (an explicit block stays a block).
+- **Fail-closed:** while the catalog is missing or broken and a youth protection category is
+  active, every request except exceptions and the protected list gets the block page "Filterkatalog
+  nicht verfügbar"; `lmnsquid status <name>` shows `filter.problem:
+  catalog_missing_fail_closed`. First thing after enabling categories on a new host: `lmnsquid
+  catalog update --wait`.
+- **What users see:** HTTP → 403 with a German block page naming the reason and the list
+  sources; HTTPS → certificate warning (blocked CONNECT) or a cut connection (blocked SNI), as
+  for the blocklist (ADR-002). The WebUI's "Warum ist X gesperrt?" answers for HTTPS too.
+
+**Exceptions** (`allowed.domains`, like the blocklist, then `reload`): a listed domain and its
+subdomains pass the instance's blocklist and every category, not the exam mode.
+
+```
+lmnsquid allowlist <name> add wiki.example.org
+lmnsquid allowlist <name> reload
+```
+
+**SafeSearch** (no decryption): the proxy connects to the SafeSearch address of the service for
+its host names (squid `hosts_file`), the certificate stays valid. Google search (all 187 country
+domains), YouTube restricted mode strict or moderate, Bing, DuckDuckGo. The addresses are resolved
+at every change and container creation; the last known address is kept when a lookup fails.
+Search engines that cannot be forced (Ecosia, Qwant, Startpage, …) are the category
+`nosafesearch`, pre-selected when SafeSearch is switched on. Limits: clients that bypass the proxy
+bypass SafeSearch too (the firewall must block direct 443/853 and QUIC); AI answers inside the
+search are not covered; Bing/DuckDuckGo: certificate verified, the filtered content not verified.
+
+**Exam mode:**
+
+```
+lmnsquid filter <name> exam-start --minutes 90 --allow moodle.school.example   # + the realm's domain
+lmnsquid filter <name> exam-stop
+```
+
+Only the listed domains (and subdomains) are reachable through this instance, for everybody,
+**also domains without proxy login (noauth)**; it ends by itself at the end time (the helper
+checks the time; squid's cache may add up to 60 s). Refused (409) unless the instance runs an
+image with the filter, so an exam mode never silently does nothing. Note that linuxmuster's own
+exam accounts are separate AD users: the proxy instance of their role decides.
+
+**API** (bearer as always, schemas in `/v1/schema`): `GET /v1/catalog`, `POST /v1/catalog/update`
+(202, 409 while running), `GET /v1/catalog/lookup?domain=`, `GET|PUT /v1/instances/{name}/filter`,
+`POST|DELETE /v1/instances/{name}/exam`, `GET /v1/instances/{name}/filter/lookup?domain=`,
+`GET /v1/instances/{name}/filter/stats?days=`, `GET|POST /v1/instances/{name}/allowlist`,
+`DELETE …/allowlist/{domain}`, `POST …/allowlist/reload`; `/v1/status` carries a `filter`
+summary per instance.
 
 ## Updates (digest-pinned, health auto-rollback)
 
@@ -501,6 +618,9 @@ Access logs show **who visited/was blocked from which site** = personal data
 - **Access logging can be disabled per instance:** `access_log_enabled: false` → Squid logs
   no requests (the group ACL/filtering still applies unchanged).
 - Keep access to the logs (API token) tight; queries go to the audit log.
+- **Filter statistics** (`filter.log` in the same volume, ADR-022) hold only the day and the
+  category of a filtered request, no user, no address; same retention as the access log, also
+  written when the access log is off (nothing in it identifies a person).
 - **`lmnsquid rm` deletes the log volume** with the instance (the deletion path); pass
   `--keep-logs` only when a retention obligation requires it.
 
