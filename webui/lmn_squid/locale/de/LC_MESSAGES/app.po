@@ -1694,8 +1694,8 @@ msgstr "Spool-Datei(en) in Quarantäne"
 msgid "The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view."
 msgstr "Der Sammler hat diese Dateien des Proxys aufgegeben (journalctl -u linuxmuster-squid-activity auf dem Proxy-Host); ihre Anfragen fehlen in der Ansicht."
 
-msgid "They are in the quarantine folder of the instance's activity data; move them back into the spool to try again, or delete them."
-msgstr "Sie liegen im Ordner quarantine der Aktivitätsdaten der Instanz; zum erneuten Versuch zurück in den Spool verschieben oder löschen."
+msgid "They are in /var/spool/linuxmuster-squid/activity/.quarantine/ on the proxy host; move them back into the instance's spool to try again, or delete them."
+msgstr "Sie liegen auf dem Proxy-Host in /var/spool/linuxmuster-squid/activity/.quarantine/; zum erneuten Versuch zurück in den Spool der Instanz verschieben oder löschen."
 
 msgid "all visible people"
 msgstr "alle sichtbaren Personen"
@@ -1714,3 +1714,15 @@ msgstr "Person"
 
 msgid "domain"
 msgstr "Domain"
+
+msgid "Kept on their image (the maintained image is older or lacks the filter or the activity log they use):"
+msgstr "Auf ihrem Image belassen (das gepflegte Image ist älter oder hat den Filter bzw. die Internetnutzung nicht, die sie verwenden):"
+
+msgid "On, but the spool on the proxy host is missing or not writable: restart the instance, the control plane repairs it then."
+msgstr "An, aber der Spool auf dem Proxy-Host fehlt oder ist nicht beschreibbar: Instanz neu starten, die Control Plane repariert ihn dabei."
+
+msgid "On, but no data since it was switched on"
+msgstr "An, aber noch keine Daten seit dem Einschalten"
+
+msgid "On, but no data since"
+msgstr "An, aber keine Daten seit"

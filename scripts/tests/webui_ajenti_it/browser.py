@@ -20,6 +20,9 @@ BASE = "http://127.0.0.1:8000"
 FAILS: list[str] = []
 COVERED: list[str] = []
 MGMT = "/view/lmn/squid"
+# the page's inline message for a person outside the scope, and the toast text it replaces
+NOT_YOURS = "Diese Person gehört nicht zu Ihren Klassen."
+NO_TOAST = "Nicht in Ihren Klassen und Projekten."
 ACT = "/view/lmn/squid-activity"
 
 
@@ -77,6 +80,7 @@ class Probe:
         wait=900,
         expect=None,
         core_refusal=False,
+        forbid=(),
     ):
         self.errors.clear()
         self.allowed = set(allowed)
@@ -98,6 +102,9 @@ class Probe:
             self.errors.append(f"page does not answer: {str(exc)[:200]}")
         if expect and expect.lower() not in body:
             self.errors.append(f"expected text missing: {expect!r}")
+        for text in forbid:
+            if text.lower() in body:
+                self.errors.append(f"text that must not show: {text!r}")
         # a 403 of aj's own permission check (a page the role may not use, opened by its URL)
         # shows the core's "Security error" toast: upstream, not the plugin's (cold check m2)
         if not core_refusal and (
@@ -137,9 +144,44 @@ def login(page, user):
         raise RuntimeError(f"login {user}: {r.status} {r.text()[:200]}")
 
 
-def dialog(probe, label, opener, var):
-    probe.step(f"management dialog: {label}", action=lambda p: scope_call(p, opener))
+def dialog(probe, label, opener, var, check=None):
+    def act(p):
+        scope_call(p, opener)
+        if check is not None:
+            p.wait_for_timeout(500)
+            check(p)
+
+    probe.step(f"management dialog: {label}", action=act)
     scope_call(probe.page, f"s.{var} = null;")
+
+
+def actions_in_view(page):
+    """The row buttons of a dialog table that scrolls sideways stay inside the visible area
+    (cold recheck m5: "Filter per school" at 1366 px). Also at 900 px, where the table surely
+    scrolls (the check would prove nothing without it)."""
+    probe_js = """(mustScroll) => {
+        const out = [];
+        let scrolls = false;
+        document.querySelectorAll('dialog.lmn-squid-dialog div[style*="overflow-x"]').forEach((box) => {
+            if (box.offsetParent === null) { return; }
+            scrolls = scrolls || box.scrollWidth > box.clientWidth + 1;
+            const c = box.getBoundingClientRect();
+            box.querySelectorAll('td.lmn-squid-sticky-action button, td:last-child button').forEach((b) => {
+                const r = b.getBoundingClientRect();
+                if (r.right > c.right + 1 || r.left < c.left - 1) { out.push(b.innerText.trim()); }
+            });
+        });
+        if (mustScroll && !scrolls) { out.push('(the table does not scroll: nothing checked)'); }
+        return out;
+    }"""
+    off = page.evaluate(probe_js, False)
+    size = page.viewport_size
+    page.set_viewport_size({"width": 900, "height": 768})
+    page.wait_for_timeout(400)
+    off += [f"{t} (900 px)" for t in page.evaluate(probe_js, True)]
+    page.set_viewport_size(size)
+    if off:
+        raise AssertionError(f"row buttons outside the visible area: {off}")
 
 
 def management_admin(probe):
@@ -182,7 +224,7 @@ def management_admin(probe):
     c = "s.connections[0]"
     i = "s.servers[s.connections[0].name].instances[0]"
     a = f"({i}.activity || {{name: {i}.name, retention_days: 7}})"
-    for label, opener, var in [
+    for entry in [
         ("add connection", "s.addConnection();", "connForm"),
         ("edit connection", f"s.editConnection({c});", "connForm"),
         ("remove connection", f"s.removeConnection({c});", "removeConnDialog"),
@@ -191,12 +233,17 @@ def management_admin(probe):
         ("create instance", f"s.createInstance({c}.name);", "instForm"),
         ("edit instance", f"s.editInstance({c}, {i});", "instForm"),
         ("delete instance", f"s.deleteInstance({c}, {i});", "deleteDialog"),
-        ("filter overview", "s.openFilterOverview();", "filterOverview"),
+        (
+            "filter overview",
+            "s.openFilterOverview();",
+            "filterOverview",
+            actions_in_view,
+        ),
         ("own categories and sources", f"s.openOwn({c});", "own"),
         ("switch internet use on", f"s.askEnable({c}, {a});", "enableDialog"),
         ("switch internet use off", f"s.askDisable({c}, {a});", "disableDialog"),
     ]:
-        dialog(probe, label, opener, var)
+        dialog(probe, *entry)
 
 
 def management_refused(probe):
@@ -244,9 +291,19 @@ def activity_views(probe, teacher=False, school=""):
             "internet use: student of another class refused",
             ACT + "?user=s6b1",
             allowed=(404,),
+            expect=NOT_YOURS,
+            forbid=(NO_TOAST,),
         )
     else:
         probe.step("internet use: student s6b1", ACT + f"?{q}user=s6b1")
+        # a person outside the scope: the page's own message, no toast (cold recheck m1)
+        probe.step(
+            "internet use: person outside the scope refused",
+            ACT + f"?{q}user=global-admin",
+            allowed=(404,),
+            expect=NOT_YOURS,
+            forbid=(NO_TOAST,),
+        )
 
 
 def main():

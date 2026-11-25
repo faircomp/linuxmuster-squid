@@ -184,6 +184,7 @@ German ("Bundesland").
                         <button type="button" class="btn btn-default btn-sm" ng:show="a.newRetention != a.retention_days" ng:click="saveRetention(conn, a)" translate>Save retention</button>
                     </td>
                     <td>{{a.usage.days | lmnNum}} <span translate>days</span> · {{a.usage.bytes / 1048576 | lmnNum}} MB
+                        <div class="label label-warning" style="white-space: normal; display: inline-block;" ng:show="activityProblem(a, servers[conn.name].activity.timezone)">{{activityProblem(a, servers[conn.name].activity.timezone)}}</div>
                         <div class="label label-danger" ng:show="a.usage.quarantined" title="{{'The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view.' | translate}}">{{a.usage.quarantined | lmnNum}} <span translate>spool file(s) in quarantine</span></div>
                     </td>
                     <td class="text-muted"><span ng:show="a.ack_by">{{a.ack_by}}, {{a.ack_at | lmnTime:servers[conn.name].activity.timezone:'datetime'}}</span></td>
@@ -655,10 +656,11 @@ German ("Bundesland").
                     <span ng:show="detail.activity.ack_by" class="text-muted"><span translate>Confirmed by</span> {{detail.activity.ack_by}}, {{detail.activity.ack_at | lmnTime:detail.activityTz:'datetime'}}</span>
                 </p>
                 <p><span translate>Stored data</span>: {{detail.activity.usage.days | lmnNum}} <span translate>days</span> · {{detail.activity.usage.bytes / 1048576 | lmnNum}} MB</p>
+                <div class="alert alert-warning" ng:show="activityProblem(detail.activity, detail.activityTz)">{{activityProblem(detail.activity, detail.activityTz)}}</div>
                 <div class="alert alert-danger" ng:show="detail.activity.usage.quarantined">
                     {{detail.activity.usage.quarantined | lmnNum}} <span translate>spool file(s) in quarantine</span>:
                     <span translate>The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view.</span>
-                    <span translate>They are in the quarantine folder of the instance's activity data; move them back into the spool to try again, or delete them.</span>
+                    <span translate>They are in /var/spool/linuxmuster-squid/activity/.quarantine/ on the proxy host; move them back into the instance's spool to try again, or delete them.</span>
                 </div>
                 <div class="form-inline" style="margin-bottom: 10px;">
                     <label translate>Retention (days)</label>
@@ -917,11 +919,12 @@ German ("Bundesland").
         <h4 translate>Filter per school and group</h4>
     </div>
     <div class="modal-body">
-        <!-- at 1366 px the catalog column was cut off (cold check m5): the label wraps, and a
-             table wider than the dialog scrolls inside it -->
+        <!-- at 1366 px the catalog column was cut off (cold check m5): the label wraps, a table
+             wider than the dialog scrolls inside it, and the column with the button stays in
+             view (sticky, dialogs.css) -->
         <div style="overflow-x: auto;">
         <table class="table table-condensed">
-            <tr><th translate>School</th><th translate>Role</th><th translate>Proxy server</th><th translate>Active categories</th><th translate>SafeSearch</th><th translate>Catalog</th><th></th></tr>
+            <tr><th translate>School</th><th translate>Role</th><th translate>Proxy server</th><th translate>Active categories</th><th translate>SafeSearch</th><th translate>Catalog</th><th class="lmn-squid-sticky-action"></th></tr>
             <tr ng:repeat="row in filterOverview.rows">
                 <td>{{row.inst.school}}</td>
                 <td>{{row.inst.role}}</td>
@@ -936,7 +939,7 @@ German ("Bundesland").
                 </td>
                 <td>{{yesNo(safesearchOn(row.filter.safesearch))}}</td>
                 <td><span ng:show="catalogs[row.conn.name]" style="white-space: normal; display: inline-block;" class="label label-{{catalogs[row.conn.name].available ? (catalogs[row.conn.name].old ? 'warning' : 'success') : 'danger'}}">{{catalogs[row.conn.name].available ? timeText(catalogs[row.conn.name].checked || catalogs[row.conn.name].built, catalogs[row.conn.name].timezone) : ('missing' | translate)}}</span></td>
-                <td class="text-right"><button type="button" class="btn btn-default btn-sm" ng:click="openFilterFromOverview(row)"><i class="fas fa-filter"></i> <span translate>Filter</span></button></td>
+                <td class="text-right lmn-squid-sticky-action"><button type="button" class="btn btn-default btn-sm" ng:click="openFilterFromOverview(row)"><i class="fas fa-filter"></i> <span translate>Filter</span></button></td>
             </tr>
         </table>
         </div>

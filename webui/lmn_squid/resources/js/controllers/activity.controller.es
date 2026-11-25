@@ -499,6 +499,12 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         $scope.refreshDomains();
     }
 
+    // A person outside the caller's classes: the WebUI answers 404 with error "scope" (a 403
+    // would add Ajenti's "Security error" toast); the page says so once, inline.
+    function outOfScope(resp) {
+        return !!resp && (resp.status === 403 || resp.status === 404) && !!resp.data && resp.data.error === 'scope';
+    }
+
     function loadDay() {
         $scope.dayLoading = true;
         return $http.post(API + '/query/day', dayBody()).then(function (resp) {
@@ -506,7 +512,7 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
             showDay(resp.data);
             noteFailures(resp.data.unreachable);
         }, function (resp) {
-            if (resp.status === 403) {
+            if (outOfScope(resp)) {
                 $scope.person.denied = true;
             } else {
                 notify.error(errorText(resp));
@@ -530,7 +536,7 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
             $scope.heatUser = $scope.person.user;
             $scope.heat = buildHeat(resp.data.rows || [], $scope.today);
         }, function (resp) {
-            if (resp.status !== 403) {
+            if (!outOfScope(resp)) {
                 notify.error(errorText(resp));
             }
         });

@@ -382,9 +382,15 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
                 var failed = data.failed || (data.results || []).filter(function (r) {
                     return r.error || r.failed_image;
                 }).map(function (r) { return r.name; });
+                // update-all never downgrades: an instance on a newer image, or one using the
+                // filter or the activity log the maintained image lacks, stays (cold recheck N1)
+                var kept = (data.results || []).filter(function (r) { return r.kept; }).map(function (r) { return r.name; });
+                if (kept.length) {
+                    notify.warning(gettext('Kept on their image (the maintained image is older or lacks the filter or the activity log they use):') + ' ' + kept.join(', '));
+                }
                 if (failed.length) {
                     notify.warning(gettext('Failed instances:') + ' ' + failed.join(', '));
-                } else {
+                } else if (!kept.length) {
                     notify.success(gettext('Done.'));
                 }
                 $scope.loadServer(conn.name);
@@ -852,6 +858,25 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         {id: 'settings', label: gettext('Settings changed')},
         {id: 'delete_data', label: gettext('Data deleted')}
     ];
+    // An instance with the log on whose data do not arrive (cold recheck N2): the spool on the
+    // proxy host is missing or not the control plane's (squid cannot write), or nothing came for
+    // long. A string (a template must not get a new object per digest); '' when all is well.
+    $scope.activityProblem = function (a, tz) {
+        if (!a || !a.enabled || !a.usage) {
+            return '';
+        }
+        if (a.usage.spool_ok !== true) {
+            return gettext('On, but the spool on the proxy host is missing or not writable: restart the instance, the control plane repairs it then.');
+        }
+        var nowSec = Date.now() / 1000;
+        var since = a.usage.last_data;
+        if (!since) {
+            var on = a.ack_at ? Date.parse(a.ack_at) / 1000 : 0;
+            return on && nowSec - on > 3600 ? gettext('On, but no data since it was switched on') + ' (' + $scope.timeText(on, tz) + ')' : '';
+        }
+        return nowSec - since > 86400 ? gettext('On, but no data since') + ' ' + $scope.timeText(since, tz) : '';
+    };
+
     // "Whose data" of an audit line, stored machine-readable by the bridge ("class 5a",
     // "user s5a1 domain x.example", ...), shown in German (cold check m3)
     $scope.auditScopeText = function (text) {

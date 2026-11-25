@@ -62,7 +62,7 @@ function settled(ok, value) {
     };
 }
 
-function harness(search) {
+function harness(search, failures) {
     const requests = [];
     let routeUpdate = null;
     const answers = {
@@ -80,9 +80,14 @@ function harness(search) {
         '/query/timeline': {rows: [], etags: {}, unreachable: []},
         '/query/blocked': {domains: [{domain: 'a.example', blocked: 1, users: 1, category: 'gambling'}], unreachable: []},
     };
+    const answer = (url) => {
+        const key = url.replace('/api/lmn/squid-activity', '');
+        if (failures && failures[key]) { return settled(false, failures[key]); }
+        return settled(true, {data: answers[key]});
+    };
     const $http = {
-        get(url, cfg) { requests.push(['GET', url, cfg && cfg.params]); return settled(true, {data: answers[url.replace('/api/lmn/squid-activity', '')]}); },
-        post(url, body) { requests.push(['POST', url, body]); return settled(true, {data: answers[url.replace('/api/lmn/squid-activity', '')]}); },
+        get(url, cfg) { requests.push(['GET', url, cfg && cfg.params]); return answer(url); },
+        post(url, body) { requests.push(['POST', url, body]); return answer(url); },
     };
     let current = Object.assign({}, search);
     const $location = {
@@ -166,6 +171,15 @@ h.$scope.sel.day = '2026-11-20';
 assert.strictEqual(h.$scope.canGoBack(), false);
 h.$scope.sel.day = '2026-11-21';
 assert.strictEqual(h.$scope.canGoBack(), true);
+// ---- a person outside one's classes (cold recheck m1): the WebUI answers 404 "scope"; the page
+//      says so inline, no toast (the harness's notify.error throws), no empty student page
+{
+    const refused = {status: 404, data: {error: 'scope', message: 'user not in your scope'}};
+    const out = harness({user: 'dsextra01'}, {'/query/day': refused, '/query/timeline': refused});
+    assert.strictEqual(out.$scope.page, 'user');
+    assert.strictEqual(out.$scope.person.denied, true, 'inline "not in your classes"');
+}
+
 // ---- every helper the template evaluates answers on the started page (lab B2)
 const helpers = require('./template_helpers.js');
 const checked = helpers(harness({}).$scope, ['activity.html'], 'internet use');

@@ -32,6 +32,11 @@ set -e
 PY=/opt/linuxmuster/bin/python3
 SITE=$($PY -c "import site; print(site.getsitepackages()[0])")
 cp -r /upstream/usr/lib/python3/dist-packages/linuxmusterTools "$SITE/"
+# the control plane reads its version from the package metadata (importlib.metadata); a tree
+# without an installed lmnsquid (an export, not a checkout with .venv) gets it from the changelog
+VER=$(sed -n "1s/.*(\(.*\)).*/\1/p" /src/debian/changelog)
+mkdir -p "$SITE/lmnsquid-$VER.dist-info"
+printf "Metadata-Version: 2.1\nName: lmnsquid\nVersion: %s\n" "$VER" > "$SITE/lmnsquid-$VER.dist-info/METADATA"
 mkdir -p /plugins /etc/linuxmuster/webui /etc/samba /var/lib/linuxmuster /usr/share/sophomorix/devel
 cp /upstream/sophomorix-samba/config-devel/sophomorix.ini /usr/share/sophomorix/devel/
 mkdir -p /etc/linuxmuster/sophomorix/default-school
@@ -50,7 +55,9 @@ useradd -u 2001 -M dslehr01; useradd -u 3001 -M dsextra01
 $PY /src/scripts/tests/webui_ajenti_it/cp_server.py > /var/tmp/cp.log 2>&1 &
 for i in $(seq 1 50); do $PY -c "import socket; socket.create_connection((\"127.0.0.1\", 18080))" 2>/dev/null && break; sleep 0.2; done
 mkdir -p /etc/linuxmuster-squid-webui && chmod 700 /etc/linuxmuster-squid-webui
-printf "version: 1\nconnections:\n- name: lab\n  url: http://127.0.0.1:18080\n  token: it-token-0123456789abcdef0123456789\n  schools: [default-school]\n" > /etc/linuxmuster-squid-webui/config.yml
+# a long display name without a break opportunity (like a host name): the table of "Filter per
+# school" is then wider than the dialog and scrolls sideways (browser.py checks its buttons)
+printf "version: 1\nconnections:\n- name: lab\n  display_name: proxygesamtschulemusterstadt.gebaeudenord.schulnetz.example\n  url: http://127.0.0.1:18080\n  token: it-token-0123456789abcdef0123456789\n  schools: [default-school]\n" > /etc/linuxmuster-squid-webui/config.yml
 chmod 600 /etc/linuxmuster-squid-webui/config.yml
 cat > /var/tmp/ad.json <<JSON
 {"users": [
