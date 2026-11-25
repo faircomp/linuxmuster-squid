@@ -6,7 +6,8 @@
 linuxmuster-webui7 serves each plugin's ``resources/build/all.{js,css,vendor.js,vendor.css}``
 and ``locale/<lang>/LC_MESSAGES/app.js``; upstream makes them with
 ``ajenti-dev-multitool --build`` (babel over the ``.es`` files listed in ``plugin.yml``,
-concatenated in that order) and ``--msgfmt`` (``.po`` -> JSON), and commits the results. This
+concatenated in that order; ``.less``/``.css`` into ``all.css``) and ``--msgfmt`` (``.po`` ->
+JSON), and commits the results. Plain ``.css`` resources are concatenated here (no LESS). This
 script does the same at package build time with the standard library and PyYAML only: the
 ``.es`` sources are written in ES5, so babel's es2015 preset would only add ``'use strict';``,
 which is what is added here. Sources using ES2015 syntax are refused instead of shipped
@@ -89,6 +90,18 @@ def build_js(plugin: Path, resources: list[Any]) -> str:
     return out
 
 
+def build_css(plugin: Path, resources: list[Any]) -> str:
+    """The plugin's ``.css`` resources in plugin.yml order, concatenated (no preprocessor)."""
+    out = ""
+    for res in resources:
+        path = res if isinstance(res, str) else res.get("path", "")
+        if path.endswith((".less", ".scss")):
+            raise SystemExit(f"{path}: LESS/SCSS needs a preprocessor, write plain CSS")
+        if path.endswith(".css"):
+            out += (plugin / path).read_text(encoding="utf-8").rstrip("\n") + "\n\n"
+    return out
+
+
 def _unquote(text: str) -> str:
     body = text.strip()
     if len(body) < 2 or body[0] != '"' or body[-1] != '"':
@@ -155,7 +168,8 @@ def build(plugin: Path, dest: Path) -> None:
             continue
         _copy(plugin / path, dest / path)
     _write(dest / "resources/build/all.js", build_js(plugin, resources))
-    for empty in ("all.css", "all.vendor.js", "all.vendor.css"):
+    _write(dest / "resources/build/all.css", build_css(plugin, resources))
+    for empty in ("all.vendor.js", "all.vendor.css"):
         _write(dest / "resources/build" / empty, "")
     for po in sorted((plugin / "locale").glob("*/LC_MESSAGES/app.po")):
         lang = po.parent.parent.name

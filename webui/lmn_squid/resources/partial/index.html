@@ -221,7 +221,7 @@ German ("Bundesland").
 </div>
 
 <!-- set up a new proxy host: precheck on the DC, host key, then the fixed steps over SSH -->
-<dialog ng:show="wizard" dialog-class="modal-lg">
+<dialog class="lmn-squid-dialog" ng:show="wizard" dialog-class="modal-lg">
     <div class="modal-header">
         <h4 translate>Set up a new proxy server</h4>
     </div>
@@ -317,7 +317,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- keytab of an existing host (D2) -->
-<dialog ng:show="keytabForm">
+<dialog class="lmn-squid-dialog" ng:show="keytabForm">
     <div class="modal-header">
         <h4><span translate>Keytab for</span> {{keytabForm.conn.display_name}}</h4>
     </div>
@@ -350,7 +350,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- remove a connection, optionally disable the host's service account -->
-<dialog ng:show="removeConnDialog">
+<dialog class="lmn-squid-dialog" ng:show="removeConnDialog">
     <div class="modal-header">
         <h4><span translate>Remove connection</span> {{removeConnDialog.conn.display_name}}</h4>
     </div>
@@ -368,7 +368,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- progress of a running job, found again after a reload -->
-<dialog ng:show="jobView">
+<dialog class="lmn-squid-dialog" ng:show="jobView">
     <div class="modal-header">
         <h4><span translate>Job</span> {{jobView.job.kind}} {{jobView.job.target}}</h4>
     </div>
@@ -389,7 +389,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- connection form -->
-<dialog ng:show="connForm">
+<dialog class="lmn-squid-dialog" ng:show="connForm">
     <div class="modal-header">
         <h4 ng:show="connForm.mode == 'add'" translate>Add proxy server</h4>
         <h4 ng:show="connForm.mode == 'edit'" translate>Edit proxy server</h4>
@@ -443,7 +443,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- instance form (create / edit) -->
-<dialog ng:show="instForm">
+<dialog class="lmn-squid-dialog" ng:show="instForm">
     <div class="modal-header">
         <h4 ng:show="instForm.mode == 'create'" translate>New proxy instance</h4>
         <h4 ng:show="instForm.mode == 'edit'"><span translate>Edit instance</span> {{instForm.data.name}}</h4>
@@ -545,7 +545,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- delete confirmation with "keep logs" -->
-<dialog ng:show="deleteDialog">
+<dialog class="lmn-squid-dialog" ng:show="deleteDialog">
     <div class="modal-header">
         <h4><span translate>Delete instance</span> {{deleteDialog.inst.name}} ({{deleteDialog.conn.display_name}})</h4>
     </div>
@@ -560,7 +560,7 @@ German ("Bundesland").
 </dialog>
 
 <!-- details of one instance -->
-<dialog ng:show="detail" dialog-class="modal-lg">
+<dialog class="lmn-squid-dialog" ng:show="detail" dialog-class="modal-lg">
     <div class="modal-header">
         <h4>{{detail.conn.display_name}} / {{detail.inst.name}}</h4>
         <ul class="nav nav-tabs">

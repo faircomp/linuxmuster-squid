@@ -1,0 +1,43 @@
+/* SPDX-FileCopyrightText: Kevin Stenzel */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/*
+ * Dialogs of the plugin: <dialog class="lmn-squid-dialog"> with .modal-header, .modal-body and
+ * .modal-footer as its children (every dialog of the page; webui/tests/test_build.py checks it).
+ *
+ * Ajenti's dialog directive renders <dialog> > .modal > .modal-dialog > .modal-content >
+ * <ng-transclude> > (header, body, footer). Bootstrap 3's .modal is position: fixed with
+ * overflow: hidden and scrolls only while <body> has .modal-open, which the directive never
+ * sets: a dialog taller than the window was cut off and could not be scrolled. Upstream plugins
+ * use Ajenti's ".modal-body.scrollable" (a fixed height of 64vh, also for short dialogs); here
+ * the dialog is at most as high as the window, header and buttons stay visible and only the
+ * body scrolls. The .modal is fixed to the window, so a scrolled page does not matter.
+ */
+dialog.lmn-squid-dialog > .modal > .modal-dialog {
+    margin-top: 20px;
+    margin-bottom: 20px;
+}
+
+dialog.lmn-squid-dialog > .modal > .modal-dialog > .modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 40px);
+}
+
+dialog.lmn-squid-dialog > .modal > .modal-dialog > .modal-content > ng-transclude {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+dialog.lmn-squid-dialog .modal-header,
+dialog.lmn-squid-dialog .modal-footer {
+    flex: 0 0 auto;
+}
+
+dialog.lmn-squid-dialog .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}

@@ -40,6 +40,7 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "resources/build/all.js",
         "resources/build/all.vendor.css",
         "resources/build/all.vendor.js",
+        "resources/css/dialogs.css",
         "resources/js/controllers/index.controller.es",
         "resources/js/module.es",
         "resources/js/routing.es",
@@ -129,3 +130,54 @@ def test_no_assignment_in_template_event_handlers() -> None:
     assert handlers
     bad = [h for h in handlers if re.search(r"(?<![=!<>])=(?!=)", h)]
     assert not bad, bad
+
+
+def _dialogs(html: str) -> list[tuple[dict[str, str], list[str]]]:
+    """Every <dialog> of the partial: its attributes and the classes of its direct children."""
+    from html.parser import HTMLParser
+
+    found: list[tuple[dict[str, str], list[str]]] = []
+    stack: list[str] = []
+    void = {"br", "input", "img", "hr", "meta", "link", "col", "area", "base", "source", "wbr"}
+
+    class Parser(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "dialog":
+                found.append(({k: v or "" for k, v in attrs}, []))
+            elif found and stack and stack[-1] == "dialog":
+                found[-1][1].append(dict(attrs).get("class") or tag)
+            if tag not in void:
+                stack.append(tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag in void:  # <input .../> ends here too: nothing was pushed for it
+                return
+            while stack:
+                if stack.pop() == tag:
+                    break
+
+    Parser().feed(html)
+    return found
+
+
+def test_every_dialog_scrolls_inside_the_window(tmp_path: Path) -> None:
+    """A dialog longer than the window could not be scrolled (Ajenti's <dialog> renders a
+    Bootstrap .modal with overflow hidden). Every dialog uses the plugin's scrollable layout:
+    class lmn-squid-dialog and exactly header, body, footer as children."""
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    dialogs = _dialogs(html)
+    assert len(dialogs) == html.count("<dialog") >= 8
+    for attrs, children in dialogs:
+        assert "lmn-squid-dialog" in attrs.get("class", "").split(), attrs
+        assert children == ["modal-header", "modal-body", "modal-footer"], (attrs, children)
+    css = (PLUGIN / "resources/css/dialogs.css").read_text()
+    for rule in ("max-height: calc(100vh", "overflow-y: auto", "flex-direction: column"):
+        assert rule in css
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    assert "dialog.lmn-squid-dialog .modal-body" in (dest / "resources/build/all.css").read_text()
+
+
+def test_less_resources_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="plain CSS"):
+        build_plugin.build_css(tmp_path, ["resources/x.less"])

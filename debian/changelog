@@ -85,7 +85,11 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     file and line instead of an error page; one invalid entry no longer
     blocks the others and can be removed from the page. The file now
     carries a format version. Editing a connection no longer clears its
-    proxy host name (FQDN); the form has a field for it. The package depends on samba-common-bin and
+    proxy host name (FQDN); the form has a field for it.
+  * WebUI plugin: long dialogs (instance details with block lists, the
+    instance form, the setup wizard, ...) can be scrolled again: the
+    dialog fits the window, its buttons stay visible and only its content
+    scrolls. The package depends on samba-common-bin and
     ldb-tools (samba-tool, ldbsearch; present on every linuxmuster server)
     and warns when the WebUI does not come back after its restart.
   * Control plane: a TLS listener that cannot start (address gone, port
