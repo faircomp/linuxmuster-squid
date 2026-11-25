@@ -14,6 +14,9 @@ Environment=LMNSQUID_CONFIG=/etc/linuxmuster-squid/config.yml
 MemoryMax=256M
 Nice=5
 TimeoutStartSec=15min
+# Every 30 s: no journal lines for idle runs, also not systemd's own "Starting/Finished" (info);
+# the collector writes the runs with work as notice and errors as err.
+LogLevelMax=notice
 
 NoNewPrivileges=yes
 ProtectSystem=strict

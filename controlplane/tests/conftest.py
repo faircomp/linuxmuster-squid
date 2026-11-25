@@ -88,6 +88,10 @@ class FakeDockerService:
         }
         return self.status(inst.name)
 
+    def is_current(self, inst: Instance) -> bool:
+        container = self.containers.get(inst.name)
+        return bool(container and container["running"] and container["env"] == self.env_for(inst))
+
     def start(self, name: str) -> dict[str, Any]:
         container = self.containers.get(name)
         if container is not None:

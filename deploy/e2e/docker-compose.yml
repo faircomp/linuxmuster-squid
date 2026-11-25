@@ -137,7 +137,7 @@ services:
       SCHOOL_SUBNETS: "10.228.0.30/32"
       KEYTAB: "/shared/squid.keytab"
       CACHE_SIZE_MB: "200"
-      # activity log (ADR-023) into a spool made like the control plane makes it (mode 3733)
+      # activity log (ADR-023) into a spool made like the control plane makes it (mode 1733)
       ACTIVITY_LOG_ENABLED: "1"
     dns: ["10.228.0.2"]
     networks:

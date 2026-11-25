@@ -43,7 +43,7 @@ chmod 644 "$FILTER_DIR/lists/"*.domains
 filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "fail_closed": ["porn"]'
 # Activity log spool of squid-filter (ADR-023), made as the control plane makes it.
 mkdir -p "$FILTER_DIR/activity"
-chmod 3733 "$FILTER_DIR/activity"
+chmod 1733 "$FILTER_DIR/activity"
 
 # squid-old: the data-plane image 7.3.7 pins, the last one without ADR-016 (lists-sync.sh,
 # noauth). A constant on purpose, not DEFAULT_IMAGE: it stands for what installed instances run

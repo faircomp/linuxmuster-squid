@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     activity_dir: str = "/var/lib/linuxmuster-squid/activity"
     activity_spool_dir: str = "/var/spool/linuxmuster-squid/activity"
     activity_audit_retention_days: int = 365
+    # "Unterricht" of the activity view (local time of filter_timezone), HH:MM-HH:MM
+    activity_lesson_hours: str = "07:45-16:00"
     docker_host: str | None = None
     bind_host: str = "127.0.0.1"
     bind_port: int = 8080
@@ -61,6 +63,16 @@ class Settings(BaseSettings):
     tls_allowed_clients: list[str] = []  # addresses/CIDRs; empty = any peer that reaches it
 
     model_config = SettingsConfigDict(env_prefix=_ENV_PREFIX)
+
+    @field_validator("activity_lesson_hours")
+    @classmethod
+    def _v_lesson_hours(cls, v: str) -> str:
+        import re
+
+        m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)", v.strip())
+        if m is None or (m[1], m[2]) >= (m[3], m[4]):
+            raise ValueError("activity_lesson_hours must be HH:MM-HH:MM, start before end")
+        return v.strip()
 
     @field_validator("activity_audit_retention_days")
     @classmethod

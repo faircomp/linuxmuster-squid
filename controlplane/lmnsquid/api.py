@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
-from . import activity, activity_api
+from . import activity, activity_api, activity_query
 from . import catalog as catalog_mod
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
@@ -840,5 +840,15 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    activity_api.register(app, settings, store, auth, _require, _apply, lambda n: docker.status(n))
+    activity_api.register(
+        app,
+        settings,
+        store,
+        auth,
+        _require,
+        lambda inst: _ensure(inst),
+        lambda n: docker.status(n),
+        lambda inst: docker.is_current(inst),
+        activity_query.Categorizer(settings.catalog_dir, lambda: catalog_paths.config()),
+    )
     return app

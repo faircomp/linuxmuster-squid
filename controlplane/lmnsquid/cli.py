@@ -1103,6 +1103,7 @@ def activity_timeline(
     instance: list[str] = _INST_OPT,
     scope: Optional[str] = _SCOPE_OPT,
     minute: bool = typer.Option(False, help="per minute and domain (at most 2 days)"),
+    domain: Optional[str] = typer.Option(None, help="with --minute: only this domain"),
     limit: int = typer.Option(1000),
     offset: int = typer.Option(0),
 ) -> None:
@@ -1114,10 +1115,52 @@ def activity_timeline(
             "resolution": "minute" if minute else "hour",
             "limit": limit,
             "offset": offset,
+            "domain": domain,
         }
     )
     with _get_client() as c:
         _emit(c.post("/v1/activity/timeline", json=body))
+
+
+@activity_app.command("day")
+def activity_day(
+    name: str = typer.Argument(..., help="user (sAMAccountName)"),
+    date: Optional[str] = typer.Option(None, help="YYYY-MM-DD (default: today)"),
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+) -> None:
+    """One user's day: active minutes and the domains with the minutes they were used in."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    day = (
+        date or datetime.datetime.now(ZoneInfo(load_settings().filter_timezone)).date().isoformat()
+    )
+    body = {
+        "user": name,
+        "day": day,
+        "instances": instance or None,
+        "audit": {"actor": _actor(), "role": "cli", "scope": scope},
+    }
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/day", json=body))
+
+
+@activity_app.command("blocked")
+def activity_blocked(
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    limit: int = typer.Option(100),
+) -> None:
+    """Blocked attempts per domain: how often, by how many users, the category."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    body["limit"] = limit
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/blocked", json=body))
 
 
 @activity_app.command("domains")

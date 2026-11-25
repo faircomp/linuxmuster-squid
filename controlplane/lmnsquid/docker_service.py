@@ -367,6 +367,16 @@ class DockerService:
             f"container for {inst.name!r} did not become healthy: {reason}{restored}"
         )
 
+    def is_current(self, inst: Instance) -> bool:
+        """Whether a running container already carries the spec of ``inst`` (no pull)."""
+        existing = self._get(inst.name)
+        if existing is None or existing.labels.get(SPEC_LABEL) != self.fingerprint(
+            self.spec_for(inst)
+        ):
+            return False
+        existing.reload()
+        return bool((existing.attrs.get("State") or {}).get("Running", False))
+
     def _wait_healthy(self, container: Container) -> Optional[str]:
         """Return ``None`` once ``container`` is healthy, else why it is not.
 

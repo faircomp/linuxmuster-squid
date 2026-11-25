@@ -353,6 +353,14 @@ def test_cli_activity(
     assert r.exit_code == 0 and '"total": 0' in r.output, r.output
     r = runner.invoke(cli.app, ["activity", "timeline", "s1", "--minute", "--range", "hour"])
     assert r.exit_code == 0, r.output
+    r = runner.invoke(cli.app, ["activity", "day", "s1"])
+    assert r.exit_code == 0 and '"totals"' in r.output, r.output
+    r = runner.invoke(cli.app, ["activity", "blocked", "--range", "7d"])
+    assert r.exit_code == 0 and '"domains"' in r.output, r.output
+    r = runner.invoke(
+        cli.app, ["activity", "timeline", "s1", "--minute", "--range", "hour", "--domain", "a.b"]
+    )
+    assert r.exit_code == 0, r.output
     r = runner.invoke(cli.app, ["activity", "export", "--range", "hour"])
     assert r.exit_code == 0 and r.output.startswith("time,user,domain"), r.output
     r = runner.invoke(cli.app, ["activity", "users", "--range", "year"])

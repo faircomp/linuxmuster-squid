@@ -66,8 +66,10 @@ class Spool:
         name = f".part-{int(now):010d}-{self.token}-{self.seq:06d}"
         path = os.path.join(self.directory, name)
         try:
-            # 0640: the directory's set-group-id bit gives the file the control plane's group.
-            self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o640)
+            # 0644: the control plane (another user) reads it; nobody else on the host reaches
+            # the spool (its parent is 0750). No set-group-id directory: refused under the
+            # control plane's RestrictSUIDSGID=yes.
+            self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o644)
         except OSError as exc:
             self._problem(f"cannot create a file in {self.directory}: {exc.strerror}")
             return False
@@ -155,7 +157,7 @@ def main(argv: list[str]) -> int:
         log("usage: lmn-activity-logd <address:port> <directory>")
         return 1
     host, _, port = argv[1].rpartition(":")
-    os.umask(0o027)
+    os.umask(0o022)
     spool = Spool(argv[2])
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECV_BUFFER)

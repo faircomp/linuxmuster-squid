@@ -104,12 +104,14 @@ def test_parse_line_user_without_realm_and_blocked_flags() -> None:
         512,
         0,
         None,
+        False,
     )
+    assert parse_line(b"1 s1 a.b 200 NONE_NONE 0 -")[6] is True  # type: ignore[index]
     # squid may %-encode the @ of the principal
     assert parse_line(b"1 s1%40EX.LAN a.b 200 TCP_MISS 1 -")[1] == "s1"  # type: ignore[index]
-    assert parse_line(b"1 s1 a.b 403 TCP_DENIED 10 porn")[4:] == (1, "porn")  # type: ignore[index]
+    assert parse_line(b"1 s1 a.b 403 TCP_DENIED 10 porn")[4:6] == (1, "porn")  # type: ignore[index]
     assert parse_line(b"1 s1 a.b 403 TCP_DENIED 10 -")[4] == 1  # type: ignore[index]
-    assert parse_line(b"1 s1 a.b 200 NONE_NONE - ads")[3:] == (0, 1, "ads")  # type: ignore[index]
+    assert parse_line(b"1 s1 a.b 200 NONE_NONE - ads")[3:6] == (0, 1, "ads")  # type: ignore[index]
     # no ticket / a domain without authentication: no user, not counted
     assert parse_line(b"1 - healthcheck.invalid 407 TCP_DENIED 3497 -") is None
 
@@ -159,6 +161,125 @@ def test_collect_sums_per_minute_and_deletes_the_spool_file(env: Env) -> None:
         "SELECT n, first, last FROM uhd WHERE u = (SELECT id FROM users WHERE name='s1')"
     ).fetchone() == (3, T0 // 60, T0 // 60 + 1)
     assert oct(os.stat(Path(env.data) / env.inst.name / "2026-11-25.sqlite").st_mode)[-3:] == "600"
+
+
+def _rows(env: Env) -> list[tuple[Any, ...]]:
+    return (
+        env.db()
+        .execute(
+            "SELECT us.name, ho.name, sum(n), sum(x), max(c) FROM act JOIN users us ON us.id = u "
+            "JOIN hosts ho ON ho.id = h GROUP BY 1, 2 ORDER BY 1, 2"
+        )
+        .fetchall()
+    )
+
+
+def test_one_https_visit_is_one_request(env: Env) -> None:
+    """squid's lines as logged by squid 6.14 in the e2e: the peek of an allowed CONNECT, the error
+    page inside TLS of a refused one, an SNI in a category behind an allowed CONNECT."""
+    env.put(
+        # allowed: NONE_NONE/200 peek + TCP_TUNNEL/200
+        line(T0, "t1", "ok.example", 200, "NONE_NONE", 0)
+        + line(T0, "t1", "ok.example", 200, "TCP_TUNNEL", 2197)
+        # refused CONNECT (own blocklist): TCP_DENIED/200 + NONE_NONE/403 error page
+        + line(T0 + 1, "t1", "bad.example", 200, "TCP_DENIED", 0)
+        + line(T0 + 1, "t1", "bad.example", 403, "NONE_NONE", 3435)
+        # CONNECT allowed, SNI in a category: the peek line carries the category
+        + line(T0 + 2, "t1", "sni.example", 200, "NONE_NONE", 0, cat="porn")
+        + line(T0 + 2, "t1", "sni.example", 200, "TCP_TUNNEL", 0)
+        # a blocked side line alone (its CONNECT in another file) still counts
+        + line(T0 + 3, "t1", "alone.example", 403, "NONE_NONE", 10, cat="gambling")
+        # an allowed peek alone does not
+        + line(T0 + 4, "t1", "peek.example", 200, "NONE_NONE", 0)
+    )
+    c = env.collect()
+    assert c.side == 4
+    assert _rows(env) == [
+        ("t1", "alone.example", 1, 1, "gambling"),
+        ("t1", "bad.example", 1, 1, None),
+        ("t1", "ok.example", 1, 0, None),
+        ("t1", "sni.example", 1, 1, "porn"),
+    ]
+
+
+def test_spool_never_needs_a_set_id_bit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RestrictSUIDSGID=yes refuses S_ISUID/S_ISGID (lab 2026-11-25: 500 on switching on)."""
+    real_chmod, real_mkdir = os.chmod, os.mkdir
+
+    def chmod(path: Any, mode: int, *a: Any, **k: Any) -> None:
+        if mode & 0o6000:
+            raise PermissionError(1, "Operation not permitted (RestrictSUIDSGID)")
+        real_chmod(path, mode, *a, **k)
+
+    def mkdir(path: Any, mode: int = 0o777, *a: Any, **k: Any) -> None:
+        if mode & 0o6000:
+            raise PermissionError(1, "Operation not permitted (RestrictSUIDSGID)")
+        real_mkdir(path, mode, *a, **k)
+
+    monkeypatch.setattr(os, "chmod", chmod)
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    path = activity.ensure_spool(str(tmp_path / "spool"), "x-students")
+    assert path.stat().st_mode & 0o7777 == 0o1733
+
+
+def _unit_hardening() -> list[str]:
+    """The properties of linuxmuster-squid.service a user manager can apply as well."""
+    unit = Path(__file__).resolve().parents[2] / "packaging/systemd/linuxmuster-squid.service"
+    wanted = ("RestrictSUIDSGID=", "NoNewPrivileges=", "LockPersonality=", "RestrictNamespaces=")
+    return [ln.strip() for ln in unit.read_text().splitlines() if ln.strip().startswith(wanted)]
+
+
+def _user_systemd() -> bool:
+    import shutil
+
+    if shutil.which("systemd-run") is None:
+        return False
+    probe = subprocess.run(
+        ["systemd-run", "--user", "--quiet", "--wait", "--pipe", "true"],
+        capture_output=True,
+        timeout=30,
+    )
+    return probe.returncode == 0
+
+
+@pytest.mark.skipif(not _user_systemd(), reason="no systemd user manager (systemd-run --user)")
+def test_switching_on_works_under_the_units_restrictions(tmp_path: Path) -> None:
+    """ensure_spool run by systemd with the service's own restrictions (not only a mock)."""
+    props = _unit_hardening()
+    assert "RestrictSUIDSGID=yes" in props
+    root = Path(__file__).resolve().parents[1]
+    args = ["systemd-run", "--user", "--quiet", "--wait", "--pipe"]
+    for prop in props:
+        args += ["-p", prop]
+    code = (
+        f"import sys; sys.path.insert(0, {str(root)!r}); from lmnsquid import activity; "
+        f"print(oct(activity.ensure_spool({str(tmp_path / 'spool')!r}, 'x-students').stat().st_mode))"
+    )
+    out = subprocess.run(args + [sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith("1733")
+    # the old mode is what the restriction refuses (proves the test bites)
+    bad = subprocess.run(
+        args
+        + [
+            sys.executable,
+            "-c",
+            f"import os; os.mkdir({str(tmp_path / 'b')!r}); "
+            f"os.chmod({str(tmp_path / 'b')!r}, 0o3733)",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0 and "Operation not permitted" in bad.stderr
+
+
+def test_spool_of_a_disabled_instance_goes_once_empty(env: Env) -> None:
+    env.put(line(T0, "s1", "a.example"))
+    paths = activity.Paths(env.data, env.spool_root, ZONE)
+    off = _inst(activity_log_enabled=False, activity_ack_by=None, activity_ack_at=None)
+    activity.collect_all([off], paths, now=T0 + 3600)
+    assert env.total() == 1, "what was spooled while on is still collected"
+    assert not env.spool.exists()
 
 
 def test_a_file_collected_twice_is_counted_once(env: Env) -> None:
@@ -317,7 +438,7 @@ def test_receiver_finishes_files_on_time_and_on_sigterm(tmp_path: Path) -> None:
         done = _wait_files(tmp_path, "act-")
         assert len(done) == 1
         assert done[0].read_text().count("\n") == 2, "the line without a user is not written"
-        assert oct(done[0].stat().st_mode)[-3:] == "640"
+        assert oct(done[0].stat().st_mode)[-3:] == "644"
         _send(port, line(T0 + 1, "s2", "c.example"))
         _wait_files(tmp_path, ".part-")
     finally:
@@ -473,3 +594,94 @@ def test_queries_ignore_days_beyond_the_retention(env: Env) -> None:
     later = T0 + 10 * 86400
     q = Query(env.data, ZONE, [Source(env.inst.name, 7)], now=later)
     assert q.users(T0 - 3600, later, None)["total"] == 0
+
+
+def test_day_of_one_student(env: Env) -> None:
+    _fill(env)
+    env.put(line(T0 + 61, "s1", "a.example", 403, "TCP_DENIED", cat="gambling"))
+    env.collect()
+    q = env.query()
+    d = q.day("s1", datetime.date(2026, 11, 25))
+    assert [m[0] for m in d["minutes"]] == [T0, T0 + 60, T0 + 3600]
+    assert d["minutes"][1] == [T0 + 60, 2, 1, 1]
+    assert d["totals"] == {
+        "active_minutes": 3,
+        "requests": 4,
+        "blocked": 1,
+        "domains": 2,
+        "first": T0,
+        "last": T0 + 3600,
+    }
+    a = d["domains"][0]
+    assert (a["domain"], a["minutes"], a["requests"], a["blocked"], a["category"]) == (
+        "a.example",
+        2,
+        3,
+        1,
+        "gambling",
+    )
+    assert d["cursor"] == (T0 + 3600) // 60
+    # part of the day, and the live delta from a minute on
+    part = q.day("s1", datetime.date(2026, 11, 25), start=T0, end=T0 + 120)
+    assert part["totals"]["active_minutes"] == 2 and len(part["domains"]) == 1
+    live = q.day("s1", datetime.date(2026, 11, 25), since_minute=(T0 + 3600) // 60)
+    assert [m[0] for m in live["minutes"]] == [T0 + 3600]
+    assert live["totals"]["active_minutes"] == 3, "totals stay those of the day"
+    # nobody / another day / beyond the retention
+    assert q.day("nobody", datetime.date(2026, 11, 25))["minutes"] == []
+    assert q.day("s1", datetime.date(2026, 11, 24))["minutes"] == []
+    later = Query(env.data, ZONE, [Source(env.inst.name, 1)], now=T0 + 86400)
+    assert later.day("s1", datetime.date(2026, 11, 25))["minutes"] == []
+
+
+def test_day_adds_up_instances(tmp_path: Path) -> None:
+    a, b = Env(tmp_path / "a"), Env(tmp_path / "b")
+    b.data = a.data
+    b.inst = _inst(role="teachers")
+    b.spool = activity.ensure_spool(b.spool_root, b.inst.name)
+    a.put(line(T0, "s1", "x.example"))
+    b.put(line(T0, "s1", "x.example") + line(T0, "s1", "y.example"))
+    a.collect()
+    b.collect()
+    q = Query(a.data, ZONE, [Source(a.inst.name, 7), Source(b.inst.name, 7)], now=T0 + 600)
+    d = q.day("s1", datetime.date(2026, 11, 25))
+    assert d["minutes"] == [[T0, 3, 0, 2]]
+    assert {x["domain"]: x["requests"] for x in d["domains"]} == {"x.example": 2, "y.example": 1}
+
+
+def test_drill_down_of_one_domain(env: Env) -> None:
+    _fill(env)
+    rows = env.query().timeline("s1", T0, T0 + 7200, "minute", domain="a.example")["rows"]
+    assert [(r["t"], r["domain"]) for r in rows] == [(T0, "a.example"), (T0 + 60, "a.example")]
+
+
+def test_blocked_attempts_of_a_group(env: Env) -> None:
+    _fill(env)
+    env.put(line(T0 + 5, "s1", "b.example", 403, "TCP_DENIED", cat="porn"))
+    env.collect()
+    q = env.query()
+    got = q.blocked(T0 - 3600, T0 + 7200, ["s1", "s2"])["domains"]
+    assert got == [{"domain": "b.example", "blocked": 2, "users": 2, "category": "porn"}]
+    assert q.blocked(T0 - 3600, T0 + 7200, ["t1"])["domains"] == []
+    assert q.blocked(T0 + 120, T0 + 180, ["s1", "s2"])["total"] == 0, "partial range"
+
+
+def test_categories_of_allowed_domains_and_background(env: Env, tmp_path: Path) -> None:
+    from conftest import make_catalog
+
+    from lmnsquid import catalog as catalog_mod
+    from lmnsquid.activity_query import Categorizer
+
+    make_catalog(tmp_path / "catalog", {"ads": ["a.example"], "porn": ["b.example"]})
+    cat = Categorizer(str(tmp_path / "catalog"), catalog_mod.load_config)
+    labels, background, _order = cat.meta()
+    assert labels["porn"] and "ads" in background and "porn" not in background
+    _fill(env)
+    q = Query(env.data, ZONE, [Source(env.inst.name, 7)], now=T0 + 3600, categorizer=cat)
+    top = {d["domain"]: d for d in q.domains(T0 - 3600, T0 + 7200, None)["domains"]}
+    assert top["a.example"]["categories"] == ["ads"] and top["a.example"]["background"]
+    assert top["b.example"]["categories"] == ["porn"] and not top["b.example"]["background"]
+    shown = q.domains(T0 - 3600, T0 + 7200, None, hide_background=True)["domains"]
+    assert "a.example" not in {d["domain"] for d in shown}
+    day = q.day("s1", datetime.date(2026, 11, 25))
+    assert next(d for d in day["domains"] if d["domain"] == "a.example")["background"] is True

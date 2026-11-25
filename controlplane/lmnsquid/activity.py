@@ -47,7 +47,7 @@ STALE_PART_SECONDS = 300
 FUTURE_SLACK_SECONDS = 86400
 MAX_HOST = 253
 MAX_USER = 64
-SPOOL_MODE = 0o3733  # owner rwx; others may create (squid's proxy user), not list; sticky+setgid
+SPOOL_MODE = 0o1733  # owner rwx; others may create (squid's proxy user), not list; sticky
 DAY_SUFFIX = ".sqlite"
 
 SCHEMA = """
@@ -76,7 +76,13 @@ CREATE TABLE IF NOT EXISTS ingested(f TEXT PRIMARY KEY, at INTEGER NOT NULL) WIT
 
 
 class ActivityError(Exception):
-    """A request the activity log cannot serve (bad input, limit), with a readable reason."""
+    """A request the activity log cannot serve (bad input, limit), with a readable reason and a
+    code the WebUI translates (``invalid``, ``range_too_long``, ``too_many_users``,
+    ``too_many_hits``, ``query_too_large``)."""
+
+    def __init__(self, message: str, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # -- paths ------------------------------------------------------------------------------------
@@ -99,10 +105,12 @@ def spool_dir(root: str, name: str) -> Path:
 def ensure_spool(root: str, name: str) -> Path:
     """The instance's spool (created before Docker mounts it, else Docker makes a root dir).
 
-    Mode 3733: squid's ``proxy`` user in the container may create files there but cannot list
-    the directory; the set-group-id bit gives its files the control plane's group, which reads
-    them (0640); the sticky bit keeps one writer from removing another's files, the owner (the
-    control plane) removes them after collecting.
+    Mode 1733: squid's ``proxy`` user in the container may create files there but cannot list
+    the directory; the sticky bit keeps one writer from removing another's files, the owner (the
+    control plane) reads and removes them after collecting. The receiver writes its files 0644:
+    nobody else on the host reaches them, ``activity_spool_dir`` itself is 0750 lmnsquid. No
+    set-group-id bit: the service runs with ``RestrictSUIDSGID=yes``, which refuses it (lab
+    2026-11-25, the first design used 3733).
     """
     base = Path(root)
     base.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -174,6 +182,17 @@ def apply_retention(
     return removed
 
 
+def remove_spool_if_empty(root: str, name: str) -> bool:
+    """Remove the spool of an instance whose log is off once nothing waits in it."""
+    try:
+        spool_dir(root, name).rmdir()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def purge_instance(data_root: str, spool_root: str, name: str) -> None:
     """Delete everything the activity log holds of ``name``: day files and spool."""
     shutil.rmtree(data_dir(data_root, name), ignore_errors=True)
@@ -237,18 +256,24 @@ class Counters:
     lines: int = 0
     used: int = 0
     anonymous: int = 0
+    side: int = 0
     broken: int = 0
     dropped_old: int = 0
     rows: int = 0
     days: set[str] = field(default_factory=set)
 
 
-def parse_line(line: bytes) -> tuple[int, str, str, int, int, str | None] | None:
-    """``(epoch second, user, host, bytes, blocked, category)`` of one log line.
+Parsed = tuple[int, str, str, int, int, str | None, bool]
+
+
+def parse_line(line: bytes) -> Parsed | None:
+    """``(epoch second, user, host, bytes, blocked, category, side)`` of one log line.
 
     Format ``lmnactivity``: ``%ts %un %>rd %>Hs %Ss %<st %{category}note``. ``None`` for a line
     without a user (``-``: no ticket, a domain without authentication). Raises ``ValueError``
-    for a broken line.
+    for a broken line. ``side`` marks squid's ``NONE_NONE`` lines: the SNI peek of a CONNECT
+    (``NONE_NONE/200``) and the error page served inside TLS for a refused CONNECT
+    (``NONE_NONE/403 GET https://…``) belong to the CONNECT's own line (see :func:`aggregate`).
     """
     parts = line.split(None, 6)
     if len(parts) < 6:
@@ -276,7 +301,8 @@ def parse_line(line: bytes) -> tuple[int, str, str, int, int, str | None] | None
     blocked = int(
         category is not None or status == b"403" or squid_status.startswith(b"TCP_DENIED")
     )
-    return ts, user, host, max(size, 0), blocked, category
+    side = squid_status.startswith(b"NONE")
+    return ts, user, host, max(size, 0), blocked, category, side
 
 
 class DayMapper:
@@ -300,6 +326,10 @@ Key = tuple[str, int, str]  # user, minute, host
 Agg = dict[datetime.date, dict[Key, list]]
 
 
+# A side line belongs to the CONNECT line of the same user and domain within this many seconds.
+SIDE_WINDOW = 2
+
+
 def aggregate(
     lines: Iterable[bytes],
     days: DayMapper,
@@ -307,8 +337,17 @@ def aggregate(
     keep_from: datetime.date | None,
     now: float,
 ) -> Agg:
-    """Sum the lines of one spool file per local day, user, minute and domain."""
+    """Sum the lines of one spool file per local day, user, minute and domain.
+
+    One HTTPS visit is one request: squid logs a CONNECT (``TCP_TUNNEL`` or ``TCP_DENIED``) plus
+    a ``NONE_NONE`` side line (the SNI peek, or the error page of a refused CONNECT). A side
+    line next to its CONNECT line adds nothing but, if it says "blocked" (an SNI in a filter
+    category behind an allowed CONNECT), marks that request blocked with its category. A side
+    line without such a partner counts only when it is a blocked attempt (a peek of an allowed
+    CONNECT alone is the tunnel's, which is in the same or a neighbouring file).
+    """
     out: Agg = {}
+    parsed_lines: list[Parsed] = []
     for line in lines:
         counters.lines += 1
         try:
@@ -319,27 +358,55 @@ def aggregate(
         if parsed is None:
             counters.anonymous += 1
             continue
-        ts, user, host, size, blocked, category = parsed
+        ts = parsed[0]
         if ts > now + FUTURE_SLACK_SECONDS or ts <= 0:
             counters.broken += 1
             continue
-        minute = ts // 60
-        day = days.day(minute)
-        if keep_from is not None and day < keep_from:
+        if keep_from is not None and days.day(ts // 60) < keep_from:
             counters.dropped_old += 1
             continue
-        counters.used += 1
-        bucket = out.setdefault(day, {})
+        parsed_lines.append(parsed)
+
+    def add(ts: int, user: str, host: str, size: int, blocked: int, category: str | None) -> list:
+        minute = ts // 60
+        bucket = out.setdefault(days.day(minute), {})
         key = (user, minute, host)
         row = bucket.get(key)
         if row is None:
-            bucket[key] = [1, size, blocked, category]
-        else:
-            row[0] += 1
-            row[1] += size
-            row[2] += blocked
-            if category is not None:
-                row[3] = category
+            row = bucket[key] = [0, 0, 0, None]
+        row[0] += 1
+        row[1] += size
+        row[2] += blocked
+        if category is not None:
+            row[3] = category
+        counters.used += 1
+        return row
+
+    # CONNECT and plain lines first; remember them for their side lines
+    partners: dict[tuple[str, str], list[list]] = {}
+    for ts, user, host, size, blocked, category, side in parsed_lines:
+        if side:
+            continue
+        row = add(ts, user, host, size, blocked, category)
+        partners.setdefault((user, host), []).append([ts, blocked, row])
+    for ts, user, host, size, blocked, category, side in parsed_lines:
+        if not side:
+            continue
+        partner = next(
+            (p for p in partners.get((user, host), ()) if abs(p[0] - ts) <= SIDE_WINDOW), None
+        )
+        if partner is not None:
+            counters.side += 1
+            if blocked and not partner[1]:
+                partner[1] = 1
+                partner[2][2] += 1
+                if category is not None:
+                    partner[2][3] = category
+            continue
+        if not blocked:
+            counters.side += 1
+            continue
+        add(ts, user, host, size, blocked, category)
     return out
 
 
@@ -548,6 +615,8 @@ def collect_all(
             results[inst.name] = collect_instance(
                 inst, paths.data_root, paths.spool_root, paths.zone, now
             )
+            if not inst.activity_log_enabled and has_spool:
+                remove_spool_if_empty(paths.spool_root, inst.name)
         except (OSError, sqlite3.Error) as exc:
             logger.error("activity: collecting %s failed: %s", inst.name, exc)
     return results
@@ -583,6 +652,13 @@ def iter_instances(instances_dir: str) -> Iterator[Instance]:
     yield from Store(instances_dir).list()
 
 
+class _JournalFormatter(logging.Formatter):
+    LEVELS = {logging.ERROR: 3, logging.WARNING: 4, logging.INFO: 5}
+
+    def format(self, record: logging.LogRecord) -> str:
+        return f"<{self.LEVELS.get(record.levelno, 6)}>{super().format(record)}"
+
+
 def main(argv: list[str] | None = None) -> int:
     """``lmnsquid-activity collect``: one collector run (the systemd timer calls it)."""
     from .config import load_settings
@@ -591,7 +667,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("collect", help="collect the spools into the day files, apply the retention")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # The unit runs with LogLevelMax=notice, so its idle runs leave nothing in the journal (also
+    # not systemd's "Starting/Finished", which are info): work lines go out as notice, errors as
+    # err, through the journal's <N> level prefix.
+    handler = logging.StreamHandler()
+    handler.setFormatter(_JournalFormatter("%(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     settings = load_settings()
     if args.command == "collect":
         paths = Paths(

@@ -303,3 +303,156 @@ def test_spec_gets_the_spool_only_while_on(tmp_path: Path) -> None:
             )
         )
     )
+
+
+def test_a_failed_switch_on_changes_nothing_and_says_why(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    docker: Any,
+    store: Store,
+) -> None:
+    """Lab 2026-11-25 (A1): the definition said "on" after a 500 and switching on again did
+    nothing. Now the definition is written only after the container step succeeded."""
+    _create(client, auth_headers, instance_data)
+    real = docker.ensure_running
+
+    def failing(inst: Instance) -> Any:
+        if inst.activity_log_enabled:
+            raise RuntimeError("container did not become healthy")
+        return real(inst)
+
+    docker.ensure_running = failing
+    r = _enable(client, auth_headers)
+    assert r.status_code == 500
+    detail = r.json()["detail"]
+    assert detail["code"] == "apply_failed" and "not changed" in detail["message"]
+    stored = store.get(NAME)
+    assert stored is not None and not stored.activity_log_enabled and stored.activity_ack_by is None
+    docker.ensure_running = real
+    assert _enable(client, auth_headers).status_code == 200
+    assert docker.containers[NAME]["env"]["ACTIVITY_LOG_ENABLED"] == "1"
+
+
+def test_switching_on_again_applies_a_definition_the_container_lacks(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    docker: Any,
+    store: Store,
+) -> None:
+    _create(client, auth_headers, instance_data)
+    _enable(client, auth_headers)
+    # a container that lost the log (an older failure, a manual docker run)
+    docker.containers[NAME]["env"].pop("ACTIVITY_LOG_ENABLED")
+    calls = len(docker.ensure_calls)
+    assert _enable(client, auth_headers).status_code == 200
+    assert len(docker.ensure_calls) == calls + 1
+    assert docker.containers[NAME]["env"]["ACTIVITY_LOG_ENABLED"] == "1"
+    # already as defined: nothing replaced
+    assert _enable(client, auth_headers).status_code == 200
+    assert len(docker.ensure_calls) == calls + 1
+
+
+def test_switching_off_removes_the_empty_spool(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Settings,
+) -> None:
+    _create(client, auth_headers, instance_data)
+    _enable(client, auth_headers)
+    spool = Path(settings.activity_spool_dir) / NAME
+    assert spool.is_dir() and oct(spool.stat().st_mode & 0o7777) == "0o1733"
+    r = client.put(f"/v1/instances/{NAME}/activity", json={"enabled": False}, headers=auth_headers)
+    assert r.status_code == 200
+    assert not spool.exists()
+
+
+def test_light_overview_for_the_views(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Settings,
+) -> None:
+    _create(client, auth_headers, instance_data)
+    _enable(client, auth_headers)
+    _seed(settings, int(time.time()))
+    r = client.get("/v1/activity", params={"usage": "false"}, headers=auth_headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["lesson_hours"] == ["07:45", "16:00"]
+    inst = body["instances"][0]
+    assert inst["days"] == 1 and inst["oldest"] and "usage" not in inst
+    assert "category_labels" in body and "background_categories" in body
+
+
+def test_day_query_is_audited_and_revalidated(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Settings,
+) -> None:
+    _create(client, auth_headers, instance_data)
+    _enable(client, auth_headers)
+    now = int(time.time())
+    _seed(settings, now)
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    day = dt.datetime.fromtimestamp(now, ZoneInfo("Europe/Berlin")).date().isoformat()
+    body = {
+        "user": "s2",
+        "day": day,
+        "users": ["s1", "s2"],
+        "audit": {"actor": "lehrer1", "role": "teacher", "scope": "user s2"},
+    }
+    r = client.post("/v1/activity/day", json=body, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["totals"]["blocked"] == 1 and data["domains"][0]["domain"] == "b.example"
+    etag = r.headers["etag"]
+    again = client.post(
+        "/v1/activity/day", json=body, headers={**auth_headers, "If-None-Match": etag}
+    )
+    assert again.status_code == 304
+    lines = [e for e in _audit_lines(settings) if e["action"] == "day"]
+    assert len(lines) == 2, "the 304 is audited as well"
+    assert lines[0]["user"] == "s2" and lines[0]["actor"] == "lehrer1"
+    out = client.post("/v1/activity/day", json={**body, "user": "t1"}, headers=auth_headers)
+    assert out.status_code == 403 and out.json()["detail"]["code"] == "not_in_scope"
+
+
+def test_blocked_and_drill_down_endpoints(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Settings,
+) -> None:
+    _create(client, auth_headers, instance_data)
+    _enable(client, auth_headers)
+    now = int(time.time())
+    _seed(settings, now)
+    r = client.post("/v1/activity/blocked", json=_q(now, users=["s1", "s2"]), headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["domains"] == [
+        {"domain": "b.example", "blocked": 1, "users": 1, "category": "porn"}
+    ]
+    r = client.post(
+        "/v1/activity/timeline",
+        json=_q(now, users=["s1"], user="s1", resolution="minute", domain="a.example"),
+        headers=auth_headers,
+    )
+    assert r.status_code == 200 and [x["domain"] for x in r.json()["rows"]] == ["a.example"]
+    assert [e for e in _audit_lines(settings) if e.get("domain") == "a.example"]
+
+
+def test_limit_errors_carry_a_code(
+    client: TestClient, auth_headers: dict[str, str], instance_data: dict[str, Any]
+) -> None:
+    _create(client, auth_headers, instance_data)
+    now = int(time.time())
+    r = client.post(
+        "/v1/activity/users", json={**_q(now), "since": now - 400 * 86400}, headers=auth_headers
+    )
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "range_too_long"

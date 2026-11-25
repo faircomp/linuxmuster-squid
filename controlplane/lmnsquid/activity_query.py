@@ -17,7 +17,10 @@ import csv
 import datetime
 import io
 import json
+import logging
+import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +28,10 @@ from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 from . import activity
+from . import filterdecision as fd
 from .activity import ActivityError
+
+logger = logging.getLogger("lmnsquid.activity")
 
 DAY = 86400
 MAX_RANGE_DAYS = 366
@@ -39,6 +45,106 @@ MAX_TIMELINE_ROWS = 5000
 MAX_SEARCH_CANDIDATES = 5000
 TIME_BUDGET = 20.0
 ACTIVE_SECONDS = 300
+MAX_DAY_DOMAINS = 200
+SLOW_SECONDS = 1.0
+# catalog groups whose domains are background services (ads, trackers, telemetry), not pages a
+# student opened: hidden in the views on request
+BACKGROUND_GROUPS = ("ads", "telemetry")
+
+
+class Categorizer:
+    """Category ids of domains (also of allowed ones) from the host's catalog and own lists,
+    their German labels, and which of them are background services.
+
+    The catalog file is opened once and again only when ``current.sqlite`` changes; the labels
+    come from the catalog description (``sources.yml``) and the admin's own categories, read again
+    after 60 s. Nothing of it is activity data.
+    """
+
+    def __init__(self, catalog_dir: str, config: Callable[[], Any] | None = None) -> None:
+        self.catalog_dir = catalog_dir
+        self.config = config
+        self.lock = threading.Lock()
+        self._catalog: fd.Catalog | None = None
+        self._stamp: tuple[int, int] | None = None
+        self._custom: tuple[float, dict[str, frozenset[str]], dict[str, str]] | None = None
+        self._meta: tuple[float, dict[str, str], list[str], list[str]] | None = None
+
+    def _current(self) -> fd.Catalog | None:
+        path = os.path.join(self.catalog_dir, "current.sqlite")
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = (st.st_ino, st.st_mtime_ns)
+        if stamp != self._stamp:
+            if self._catalog is not None:
+                self._catalog.close()
+            try:
+                self._catalog = fd.Catalog(path)
+            except Exception:  # noqa: BLE001 - an unusable catalog: no categories, no error
+                self._catalog = None
+            self._stamp = stamp
+        return self._catalog
+
+    def _own(self) -> tuple[dict[str, frozenset[str]], dict[str, str]]:
+        now = time.monotonic()
+        if self._custom is None or now - self._custom[0] > 60:
+            lists, labels = fd.read_custom(os.path.join(self.catalog_dir, "custom"))
+            self._custom = (now, lists, labels)
+        return self._custom[1], self._custom[2]
+
+    def meta(self) -> tuple[dict[str, str], list[str], list[str]]:
+        """(labels {id: label}, background ids, the order of the categories)."""
+        now = time.monotonic()
+        with self.lock:
+            if self._meta is None or now - self._meta[0] > 60:
+                labels: dict[str, str] = {}
+                background: list[str] = []
+                order: list[str] = []
+                try:
+                    config = self.config() if self.config else None
+                except Exception:  # noqa: BLE001 - labels are a convenience
+                    config = None
+                for cat in getattr(config, "categories", None) or []:
+                    labels[str(cat["id"])] = str(cat.get("label") or cat["id"])
+                    order.append(str(cat["id"]))
+                    if cat.get("group") in BACKGROUND_GROUPS:
+                        background.append(str(cat["id"]))
+                _lists, own_labels = self._own()
+                labels.update(own_labels)
+                order += sorted(own_labels)
+                self._meta = (now, labels, background, order)
+            return self._meta[1], self._meta[2], self._meta[3]
+
+    def lookup(self, hosts: list[str]) -> dict[str, list[str]]:
+        """Category ids of each host (catalog and own lists), in the order of the categories."""
+        _labels, background, order = self.meta()
+        rank = {cid: i for i, cid in enumerate(order)}
+        out: dict[str, list[str]] = {}
+        with self.lock:
+            catalog = self._current()
+            own, _own_labels = self._own()
+            for host in hosts:
+                found: set[str] = set()
+                parts = fd.suffixes(host)
+                if catalog is not None:
+                    try:
+                        fmask, _hits = catalog.lookup(host, parts)
+                    except sqlite3.Error:
+                        fmask = 0
+                    for bit, (_src, cid) in catalog.feeds.items():
+                        if fmask & (1 << bit):
+                            found.add(cid)
+                for cid, names in own.items():
+                    if fd.listed(host, names, parts):
+                        found.add(cid)
+                if found:
+                    # pages first, background services last
+                    out[host] = sorted(
+                        found, key=lambda c: (c in background, rank.get(c, len(rank)), c)
+                    )
+        return out
 
 
 @dataclass
@@ -61,21 +167,25 @@ class Budget:
 
     def check(self) -> None:
         if self.expired():
-            raise ActivityError("query too large: choose a shorter range or fewer users")
+            raise ActivityError(
+                "query too large: choose a shorter range or fewer users", "query_too_large"
+            )
 
 
 def check_range(since: int, until: int, max_seconds: int = MAX_RANGE_DAYS * DAY) -> None:
     if since < 0 or until <= since:
         raise ActivityError("until must be after since")
     if until - since > max_seconds:
-        raise ActivityError(f"range too long (at most {max_seconds // DAY or 1} days)")
+        raise ActivityError(
+            f"range too long (at most {max_seconds // DAY or 1} days)", "range_too_long"
+        )
 
 
 def check_users(users: list[str] | None) -> list[str] | None:
     if users is None:
         return None
     if len(users) > MAX_USERS:
-        raise ActivityError(f"too many users (at most {MAX_USERS})")
+        raise ActivityError(f"too many users (at most {MAX_USERS})", "too_many_users")
     cleaned = sorted({u.strip().lower() for u in users if isinstance(u, str) and u.strip()})
     return cleaned
 
@@ -92,9 +202,11 @@ class Query:
         sources: list[Source],
         now: float | None = None,
         budget: Budget | None = None,
+        categorizer: Categorizer | None = None,
     ) -> None:
         self.data_root = data_root
         self.zone = zone
+        self.categorizer = categorizer
         self.sources = sources
         self.now = time.time() if now is None else now
         self.budget = budget or Budget()
@@ -129,6 +241,24 @@ class Query:
         out.sort(key=lambda item: item[0])
         return out
 
+    def _categories(self, hosts: list[str]) -> tuple[dict[str, list[str]], set[str]]:
+        if self.categorizer is None or not hosts:
+            return {}, set()
+        _labels, background, _order = self.categorizer.meta()
+        return self.categorizer.lookup(hosts), set(background)
+
+    def day_files(self, day: datetime.date) -> list[Path]:
+        """The files of one local day (one per instance), within each instance's retention."""
+        today = activity.today_in(self.zone, self.now)
+        out = []
+        for source in self.sources:
+            if day < activity.oldest_kept(today, source.retention_days) or day > today:
+                continue
+            path = activity.data_dir(self.data_root, source.name) / activity.day_name(day)
+            if path.is_file():
+                out.append(path)
+        return out
+
     def _open(self, path: Path) -> sqlite3.Connection:
         db = activity.connect_day(path, create=False)
         db.set_progress_handler(self.budget.handler(), 20_000)
@@ -145,7 +275,7 @@ class Query:
         except sqlite3.OperationalError as exc:
             if "interrupted" in str(exc):
                 raise ActivityError(
-                    "query too large: choose a shorter range or fewer users"
+                    "query too large: choose a shorter range or fewer users", "query_too_large"
                 ) from None
             raise
         finally:
@@ -254,8 +384,10 @@ class Query:
         resolution: str = "hour",
         limit: int = 1000,
         offset: int = 0,
+        domain: str | None = None,
     ) -> dict[str, Any]:
-        """One user's activity: per hour (heat map) or per minute and domain."""
+        """One user's activity: per hour (heat map) or per minute and domain; ``domain`` (minute
+        resolution only) keeps the minutes of that one domain (the drill-down)."""
         user = user.strip().lower()
         if not user:
             raise ActivityError("user missing")
@@ -267,11 +399,15 @@ class Query:
             for _day, path, _whole in self.files(since, until):
 
                 def work_m(db: sqlite3.Connection) -> None:
+                    extra, args = "", []
+                    if domain:
+                        extra = " AND act.h = (SELECT id FROM hosts WHERE name = ?)"
+                        args = [domain.strip().lower()]
                     for m, host, n, b, x, c in db.execute(
                         "SELECT act.m, ho.name, act.n, act.b, act.x, act.c FROM act "
                         "JOIN hosts ho ON ho.id = act.h WHERE act.u = "
-                        "(SELECT id FROM users WHERE name = ?) AND act.m BETWEEN ? AND ?",
-                        [user, ms, me],
+                        "(SELECT id FROM users WHERE name = ?) AND act.m BETWEEN ? AND ?" + extra,
+                        [user, ms, me, *args],
                     ):
                         row = rows.setdefault((m, host), [0, 0, 0, None])
                         row[0] += n
@@ -333,8 +469,11 @@ class Query:
         until: int,
         users: list[str] | None,
         limit: int = 50,
+        hide_background: bool = False,
     ) -> dict[str, Any]:
-        """Top domains of the users (or of everyone): requests, bytes, blocked, users, category."""
+        """Top domains of the users (or of everyone): requests, bytes, blocked, users, category
+        (of a blocked request), the catalog's categories of the domain and whether it is a
+        background service (ads, trackers, telemetry); ``hide_background`` leaves those out."""
         check_range(since, until)
         users = check_users(users)
         limit = max(1, min(limit, MAX_DOMAIN_LIMIT))
@@ -370,7 +509,15 @@ class Query:
                     row[3] = c or row[3]
 
             self._run(path, work)
-        ordered = sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0]))[:limit]
+        ordered = sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0]))
+        cats, background = self._categories([h for h, _r in ordered[: limit * 4]])
+        if hide_background:
+            ordered = [
+                kv
+                for kv in ordered[: limit * 4]
+                if not (cats.get(kv[0]) and set(cats[kv[0]]) <= background)
+            ]
+        ordered = ordered[:limit]
         top = [host for host, _row in ordered]
         who: dict[str, set[str]] = {host: set() for host in top}
         if top:
@@ -407,10 +554,154 @@ class Query:
                     "bytes": b,
                     "blocked": x,
                     "category": c,
+                    "categories": cats.get(host, []),
+                    "background": bool(cats.get(host)) and set(cats[host]) <= background,
                     "users": len(who.get(host, ())),
                 }
                 for host, (n, b, x, c) in ordered
             ],
+        }
+
+    def blocked(
+        self, since: int, until: int, users: list[str] | None, limit: int = 100
+    ) -> dict[str, Any]:
+        """Blocked attempts of the users per domain: how often, by how many, the category."""
+        check_range(since, until)
+        users = check_users(users)
+        limit = max(1, min(limit, MAX_DOMAIN_LIMIT))
+        if users == []:
+            return {"total": 0, "domains": []}
+        ms, me = since // 60, (until - 1) // 60
+        acc: dict[str, list[Any]] = {}
+        for _day, path, whole in self.files(since, until):
+
+            def work(db: sqlite3.Connection, whole: bool = whole) -> None:
+                if whole:
+                    w, a = self._user_filter(users, "uhd.u")
+                    sql = (
+                        "SELECT ho.name, us.name, sum(uhd.x), max(uhd.c) FROM uhd "
+                        "JOIN hosts ho ON ho.id = uhd.h JOIN users us ON us.id = uhd.u "
+                        "WHERE uhd.x > 0" + w + " GROUP BY uhd.h, uhd.u"
+                    )
+                    params: list[Any] = a
+                else:
+                    w, a = self._user_filter(users, "act.u")
+                    sql = (
+                        "SELECT ho.name, us.name, sum(act.x), max(act.c) FROM act "
+                        "JOIN hosts ho ON ho.id = act.h JOIN users us ON us.id = act.u "
+                        "WHERE act.x > 0 AND act.m BETWEEN ? AND ?" + w + " GROUP BY act.h, act.u"
+                    )
+                    params = [ms, me, *a]
+                for host, name, x, c in db.execute(sql, params):
+                    row = acc.setdefault(host, [0, set(), None])
+                    row[0] += x
+                    row[1].add(name)
+                    row[2] = c or row[2]
+
+            self._run(path, work)
+        ordered = sorted(acc.items(), key=lambda kv: (-len(kv[1][1]), -kv[1][0], kv[0]))
+        return {
+            "total": len(ordered),
+            "domains": [
+                {"domain": host, "blocked": x, "users": len(who), "category": c}
+                for host, (x, who, c) in ordered[:limit]
+            ],
+        }
+
+    def day(
+        self,
+        user: str,
+        day: datetime.date,
+        start: int | None = None,
+        end: int | None = None,
+        since_minute: int | None = None,
+        domain_limit: int = 100,
+    ) -> dict[str, Any]:
+        """One user's day: active minutes (requests, blocked, domains per minute) and the domains
+        with the minutes they were used in, from the primary key (user, minute) only.
+
+        ``start``/``end`` (epoch seconds, within the day) narrow it to a part of the day;
+        ``since_minute`` returns only the minutes from that one on (the live delta), the domains
+        and totals stay those of the whole range.
+        """
+        user = user.strip().lower()
+        if not user:
+            raise ActivityError("user missing")
+        day_start, day_end = self._day_bounds(day)
+        start = day_start if start is None else max(day_start, start)
+        end = day_end if end is None else min(day_end, end)
+        if end <= start:
+            raise ActivityError("until must be after since")
+        domain_limit = max(1, min(domain_limit, MAX_DAY_DOMAINS))
+        ms, me = start // 60, (end - 1) // 60
+        first_minute = ms if since_minute is None else max(ms, since_minute - 1)
+        minutes: dict[int, list[int]] = {}
+        domains: dict[str, list[Any]] = {}
+        for path in self.day_files(day):
+
+            def work(db: sqlite3.Connection) -> None:
+                uid = db.execute("SELECT id FROM users WHERE name = ?", [user]).fetchone()
+                if uid is None:
+                    return
+                for m, n, x, d in db.execute(
+                    "SELECT m, sum(n), sum(x), count(*) FROM act WHERE u = ? AND m BETWEEN ? AND ? "
+                    "GROUP BY m",
+                    [uid[0], ms, me],
+                ):
+                    row = minutes.setdefault(m, [0, 0, 0])
+                    row[0] += n
+                    row[1] += x
+                    row[2] = max(row[2], d)
+                for host, mins, n, x, c, first, last in db.execute(
+                    "SELECT ho.name, count(*), sum(act.n), sum(act.x), max(act.c), min(act.m), "
+                    "max(act.m) FROM act JOIN hosts ho ON ho.id = act.h "
+                    "WHERE act.u = ? AND act.m BETWEEN ? AND ? GROUP BY act.h",
+                    [uid[0], ms, me],
+                ):
+                    row = domains.setdefault(host, [0, 0, 0, None, first, last])
+                    row[0] += mins
+                    row[1] += n
+                    row[2] += x
+                    row[3] = c or row[3]
+                    row[4] = min(row[4], first)
+                    row[5] = max(row[5], last)
+
+            self._run(path, work)
+        ordered = sorted(domains.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0]))
+        top, rest = ordered[:domain_limit], ordered[domain_limit:]
+        cats, background = self._categories([h for h, _r in top])
+        return {
+            "user": user,
+            "day": day.isoformat(),
+            "start": start,
+            "end": end,
+            "minutes": [
+                [m * 60, n, x, d] for m, (n, x, d) in sorted(minutes.items()) if m >= first_minute
+            ],
+            "domains": [
+                {
+                    "domain": host,
+                    "minutes": mins,
+                    "requests": n,
+                    "blocked": x,
+                    "category": c,
+                    "categories": cats.get(host, []),
+                    "background": bool(cats.get(host)) and set(cats[host]) <= background,
+                    "first": first * 60,
+                    "last": last * 60,
+                }
+                for host, (mins, n, x, c, first, last) in top
+            ],
+            "other": {"count": len(rest), "requests": sum(r[1] for _h, r in rest)},
+            "totals": {
+                "active_minutes": len(minutes),
+                "requests": sum(r[0] for r in minutes.values()),
+                "blocked": sum(r[1] for r in minutes.values()),
+                "domains": len(domains),
+                "first": min(minutes) * 60 if minutes else None,
+                "last": max(minutes) * 60 if minutes else None,
+            },
+            "cursor": max(minutes) if minutes else None,
         }
 
     def search(
@@ -445,26 +736,32 @@ class Query:
                 if not host_ids:
                     return
                 w, a = self._user_filter(users, "uhd.u")
+                hosts_json = json.dumps(sorted(host_ids))
                 cands = db.execute(
                     "SELECT uhd.u, us.name, uhd.h, uhd.n, uhd.x, uhd.first, uhd.last FROM uhd "
                     "JOIN users us ON us.id = uhd.u WHERE uhd.h IN (SELECT value FROM json_each(?))"
                     + w
                     + " LIMIT ?",
-                    [json.dumps(sorted(host_ids)), *a, MAX_SEARCH_CANDIDATES + 1],
+                    [hosts_json, *a, MAX_SEARCH_CANDIDATES + 1],
                 ).fetchall()
                 if len(cands) > MAX_SEARCH_CANDIDATES:
-                    raise ActivityError("too many hits: choose a shorter range or a longer name")
-                for u, name, h, n, x, first, last in cands:
-                    if not whole:
-                        if last < ms or first > me:
-                            continue
-                        n, x, first, last = db.execute(
-                            "SELECT sum(n), sum(x), min(m), max(m) FROM act "
-                            "WHERE u = ? AND m BETWEEN ? AND ? AND h = ?",
-                            [u, ms, me, h],
-                        ).fetchone()
-                        if not n:
-                            continue
+                    raise ActivityError(
+                        "too many hits: choose a shorter range or a longer name", "too_many_hits"
+                    )
+                if not whole:
+                    # a partial day: the candidates' minutes in one statement (primary key
+                    # prefix user + minute per candidate), not one query per candidate
+                    names = {c[0]: c[1] for c in cands if not (c[6] < ms or c[5] > me)}
+                    cands = [
+                        (u, names[u], h, n, x, first, last)
+                        for u, h, n, x, first, last in db.execute(
+                            "SELECT u, h, sum(n), sum(x), min(m), max(m) FROM act "
+                            "WHERE u IN (SELECT value FROM json_each(?)) AND m BETWEEN ? AND ? "
+                            "AND h IN (SELECT value FROM json_each(?)) GROUP BY u, h",
+                            [json.dumps(sorted(names)), ms, me, hosts_json],
+                        )
+                    ]
+                for _u, name, h, n, x, first, last in cands:
                     row = found.setdefault(name, [0, 0, first, last, set()])
                     row[0] += n
                     row[1] += x
