@@ -890,6 +890,43 @@ reads the scope and a class. Red against 7045c2a with the lab's EROFS, green at 
 - **m4:** a state-changing request (every query of the view is a POST) without `Origin` and
   without `Referer` is refused; browsers send at least one of them for these requests.
 
+**Addendum 6 (2026-11-25, cold recheck of cd05f65, section "Nachprüfung cd05f65"):**
+- **m1 (regression):** the page took only a 403 as "not in your classes"; with the WebUI's 404
+  it showed two toasts and an empty student page. It now recognises the refusal by its error
+  `scope` (404 or 403) and shows its inline message.
+- **N1, update-all never downgrades:** the package's postinst runs `update-all` onto
+  `DEFAULT_IMAGE`. While that pin still names an older image (the log rotation build, without
+  the filter and activity labels), every upgrade moved the instances onto it and turned the
+  category filter and the activity log off without a word. `update-all` now inspects the target
+  image first and keeps an instance on its image when the target is older (`Created`), has an
+  older capability label, lacks the category filter while the instance has categories or
+  SafeSearch on, or lacks the activity log while it is on; the result says so (`kept`, reason),
+  the audit log warns, `lmnsquid update-all` exits 1 and the postinst shows "kept on its image"
+  in the apt output, the WebUI warns. An explicit `lmnsquid update NAME IMAGE` is still applied
+  (the administrator's decision). The pin itself stays a release step (RELEASE.md): it comes
+  before the tag. `feat/filter-categories` has the same pin and the same postinst step, so a
+  build of that branch has the same problem; this branch fixes it in the updater.
+- **N2, switching on raced the collector:** the spool exists ~10 s before the definition says
+  "on" (the container is replaced first, ADR-023 addendum on A1); a collector run in between took
+  the definition's "off" and removed the empty spool, and Docker then created the missing mount
+  source as root (squid could not write, every collector run and every `update` failed). The
+  control plane now holds the collector's lock while it switches the log (a busy collector is
+  waited for up to 120 s, else 409 `busy`), so a run sees only confirmed states; the spool is
+  repaired on every start, restart, update and reconcile (a spool that is not the control
+  plane's is removed or put aside and created again; a running container is restarted so its
+  mount sees the new directory); the overview reports `spool_ok` and `last_data`, and the WebUI
+  says "An, aber keine Daten seit …" (nothing for 24 hours, or for an hour after switching on)
+  or that the spool is missing.
+- **N3/N4, quarantine:** under the unit, spool and data directory are separate mounts; moving
+  a file into the data directory's quarantine was a copy, which failed for a file the collector
+  cannot read (the counter started again), or left a copy behind when the source could not be
+  removed. The quarantine is beside the spools now (`<spool>/.quarantine/<instance>/`, same
+  filesystem, an atomic rename that needs no read access); a failed move keeps the counter; a
+  file stored completely is never a failed attempt, even when it cannot be removed (the ledger
+  skips it next time). Quarantined files of the earlier location are still listed and deleted.
+- **m5:** the action column of "Filter per school" stays in view (sticky) when the table
+  scrolls sideways.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

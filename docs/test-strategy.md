@@ -173,7 +173,10 @@ the student's day, school hours, a domain, the previous day, another class's stu
 refusals. A step fails on a console error, an uncaught page error, an Angular bootstrap failure
 or digest loop, Ajenti's "Server error occured" dialog, any 5xx and any 4xx the role does not
 expect; some steps also need their data on the page. `LMNSQUID_IT_OUT=<dir>` keeps screenshots of
-failed steps. Against e77bf1e it fails with the lab's B2 (digest loop on the management page).
+failed steps. Against e77bf1e it fails with the lab's B2 (digest loop on the management page). It also opens a person
+outside the scope for every role and requires the page's own message without a toast (cold
+recheck m1), and checks that the row buttons of "Filter per school" stay inside the visible area
+with a long server name (m5).
 Not covered: real AD/LDAP (fixed directory in the bridge); the lab recheck does that.
 `scripts/tests/webui_bridge_systemd.sh <linuxmuster-squid-webui .deb>` (by hand after `make deb`)
 installs the built package in a container with systemd as PID 1, with the real linuxmusterTools

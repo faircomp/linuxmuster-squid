@@ -220,6 +220,16 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
   * WebUI plugin: a person outside one's classes no longer adds an English
     "Security error" toast; the access log names whose data in German;
     a request without Origin and Referer is refused.
+  * update-all (run by every package upgrade) never moves an instance onto
+    an older image, or onto one without the category filter or the
+    activity log it uses: the instance stays, the reason is printed (also
+    in the apt output) and logged.
+  * Switching the activity log on can no longer race the collector (which
+    removed the fresh spool); a missing or foreign spool is repaired on
+    start, restart and update; the WebUI says when an instance with the
+    log on receives no data. Quarantined spool files are moved beside the
+    spool (also unreadable ones); a file collected completely is never
+    quarantined.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

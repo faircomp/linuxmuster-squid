@@ -788,7 +788,7 @@ day of the year were a school day), 0.2 GiB at the default 7 days. Scale linearl
 requests; plan the space of `/var/lib/linuxmuster-squid` accordingly.
 
 **Quarantine:** a spool file the collector could not take three times (an error, or a run that
-ended with it) is moved to `/var/lib/linuxmuster-squid/activity/<instance>/quarantine/` and named
+ended with it) is moved to `/var/spool/linuxmuster-squid/activity/.quarantine/<instance>/` (beside the spools, a rename on the same filesystem) and named
 in the journal (`journalctl -u linuxmuster-squid-activity`); the other files and instances go on.
 The WebUI shows "Spool-Datei(en) in Quarantäne" on the instance. Its requests are missing in the
 view: move the file back into the instance's spool to try again (after fixing the cause), or
