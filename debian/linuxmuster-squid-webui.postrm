@@ -3,12 +3,63 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -e
 
+BRIDGE_SOCKET=linuxmuster-squid-webui-activity.socket
+BRIDGE_SERVICE=linuxmuster-squid-webui-activity.service
+
+# Stop the bridge of the internet use view and forget its enable state (no symlink in
+# sockets.target.wants pointing at a unit that is gone, nothing left listening).
+drop_bridge() {
+    if [ -d /run/systemd/system ]; then
+        systemctl stop "$BRIDGE_SOCKET" "$BRIDGE_SERVICE" >/dev/null 2>&1 || true
+    fi
+    deb-systemd-helper purge "$BRIDGE_SOCKET" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/sockets.target.wants/$BRIDGE_SOCKET"
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl reset-failed "$BRIDGE_SOCKET" "$BRIDGE_SERVICE" >/dev/null 2>&1 || true
+    fi
+}
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
 fi
 
 case "$1" in
+    upgrade)
+        # Replaced by a version without the bridge (a downgrade to a build before it): that
+        # version's scripts do not know the units, and dpkg deletes our unit files only after
+        # this script. A transient job waits until dpkg is done with the package: unit file gone
+        # -> stop both units and drop their enable state; still there -> nothing to do.
+        if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+            # in /run, not a file of this package: those may be gone when the job runs
+            CHECK=/run/linuxmuster-squid-webui-bridge-check.sh
+            cat > "$CHECK" <<'EOF_CHECK'
+#!/bin/sh
+S=linuxmuster-squid-webui-activity.socket
+for _ in $(seq 1 720); do
+    if [ ! -e /lib/systemd/system/$S ] && [ ! -e /usr/lib/systemd/system/$S ]; then
+        systemctl stop $S linuxmuster-squid-webui-activity.service
+        DPKG_MAINTSCRIPT_PACKAGE=linuxmuster-squid-webui deb-systemd-helper purge $S
+        rm -f /etc/systemd/system/sockets.target.wants/$S \
+            /var/lib/systemd/deb-systemd-helper-enabled/sockets.target.wants/$S \
+            /var/lib/systemd/deb-systemd-helper-enabled/$S.dsh-also
+        systemctl daemon-reload
+        systemctl reset-failed $S linuxmuster-squid-webui-activity.service
+        break
+    fi
+    case "$(dpkg-query -W -f '${Status}' linuxmuster-squid-webui 2>/dev/null)" in
+        *" installed") break ;;
+    esac
+    sleep 5
+done
+rm -f /run/linuxmuster-squid-webui-bridge-check.sh
+EOF_CHECK
+            systemd-run --quiet --no-block --collect \
+                --unit="linuxmuster-squid-webui-bridge-check-$$" /bin/sh "$CHECK" >/dev/null 2>&1 || true
+        fi
+        ;;
     remove)
+        drop_bridge
         # The plugin files are gone: drop its permissions from the merged file and LDAP and
         # restart the WebUI without it (the same three steps as the postinst, best effort).
         MERGE=/usr/lib/linuxmuster-webui/etc/update_scripts/merge-permissions.py
@@ -27,7 +78,7 @@ case "$1" in
         rm -rf /run/lmn_squid
         ;;
     purge)
-        deb-systemd-helper purge linuxmuster-squid-webui-activity.socket >/dev/null || true
+        drop_bridge
         # The connection list with the control planes' tokens. The service accounts
         # squid-<host> and their SPNs in AD stay: remove them with samba-tool (docs/install.md).
         rm -rf /etc/linuxmuster-squid-webui /run/lmn_squid
