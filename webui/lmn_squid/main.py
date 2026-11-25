@@ -31,6 +31,23 @@ ACTIVITY_WEIGHT = 30
 MANAGEMENT_NAME = _("Squid proxy")
 
 
+def _classroom_available() -> bool:
+    """Whether category:class exists when the core reaches this plugin's sidebar items: lmn_common
+    defines it and must have been imported before lmn_squid (the core builds the sidebar in load
+    order and raises on a missing attachment point, lab A5; lmn_common can fail at import while
+    its dependents still load)."""
+    try:
+        import aj
+        from aj.plugins import PluginManager
+
+        loaded = list(PluginManager.get(aj.context).get_loaded_plugins_list())
+        return "lmn_common" in loaded and (
+            "lmn_squid" not in loaded or loaded.index("lmn_common") < loaded.index("lmn_squid")
+        )
+    except Exception:  # noqa: BLE001 - tests and tools without the WebUI core
+        return False
+
+
 @component(SidebarItemProvider)
 class ItemProvider(SidebarItemProvider):
     def __init__(self, context: Any) -> None:
@@ -46,7 +63,7 @@ class ItemProvider(SidebarItemProvider):
                 "children": [],
             },
             {
-                "attach": ACTIVITY_CATEGORY,
+                "attach": ACTIVITY_CATEGORY if _classroom_available() else "category:software",
                 "name": ACTIVITY_NAME,
                 "icon": "fas fa-globe",
                 "url": ACTIVITY_URL,

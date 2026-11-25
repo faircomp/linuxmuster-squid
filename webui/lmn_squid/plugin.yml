@@ -11,6 +11,13 @@ dependencies:
     - !PluginDependency {
         plugin_name: core
     }
+    # lmn_common defines the sidebar category "Klassenzimmer" (category:class) the view attaches
+    # to; the core builds the sidebar in plugin load order and fails on a missing category (lab
+    # 2026-11-25, A5). A hard dependency like every upstream lmn_* plugin: aj 2.2.16 orders an
+    # OptionalPluginDependency unreliably (it put lmn_squid first in the integration test).
+    - !PluginDependency {
+        plugin_name: lmn_common
+    }
 resources:
     - 'resources/js/module.es'
     - 'resources/js/routing.es'
