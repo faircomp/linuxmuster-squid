@@ -25,7 +25,9 @@ git -C "$UPSTREAM/linuxmuster-tools" archive origin/lmn73 usr/lib/python3/dist-p
 # sophomorix.ini, which linuxmusterTools reads when imported (sophomorix4, branch bionic)
 git -C "$UPSTREAM/sophomorix4" archive origin/bionic sophomorix-samba/config-devel/sophomorix.ini \
     | tar -C "$WORK" -x
-docker run --rm -v "$ROOT:/src:ro" -v "$WORK:/upstream:ro" -e TZ=Europe/Berlin "$IMG" bash -c '
+OUT=()  # LMNSQUID_IT_OUT=<dir>: screenshots of failed browser steps
+if [ -n "${LMNSQUID_IT_OUT:-}" ]; then mkdir -p "$LMNSQUID_IT_OUT"; OUT=(-v "$(readlink -f "$LMNSQUID_IT_OUT"):/out"); fi
+docker run --rm "${OUT[@]}" -v "$ROOT:/src:ro" -v "$WORK:/upstream:ro" -e TZ=Europe/Berlin "$IMG" bash -c '
 set -e
 PY=/opt/linuxmuster/bin/python3
 SITE=$($PY -c "import site; print(site.getsitepackages()[0])")
@@ -34,7 +36,7 @@ mkdir -p /plugins /etc/linuxmuster/webui /etc/samba /var/lib/linuxmuster /usr/sh
 cp /upstream/sophomorix-samba/config-devel/sophomorix.ini /usr/share/sophomorix/devel/
 mkdir -p /etc/linuxmuster/sophomorix/default-school
 : > /etc/linuxmuster/sophomorix/default-school/devices.csv
-printf "[setup]\nschoolname = Test\n" > /var/lib/linuxmuster/setup.ini
+printf "[setup]\nschoolname = Test\nservername = server\ndomainname = dev.lmschule.de\nrealm = DEV.LMSCHULE.DE\nserverip = 10.0.0.1\n" > /var/lib/linuxmuster/setup.ini
 cp -r /upstream/usr/lib/linuxmuster-webui/plugins/lmn_common /plugins/
 cp -r /src/scripts/tests/webui_ajenti_it/it_auth /plugins/
 [ "${1:-}" = broken ] && sed -i "1i raise RuntimeError(\"lmn_common broken on purpose\")" /plugins/lmn_common/__init__.py
@@ -90,6 +92,27 @@ else
   # browsed included (E3 hides teachers in class and project lists only; reported 2026-11-25)
   expect "200 - 5" root pgmadmin POST query/users "$B"
   echo "-- bridge log (kernel UID per request)"; cat /var/tmp/bridge.log
+  # every page in a real browser against the real ajenti-panel (same flags as linuxmuster-webui)
+  mkdir -p /etc/ajenti
+  cat > /etc/ajenti/config.yml <<YML
+auth: {allow_sudo: false, emails: {}, provider: it, users: null}
+bind: {host: 127.0.0.1, mode: tcp, port: 8000}
+color: default
+language: de
+max_sessions: 50
+session_max_time: 3600
+name: server.lmn.lan
+restricted_user: nobody
+logo: /plugins/lmn_common/resources/img/logo-full.png
+view: {plugin: lmn_common, filepath: resources/content/main_view.html}
+ssl: {enable: false, certificate: null, fqdn_certificate: null, client_auth: {enable: false, force: false, certificates: []}}
+email: {enable: false}
+YML
+  $PY /opt/linuxmuster/bin/ajenti-panel -c /etc/ajenti/config.yml --stock-plugins --plugins /plugins > /var/tmp/panel.log 2>&1 &
+  for i in $(seq 1 60); do $PY -c "import socket; socket.create_connection((\"127.0.0.1\", 8000))" 2>/dev/null && break; sleep 0.5; done
+  echo "-- browser (headless Chromium, every page and role)"
+  $PY /src/scripts/tests/webui_ajenti_it/browser.py || rc=$((rc + 1))
+  grep -E "Traceback|ERROR" /var/tmp/panel.log | grep -v "Samba doesn" | head -5
   if grep -q "uid=2001 identity=dslehr01 POST query/day" /var/tmp/bridge.log \
      && grep -q "uid=0 identity=pgmadmin POST query/users" /var/tmp/bridge.log; then
     echo "  [PASS] the WebUI workers reached the bridge with the teacher UID and root for the admin"

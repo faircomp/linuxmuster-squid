@@ -18,3 +18,9 @@ RUN python3 -m venv --system-site-packages /opt/linuxmuster \
       ajenti.plugin.filesystem==0.51 configobj dpath==2.0.6 paramiko python-magic pexpect \
       pyyaml simplejson pytest \
       fastapi uvicorn pydantic pydantic-settings docker httpx typer
+# The browser check (browser.py): headless Chromium driven by Playwright, the real ajenti-panel
+# serving the real frontend bundles (core, lmn_common, this plugin).
+RUN /opt/linuxmuster/bin/pip install -q --no-cache-dir playwright==1.49.1 \
+ && PLAYWRIGHT_BROWSERS_PATH=/opt/pw /opt/linuxmuster/bin/playwright install --with-deps chromium >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw
