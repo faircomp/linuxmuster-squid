@@ -1668,3 +1668,18 @@ msgstr "Tage"
 
 msgid "live"
 msgstr "live"
+
+msgid "The keytab of the instance is missing (create it with the keytab button of the server)."
+msgstr "Die Keytab der Instanz fehlt (mit dem Keytab-Knopf des Servers erzeugen)."
+
+msgid "The new container did not become healthy; the previous one runs on."
+msgstr "Der neue Container wurde nicht gesund; der bisherige läuft weiter."
+
+msgid "The service of the internet use on the school server does not answer (linuxmuster-squid-webui-activity)."
+msgstr "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht (linuxmuster-squid-webui-activity)."
+
+msgid "The user directory (AD) could not be read."
+msgstr "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden."
+
+msgid "Too many requests in a short time; please wait a moment."
+msgstr "Zu viele Anfragen in kurzer Zeit; bitte einen Moment warten."

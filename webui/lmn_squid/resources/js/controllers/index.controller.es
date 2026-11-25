@@ -772,7 +772,13 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             return gettext('Confirm the privacy notice first.');
         }
         if (detail.code === 'apply_failed') {
-            return gettext('The internet use was not changed; the instance runs as before.') + ' ' + (detail.message || '');
+            var why = detail.message || '';
+            if (why.indexOf('KeytabMissing') >= 0) {
+                why = gettext('The keytab of the instance is missing (create it with the keytab button of the server).');
+            } else if (why.indexOf('did not become healthy') >= 0) {
+                why = gettext('The new container did not become healthy; the previous one runs on.');
+            }
+            return gettext('The internet use was not changed; the instance runs as before.') + ' ' + why;
         }
         return $scope.errorText(resp);
     }

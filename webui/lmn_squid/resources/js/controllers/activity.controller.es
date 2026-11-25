@@ -75,27 +75,35 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         return Math.floor(Date.now() / 1000);
     }
 
-    var FAILURE_TEXT = {
-        unreachable: gettext('not reachable'),
-        timeout: gettext('does not answer in time (5 s)'),
-        too_old: gettext('version too old for this function (update linuxmuster-squid)'),
-        auth: gettext('token refused'),
-        allowlist: gettext('refuses this server (tls_allowed_clients)'),
-        tls: gettext('certificate does not match the stored fingerprint'),
-        fingerprint: gettext('certificate does not match the stored fingerprint'),
-        too_large: gettext('answer too large: choose a shorter range or one class')
-    };
-    var LIMIT_TEXT = {
-        range_too_long: gettext('time range too long'),
-        too_many_users: gettext('too many people at once'),
-        too_many_hits: gettext('too many hits: choose a shorter range or a longer domain name'),
-        query_too_large: gettext('query too large: choose a shorter range or fewer people')
-    };
+    // Translated when shown, not when the controller starts: on a page opened directly the
+    // catalogue may arrive after this controller ran (lab: details stayed English).
+    function failureKindText(kind) {
+        switch (kind) {
+        case 'unreachable': return gettext('not reachable');
+        case 'timeout': return gettext('does not answer in time (5 s)');
+        case 'too_old': return gettext('version too old for this function (update linuxmuster-squid)');
+        case 'auth': return gettext('token refused');
+        case 'allowlist': return gettext('refuses this server (tls_allowed_clients)');
+        case 'tls':
+        case 'fingerprint': return gettext('certificate does not match the stored fingerprint');
+        case 'too_large': return gettext('answer too large: choose a shorter range or one class');
+        default: return gettext('error');
+        }
+    }
+    function limitText(code) {
+        switch (code) {
+        case 'range_too_long': return gettext('time range too long');
+        case 'too_many_users': return gettext('too many people at once');
+        case 'too_many_hits': return gettext('too many hits: choose a shorter range or a longer domain name');
+        case 'query_too_large': return gettext('query too large: choose a shorter range or fewer people');
+        default: return '';
+        }
+    }
     $scope.failureText = function (f) {
         if (f.kind === 'limit') {
-            return LIMIT_TEXT[f.code] || f.message;
+            return limitText(f.code) || f.message;
         }
-        return (FAILURE_TEXT[f.kind] || gettext('error')) + (f.kind === 'error' && f.message ? ': ' + f.message : '');
+        return failureKindText(f.kind) + (f.kind === 'error' && f.message ? ': ' + f.message : '');
     };
     $scope.toggleFailures = function () { $scope.showFailures = !$scope.showFailures; };
 
@@ -114,6 +122,15 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         }
         if (data && data.error === 'scope') {
             return gettext('Not in your classes and projects.');
+        }
+        if (data && (data.error === 'bridge_down' || data.error === 'bridge_timeout' || data.error === 'bridge')) {
+            return gettext('The service of the internet use on the school server does not answer (linuxmuster-squid-webui-activity).');
+        }
+        if (data && data.error === 'rate') {
+            return gettext('Too many requests in a short time; please wait a moment.');
+        }
+        if (data && data.error === 'directory') {
+            return gettext('The user directory (AD) could not be read.');
         }
         if (data && data.message) {
             return data.message;
