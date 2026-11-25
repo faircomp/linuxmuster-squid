@@ -119,8 +119,9 @@ def check_same_origin(http_context: Any) -> None:
        without a CORS preflight, which aj does not answer.
     2. If the browser sends ``Origin`` (every current browser does for POST/PUT/PATCH/DELETE),
        it must be this WebUI (scheme, host and port of the request's ``Host``) or one of aj's
-       ``trusted_domains``; without ``Origin`` a ``Referer``, if present, must match the same
-       way. ``Origin: null`` (sandboxed frame, privacy redirect) is refused.
+       ``trusted_domains``; without ``Origin`` the ``Referer`` must match the same way.
+       ``Origin: null`` (sandboxed frame, privacy redirect) is refused, and so is a request
+       with neither header (cold check m4: the WebUI's own pages always send one).
     """
     env = getattr(http_context, "env", None) or {}
     ctype = str(env.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
@@ -146,6 +147,9 @@ def check_same_origin(http_context: Any) -> None:
                 {"error": "origin", "message": f"request from another site refused ({header[5:]})"},
             )
         return
+    raise EndpointReturn(
+        403, {"error": "origin", "message": "request without Origin and Referer refused"}
+    )
 
 
 def global_admin_only(fx: Callable[..., Any]) -> Callable[..., Any]:

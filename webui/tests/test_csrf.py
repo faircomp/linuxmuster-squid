@@ -60,6 +60,9 @@ def test_every_state_changing_endpoint_is_guarded() -> None:
         ({"HTTP_ORIGIN": "https://server.lmn.lan:8443"}, 403, "origin"),  # other port
         ({"HTTP_ORIGIN": "null"}, 403, "origin"),
         ({"HTTP_ORIGIN": None, "HTTP_REFERER": "https://evil.example/page"}, 403, "origin"),
+        # neither Origin nor Referer (cold check m4): the WebUI's own pages always send one
+        ({"HTTP_ORIGIN": None}, 403, "origin"),
+        ({"HTTP_ORIGIN": "", "HTTP_REFERER": ""}, 403, "origin"),
     ],
 )
 def test_cross_site_requests_are_refused_before_anything_happens(
@@ -87,7 +90,6 @@ def test_cross_site_requests_are_refused_before_anything_happens(
         {},  # what the plugin's page sends
         {"HTTP_ORIGIN": "https://server.lmn.lan:443"},
         {"HTTP_ORIGIN": "https://SERVER.lmn.lan", "HTTP_HOST": "server.lmn.lan:443"},
-        {"HTTP_ORIGIN": None},  # no Origin, no Referer: nothing to compare
         {"HTTP_ORIGIN": None, "HTTP_REFERER": "https://server.lmn.lan/view/lmn/squid"},
         {"CONTENT_TYPE": "Application/JSON"},
     ],
