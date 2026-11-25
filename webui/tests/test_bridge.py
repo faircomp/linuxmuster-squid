@@ -4,8 +4,9 @@
 (SO_PEERCRED), never from the request (except for root, the administrators' workers); limits;
 the real unix socket; proxies of other schools and old control planes never fail a request.
 
-Different UIDs on one socket need root: ``scripts/tests/webui_bridge_uids.sh`` runs that in a
-container (teacher, student and root clients against one bridge)."""
+Different UIDs on one socket need root: ``scripts/tests/webui_ajenti_it.sh`` runs that in a
+container (teacher, student, nobody and root clients against one bridge), and
+``scripts/tests/webui_bridge_systemd.sh`` with the built package under real systemd."""
 
 from __future__ import annotations
 

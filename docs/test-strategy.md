@@ -164,6 +164,12 @@ entry goes under *Software*. Against 54448dc the test fails with the lab's A5 (s
 ("operation on destroyed loop" from the second request on) and A7 (teacher 409, config not
 readable) — evidence in the hub, `work/linuxmuster-squid/lab-activity-2026-11-25/runde3-it/`.
 Not covered: the browser (Angular) side and real AD/LDAP; the lab recheck does those.
+`scripts/tests/webui_bridge_systemd.sh <linuxmuster-squid-webui .deb>` (by hand after `make deb`)
+installs the built package in a container with systemd as PID 1: the socket enabled and active
+(0666), the service started by the first connection (socket activation, root), `SO_PEERCRED`
+through the systemd-passed socket (a local user claiming another identity: 403), no traceback
+without an AD (503 "directory"), reinstall keeps it working, remove stops it, purge leaves
+nothing.
 
 ## Negative/security catalog (grows per phase; part of the DoD)
 
