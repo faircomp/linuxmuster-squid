@@ -43,6 +43,10 @@ class ScopeDenied(Exception):
     """The person may not see activity data (or not this user/group)."""
 
 
+class DirectoryError(Exception):
+    """The AD could not be read (the page says so instead of showing anyone's data)."""
+
+
 class Directory(Protocol):
     """The AD as the plugin reads it (linuxmusterTools; a fake in the tests)."""
 
@@ -268,20 +272,28 @@ class LdapDirectory:
     ]
 
     def __init__(self) -> None:
-        from linuxmusterTools.ldapconnector import LMNLdapReader
-
+        try:
+            from linuxmusterTools.ldapconnector import LMNLdapReader
+        except ImportError as exc:
+            raise DirectoryError(f"linuxmusterTools missing ({exc})") from None
         self.lr = LMNLdapReader
 
+    def _get(self, url: str, **kwargs: Any) -> Any:
+        try:
+            return self.lr.get(url, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - ldap errors, an unknown route: one message
+            raise DirectoryError(f"the AD could not be read ({type(exc).__name__})") from None
+
     def person(self, name: str) -> dict[str, Any] | None:
-        found = self.lr.get(f"/users/{name}", attributes=self.ATTRS)
+        found = self._get(f"/users/{name}", attributes=self.ATTRS)
         return found if isinstance(found, dict) and found.get("sAMAccountName") else None
 
     def school_users(self, school: str) -> list[dict[str, Any]]:
-        found = self.lr.get("/rawusers", school=school, attributes=self.ATTRS)
+        found = self._get("/rawusers", school=school, attributes=self.ATTRS)
         return [u for u in found or [] if isinstance(u, dict)]
 
     def project_groups(self, school: str, project: str) -> list[str]:
-        found = self.lr.get(
+        found = self._get(
             f"/projects/{project}",
             school=school,
             attributes=["sophomorixMemberGroups", "sophomorixAdminGroups"],

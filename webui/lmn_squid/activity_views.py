@@ -29,6 +29,7 @@ from jadi import component
 
 from .activity_scope import (
     SCHOOL_RE,
+    DirectoryError,
     USER_RE,
     LdapDirectory,
     Scope,
@@ -62,6 +63,8 @@ def activity_endpoint(fx: Callable[..., Any]) -> Callable[..., Any]:
             return fx(self, http_context, **kwargs)
         except ScopeDenied as exc:
             raise EndpointReturn(403, {"error": "scope", "message": str(exc)}) from None
+        except DirectoryError as exc:
+            raise EndpointReturn(503, {"error": "directory", "message": str(exc)}) from None
         except ControlPlaneError as exc:
             raise EndpointReturn(exc.http_status(), exc.as_dict()) from None
         except ConnectionFileError as exc:

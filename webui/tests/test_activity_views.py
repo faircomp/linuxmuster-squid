@@ -388,3 +388,31 @@ def test_every_activity_endpoint_needs_the_permission() -> None:
     for fn in routes:
         assert fn.url_pattern.pattern.startswith("^/api/lmn/squid-activity/")
         assert fn.permission_id == activity_views.PERM_ACTIVITY
+
+
+def test_an_unreadable_ad_is_a_readable_503(webui: WebUI, ad: FakeDirectory) -> None:
+    def broken(_school: str) -> list[dict[str, Any]]:
+        raise activity_scope.DirectoryError("the AD could not be read (SERVER_DOWN)")
+
+    ad.school_users = broken  # type: ignore[method-assign]
+    login(webui, "dslehr01", "teacher")
+    status, data = webui.call("GET", f"{PREFIX}/scope")
+    assert status == 503 and "AD could not be read" in data["message"]
+
+
+def test_ldap_directory_wraps_reader_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+
+    reader = types.SimpleNamespace(get=lambda url, **kw: (_ for _ in ()).throw(ValueError("x")))
+    pkg = types.ModuleType("linuxmusterTools.ldapconnector")
+    pkg.LMNLdapReader = reader  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "linuxmusterTools", types.ModuleType("linuxmusterTools"))
+    monkeypatch.setitem(sys.modules, "linuxmusterTools.ldapconnector", pkg)
+    directory = activity_scope.LdapDirectory()
+    with pytest.raises(activity_scope.DirectoryError):
+        directory.person("dslehr01")
+    reader.get = lambda url, **kw: {"sAMAccountName": "dslehr01", "sophomorixRole": "teacher"}
+    assert directory.person("dslehr01")["sophomorixRole"] == "teacher"  # type: ignore[index]
+    reader.get = lambda url, **kw: {"sophomorixMemberGroups": ["7c"], "sophomorixAdminGroups": []}
+    assert directory.project_groups("default-school", "p_x") == ["7c"]
