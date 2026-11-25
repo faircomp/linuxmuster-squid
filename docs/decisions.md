@@ -665,7 +665,7 @@ for, time range, instances, the users list up to 200 names, the user of a timeli
 search); a query whose audit line cannot be written is refused (503). Own retention
 (`activity_audit_retention_days`, default 365). `GET /v1/activity/audit`; in the WebUI only for
 global administrators.
-**WebUI:** a second page "Internetprotokoll" with its own permission `lm:squid:activity` (true for
+**WebUI:** a second page (first "Internetprotokoll", now "Internetnutzung", see the addendum) with its own permission `lm:squid:activity` (true for
 globaladministrator, schooladministrator and teacher); the management keeps its global-admin-only
 permissions. The scope is computed on the school server from the AD on every request (cached
 10 s for the person, 60 s for the school's users), the way the official plugins read it
@@ -697,6 +697,56 @@ a time and read by any number of queries (WAL), a broken file costs one day, and
 is known. **Price:** a few minutes of the day can sit in the spool when the collector is stopped
 (the receiver stops accepting at 1 GiB waiting per instance); a multi-day query opens one file per
 day and instance.
+
+**Addendum (2026-11-25, Kevin: "improve all views, the menu etc. again, centre the view of the web
+sites on individual students, mind performance when viewing"; spec
+`work/linuxmuster-squid/ux-ueberarbeitung.md`, lab test `lab-activity-2026-11-25.md`):**
+- **E1:** the settings (switching on with the privacy notice, retention, switching off with
+  deletion) and the proxies' audit log moved into the management page *Squid proxy* (global
+  administrators): sections "Internet use: settings" and "Access log of the internet use", and
+  the instance's tab "Internet use". The activity page is a pure view (supersedes deviation 3).
+- **E2:** the menu entry is *Internetnutzung* (msgid "Internet use") under upstream's category
+  *Klassenzimmer* (`category:class`, weight 30, after *Einschreiben*); the management stays under
+  *Software*. Category, name and weight are kept in one place (`webui/lmn_squid/main.py`), since
+  upstream's category name cannot be changed by the plugin.
+- **E3:** for school and global administrators the teachers of a class are hidden unless "show
+  teachers" is chosen (amends deviation 4); a teacher never sees teachers.
+- **E4:** every query stays one audit line, also the live updates (no merging); live updates are
+  sparing instead: only the visible student (30 s, a delta of minutes) or class list (60 s),
+  paused while the tab is hidden, ended after 15 minutes.
+- **The view, centred on one student:** start page = find a student (from the AD, no proxy
+  request) and tiles of the person's classes and projects; no "all users" query any more by
+  default. Class = one cheap list from the hour table (no distinct-domain count) plus blocked
+  attempts, top domains and "who was on …" of the class, each on request. Student page = one
+  `POST /v1/activity/day` (the active minutes and the domains with their minutes, from the
+  primary key user + minute only; sessions are computed by the browser from the minutes, gaps up
+  to 4 minutes) plus one hourly timeline for the 7-day heat map; a domain's minutes on click
+  (timeline per minute with a domain). Categories also for allowed domains (catalog and own
+  lists, looked up for the shown domains only) with a background flag (catalog groups ads,
+  telemetry), labels from the catalog description.
+- **Performance:** the WebUI caches the computed scope (10 s), a project's member groups (300 s)
+  and every proxy's light overview (`GET /v1/activity?usage=false`, 60 s, dropped on a settings
+  change), never activity data; one request per proxy and view; all proxies in parallel from one
+  pool with an overall deadline of 5 s (2 s connect, 5 s read); a failure is typed (unreachable,
+  timeout, too old, token, certificate, limit with the proxy's code, error). Day and timeline
+  answers carry an ETag; a repeated request is audited and then answered 304 (the browser keeps
+  its copy). The domain search over a partial day is one statement instead of one per candidate.
+  Queries over 1 s are logged without names. Measured numbers: operations.md.
+- **Lab findings fixed:** (A1) the spool is 1733 without a set-group-id bit, the receiver's files
+  0644 behind the 0750 parent: the service's `RestrictSUIDSGID=yes` refused 3733 and switching on
+  ended in a 500; switching on or off now writes the definition only after the container matches
+  it (a failure changes nothing and says so), and switching on again applies a definition the
+  container lacks; switching off removes the empty spool. (A2) limits and errors of a proxy reach
+  the page with their reason; an export is refused as a whole when a proxy cannot deliver its
+  part. (A4) the WebUI writes every request of the view, refused ones and those that needed no
+  proxy included, to the system log (tag `lmn-squid-activity`, authpriv). One HTTPS visit is one
+  request: squid's `NONE_NONE` side line (SNI peek, error page of a refused CONNECT; logged by
+  squid 6.14 next to the CONNECT) goes with its CONNECT line and only marks it blocked. The
+  collector unit runs with `LogLevelMax=notice`, so idle runs (every 30 s) leave no journal lines.
+- **Not done (spec "Could"):** filter tab in two columns with a sticky save bar, filter per school
+  as a matrix tab, setup wizard in steps, own lists with generated ids, bulk dialog with selects,
+  TLS connection reuse, "active now" on the class tiles (it would read activity data on the start
+  page).
 
 ---
 

@@ -240,8 +240,12 @@ acceptance list in `deployment-gpo.md`.
   `%40`, blocked by 403/TCP_DENIED/category, no user; broken and cut lines counted; collector:
   per-minute sums, a file collected twice counted once, restart between files, stale parts taken
   once under the finished file's name, split at local midnight, future lines, retention by whole
-  day files and dropped old lines, spool mode 3733, purge, lock; the image's UDP receiver as a
-  process: finished files on time and on SIGTERM, mode 0640, lines dropped while 1 GiB waits,
+  day files and dropped old lines, spool mode 1733 never with a set-id bit (mocked, and run by
+  `systemd-run --user` with the service's own restrictions incl. `RestrictSUIDSGID=yes`, which
+  refuses the old 3733), purge, lock, one HTTPS visit = one request (squid 6.14's side lines),
+  the empty spool of a disabled instance removed, day/blocked/drill-down queries, categories of
+  allowed domains and the background flag; the image's UDP receiver as a
+  process: finished files on time and on SIGTERM, mode 0644, lines dropped while 1 GiB waits,
   survives a missing directory; queries: scope by user list, partial and whole days, active now,
   hour and minute timeline, top domains with users and category, subdomain search with literal
   LIKE characters, CSV, limits, time budget, retention also before deletion),
@@ -250,15 +254,24 @@ acceptance list in `deployment-gpo.md`.
   every query audited with person/scope/users before reading, unwritable audit log → 503, input
   checks, 401/403, the instance's deletion removes its activity data, PATCH cannot switch it on,
   spool mounted only while on and the fingerprint independent of retention), `test_cli.py`
-  (`lmnsquid activity …`), webui `test_activity_views.py` (real control plane, fake AD shaped like
+  (`lmnsquid activity …`), `test_activity_api.py` round 2 (a failed switch-on changes nothing and
+  names the cause, switching on again applies a missing log, the empty spool goes on switching
+  off, the light overview, day query audited and 304 after the audit, blocked and drill-down,
+  limit codes), webui `test_activity_views.py` (real control plane, fake AD shaped like
   linuxmusterTools: teacher sees only students of own classes and projects incl. a project's
   member group, never a teacher of the same class, never another school, role groups ignored;
   out-of-scope group/user/school 403 before any proxy is asked; school administrator the whole
   school, export allowed, audit not; students/staff 403 also with the permission granted by hand;
   role from the AD not the session; global settings with the confirmation; a proxy that does not
-  answer is named; CSRF), `test_permissions.py` (`lm:squid:activity` for the three roles only,
-  management unchanged), node `webui/tests/js/activity_check.js` (ranges, class members without
-  activity, heat map). **E2E** (`squid-filter` with `ACTIVITY_LOG_ENABLED=1`): the spool holds
+  answer is named; CSRF; round 2: people search only in the scope and without proxy request,
+  teachers of a class only on request for administrators, the day merged and revalidated, limits
+  named as limits, export refused when a proxy cannot deliver, refused and empty-scope requests in
+  the system log, a hanging proxy costs at most the deadline, `/scope` of 1000 users < 50 ms and
+  < 20 KB), `test_permissions.py` (`lm:squid:activity` for the three roles only,
+  management unchanged), node `webui/tests/js/activity_check.js` (the page from the query string and the requests each
+  page makes, ranges in the proxies' zone from a browser in another zone, sessions, heat map,
+  live delta, German numbers and times), `controller_check.js` (settings and audit in the
+  management, the instance page and the unsaved-changes guard). **E2E** (`squid-filter` with `ACTIVITY_LOG_ENABLED=1`): the spool holds
   the Kerberos user, the domain, 403 and the category of a blocked request, no URL and no client
   address; the production collector turns it into a day file and empties the spool. Measured
   locally with squid 6.14: a killed receiver does not stop squid (the `daemon:` module did).

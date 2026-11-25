@@ -130,12 +130,107 @@ def timed(fn, repeat: int = 3) -> tuple[float, object]:  # type: ignore[no-untyp
     return best, result
 
 
+def api_times(
+    work: Path, data: str, now: float, today: datetime.date, klass: list[str]
+) -> dict[str, float]:
+    """The same queries through the control plane's API (FastAPI, audit line written first),
+    as the WebUI asks them; the WebUI adds its TLS round trip and the merge."""
+    from unittest import mock
+
+    from fastapi import FastAPI
+    from lmnsquid import activity_api
+    from lmnsquid.config import Settings
+    from lmnsquid.store import Store
+    from starlette.testclient import TestClient
+
+    instances = work / "instances"
+    store = Store(str(instances))
+    if store.get(NAME) is None:
+        store.put(instance(365))
+    settings = Settings(
+        api_token="x" * 32,
+        instances_dir=str(instances),
+        activity_dir=data,
+        activity_spool_dir=str(work / "spool"),
+        catalog_dir=str(work / "catalog"),
+    )
+    app = FastAPI()
+    activity_api.register(
+        app,
+        settings,
+        store,
+        [],
+        lambda n: store.get(n),  # type: ignore[arg-type,return-value]
+        lambda i: {},
+        lambda n: {},
+        lambda i: True,
+    )
+    client = TestClient(app)
+    audit = {"actor": "load", "role": "teacher", "scope": "class load"}
+    day_start = int(
+        datetime.datetime.combine(today, datetime.time(0, 0), ZONE).timestamp()
+    )
+    week_start = day_start - 6 * 86400
+    end = int(now) + 60
+    calls = {
+        "POST /v1/activity/users (class list, today)": (
+            "/v1/activity/users",
+            {
+                "since": day_start,
+                "until": end,
+                "users": klass,
+                "with_domains": False,
+                "audit": audit,
+            },
+        ),
+        "POST /v1/activity/day (student)": (
+            "/v1/activity/day",
+            {
+                "user": "schueler0007",
+                "day": today.isoformat(),
+                "users": klass,
+                "audit": audit,
+            },
+        ),
+        "POST /v1/activity/timeline (heat map 7 days)": (
+            "/v1/activity/timeline",
+            {
+                "user": "schueler0007",
+                "since": week_start,
+                "until": end,
+                "users": klass,
+                "audit": audit,
+            },
+        ),
+        "POST /v1/activity/blocked (class, today)": (
+            "/v1/activity/blocked",
+            {"since": day_start, "until": end, "users": klass, "audit": audit},
+        ),
+    }
+    out: dict[str, float] = {}
+    with (
+        mock.patch("lmnsquid.activity_query.time.time", return_value=now),
+        mock.patch("lmnsquid.activity.time.time", return_value=now),
+    ):
+        for label, (path, body) in calls.items():
+            seconds, resp = timed(lambda p=path, b=body: client.post(p, json=b))
+            assert resp.status_code == 200, (path, resp.text)  # type: ignore[union-attr]
+            out[label] = round(seconds, 4)
+            print(label, out[label], flush=True)
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--users", type=int, default=1000)
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--rate", type=float, default=8.0)
     parser.add_argument("--work", default="")
+    parser.add_argument(
+        "--queries-only",
+        action="store_true",
+        help="reuse the data in --work, only measure",
+    )
     args = parser.parse_args()
     work = Path(args.work or tempfile.mkdtemp(prefix="activity-load-"))
     data, spool_root = str(work / "data"), str(work / "spool")
@@ -149,7 +244,7 @@ def main() -> int:
         "rate": args.rate,
     }
     per_day = []
-    for i in range(args.days):
+    for i in range(0 if args.queries_only else args.days):
         day = today - datetime.timedelta(days=args.days - 1 - i)
         t = time.monotonic()
         lines = generate_day(spool, day, args.users, args.rate, seed=i)
@@ -204,6 +299,15 @@ def main() -> int:
         int(datetime.datetime.combine(today, datetime.time(10, 30), ZONE).timestamp()),
     )
     klass = [f"schueler{u:04d}" for u in range(30)]
+    lesson_day = (
+        int(datetime.datetime.combine(today, datetime.time(7, 45), ZONE).timestamp()),
+        int(datetime.datetime.combine(today, datetime.time(16, 0), ZONE).timestamp()),
+    )
+    first_day = q.day("schueler0007", today)
+    drill_domain = (
+        first_day["domains"][0]["domain"] if first_day["domains"] else "h1.example1.org"
+    )
+    report["day_answer_kib"] = round(len(json.dumps(first_day)) / 1024, 1)
     end = int(now) + 60
     queries = {
         "class_overview_today (30 users)": lambda: q.users(day_start, end, klass),
@@ -231,8 +335,26 @@ def main() -> int:
         "search_domain_all_today": lambda: q.search(
             "h5.example5.org", day_start, end, None
         ),
-        "export_class_day_rows": lambda: sum(
-            1 for _ in q.export(day_start, end, klass)
+        "export_class_day_rows": lambda: (
+            sum(c.count("\n") for c in q.export(day_start, end, klass)) - 1
+        ),
+        # round 2: the student page and the class list without domain counts
+        "class_list_today_without_domains (30 users)": lambda: q.users(
+            day_start, end, klass, with_domains=False
+        ),
+        "day_student_whole_day": lambda: q.day("schueler0007", today),
+        "day_student_school_hours": lambda: q.day(
+            "schueler0007", today, start=lesson_day[0], end=lesson_day[1]
+        ),
+        "day_student_live_delta": lambda: q.day(
+            "schueler0007", today, since_minute=int(now) // 60 - 5
+        ),
+        "drill_down_one_domain_day": lambda: q.timeline(
+            "schueler0007", day_start, day_start + 86400, "minute", domain=drill_domain
+        ),
+        "blocked_class_today": lambda: q.blocked(day_start, end, klass),
+        "search_class_90min_partial_day": lambda: q.search(
+            "example3.org", *lesson, klass
         ),
     }
     times = {}
@@ -242,6 +364,7 @@ def main() -> int:
         times[label] = {"seconds": round(seconds, 3), "total": size}
         print(label, times[label], flush=True)
     report["queries"] = times
+    report["api"] = api_times(work, data, now, today, klass)
     total = sum(f.stat().st_size for f in (Path(data) / NAME).iterdir())
     report["data_mib"] = round(total / 1048576, 1)
     report["maxrss_self_mib"] = round(
