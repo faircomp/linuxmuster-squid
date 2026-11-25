@@ -100,6 +100,9 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         }
     }
     $scope.failureText = function (f) {
+        if (!f) {
+            return '';
+        }
         if (f.kind === 'limit') {
             return limitText(f.code) || f.message;
         }
@@ -123,14 +126,17 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         if (data && data.error === 'scope') {
             return gettext('Not in your classes and projects.');
         }
-        if (data && (data.error === 'bridge_down' || data.error === 'bridge_timeout' || data.error === 'bridge')) {
+        if (data && (data.error === 'bridge_down' || data.error === 'bridge_timeout')) {
             return gettext('The service of the internet use on the school server does not answer (linuxmuster-squid-webui-activity).');
+        }
+        if (data && data.error === 'bridge') {
+            return gettext('Internal error of the service of the internet use; details in its journal (journalctl -u linuxmuster-squid-webui-activity).');
         }
         if (data && data.error === 'rate') {
             return gettext('Too many requests in a short time; please wait a moment.');
         }
         if (data && data.error === 'directory') {
-            return gettext('The user directory (AD) could not be read.');
+            return gettext('The user directory (AD) could not be read; details in the journal (journalctl -u linuxmuster-squid-webui-activity).');
         }
         if (data && data.message) {
             return data.message;
@@ -302,7 +308,7 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
     // ------------------------------------------------------------------ start page
     $scope.tileVisible = function (g) {
         var f = ($scope.tiles.filter || '').toLowerCase();
-        return !f || g.name.toLowerCase().indexOf(f) >= 0;
+        return !!g && (!f || String(g.name || '').toLowerCase().indexOf(f) >= 0);
     };
 
     $scope.findPeople = function (q) {
@@ -345,7 +351,10 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
 
     $scope.rowVisible = function (r) {
         var text = ($scope.tableFilter.text || '').toLowerCase();
-        if (text && (r.display || '').toLowerCase().indexOf(text) < 0 && r.user.indexOf(text) < 0) {
+        if (!r) {
+            return false;
+        }
+        if (text && (r.display || '').toLowerCase().indexOf(text) < 0 && String(r.user || '').indexOf(text) < 0) {
             return false;
         }
         if ($scope.tableFilter.activeOnly && !r.requests) {

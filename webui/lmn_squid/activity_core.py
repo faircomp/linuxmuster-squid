@@ -43,6 +43,12 @@ from .connections import CONFIG_PATH, Connection, ConnectionFileError, Connectio
 
 logger = logging.getLogger("lmn_squid.activity")
 
+# What the page shows for an error of the bridge itself (the details are in its journal)
+INTERNAL_MESSAGE = (
+    "Interner Fehler des Dienstes der Internetnutzung; Einzelheiten im Journal "
+    "(journalctl -u linuxmuster-squid-webui-activity)."
+)
+
 MAX_RANGE = 366 * 86400
 WORKERS = 8
 DEADLINE = 5.0  # all proxies of one view request, seconds
@@ -146,7 +152,9 @@ def _failure(conn: Connection, exc: Exception) -> dict[str, Any]:
             return {"connection": name, "kind": "error", "message": str(detail["message"])}
         kind = exc.kind if exc.kind != "http" else "error"
         return {"connection": name, "kind": kind, "message": exc.message}
-    return {"connection": name, "kind": "error", "message": str(exc)[:300]}
+    # an unexpected error: its class and text go to the journal, not to the page
+    logger.warning("proxy %s: %s: %s", name, type(exc).__name__, str(exc)[:300])
+    return {"connection": name, "kind": "error", "message": ""}
 
 
 class ActivityService:
@@ -748,6 +756,9 @@ class ActivityService:
             return exc.http_status(), exc.as_dict()
         except ConnectionFileError as exc:
             return 409, {"error": "config", "message": exc.message}
+        except Exception:  # noqa: BLE001 - one German answer; class and traceback to the journal
+            logger.exception("request of %s failed: %s %s", identity, method, path[:100])
+            return 502, {"error": "bridge", "message": INTERNAL_MESSAGE}
 
 
 def merge_days(answers: list[dict[str, Any]]) -> dict[str, Any]:

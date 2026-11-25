@@ -1678,8 +1678,12 @@ msgstr "Der neue Container wurde nicht gesund; der bisherige läuft weiter."
 msgid "The service of the internet use on the school server does not answer (linuxmuster-squid-webui-activity)."
 msgstr "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht (linuxmuster-squid-webui-activity)."
 
-msgid "The user directory (AD) could not be read."
-msgstr "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden."
 
 msgid "Too many requests in a short time; please wait a moment."
 msgstr "Zu viele Anfragen in kurzer Zeit; bitte einen Moment warten."
+
+msgid "Internal error of the service of the internet use; details in its journal (journalctl -u linuxmuster-squid-webui-activity)."
+msgstr "Interner Fehler des Dienstes der Internetnutzung; Einzelheiten im Journal (journalctl -u linuxmuster-squid-webui-activity)."
+
+msgid "The user directory (AD) could not be read; details in the journal (journalctl -u linuxmuster-squid-webui-activity)."
+msgstr "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Journal (journalctl -u linuxmuster-squid-webui-activity)."

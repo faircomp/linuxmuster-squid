@@ -249,3 +249,47 @@ def test_the_real_socket(tmp_path: Path) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_a_failing_ad_import_is_a_german_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lab B1: importing linuxmusterTools ran `net conf list`, which failed in the unit's
+    sandbox; the CalledProcessError reached the page as a 500 with the class name."""
+    import builtins
+    import subprocess as sp
+
+    real_import = builtins.__import__
+
+    def failing(name: str, *a: Any, **k: Any) -> Any:
+        if name.startswith("linuxmusterTools"):
+            raise sp.CalledProcessError(1, ["/usr/bin/net", "conf", "list"])
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    with pytest.raises(activity_scope.DirectoryError) as err:
+        activity_scope.LdapDirectory()
+    assert "CalledProcessError" not in str(err.value)
+    assert str(err.value).startswith("Das Benutzerverzeichnis (AD) konnte nicht gelesen werden")
+
+
+def test_an_unexpected_error_is_logged_with_uid_and_never_shown(
+    br: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(activity_core.ActivityService, "handle_scope", boom)
+    caplog.set_level("INFO")
+    status, data = ask(br, 2001)
+    assert status == 502 and data["error"] == "bridge"
+    assert "RuntimeError" not in json.dumps(data) and "secret" not in json.dumps(data)
+    assert data["message"].startswith("Interner Fehler des Dienstes der Internetnutzung")
+    assert "uid=2001 identity=dslehr01 GET scope -> 502" in caplog.text
+    assert "RuntimeError: secret detail" in caplog.text, "the detail goes to the journal"
+
+
+def test_the_worker_never_passes_a_500_on(webui: Any) -> None:
+    """Ajenti answers a 500 with its English 'Server error occured' dialog (lab B1)."""
+    webui.activity.call = lambda *a, **k: (500, {"error": "bridge", "message": "x"})
+    webui.as_role("teacher", granted={activity_views.PERM_ACTIVITY}, user="dslehr01")
+    status, data = webui.call("GET", "/api/lmn/squid-activity/scope")
+    assert status == 502 and data["error"] == "bridge"

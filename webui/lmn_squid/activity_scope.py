@@ -20,6 +20,7 @@ for a project's member groups); tests use a fake directory with the same shape.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -43,6 +44,15 @@ PROJECT_CACHE_SECONDS = 300.0
 
 class ScopeDenied(Exception):
     """The person may not see activity data (or not this user/group)."""
+
+
+logger = logging.getLogger("lmn_squid.activity")
+
+# What the page shows when the AD cannot be read (the reason is in the bridge's journal)
+DIRECTORY_MESSAGE = (
+    "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Journal "
+    "(journalctl -u linuxmuster-squid-webui-activity)."
+)
 
 
 class DirectoryError(Exception):
@@ -291,15 +301,17 @@ class LdapDirectory:
     def __init__(self) -> None:
         try:
             from linuxmusterTools.ldapconnector import LMNLdapReader
-        except ImportError as exc:
-            raise DirectoryError(f"linuxmusterTools missing ({exc})") from None
+        except Exception as exc:  # noqa: BLE001 - missing, or failing at import (lab B1: net conf list)
+            logger.error("linuxmusterTools cannot be imported: %s: %s", type(exc).__name__, exc)
+            raise DirectoryError(DIRECTORY_MESSAGE) from None
         self.lr = LMNLdapReader
 
     def _get(self, url: str, **kwargs: Any) -> Any:
         try:
             return self.lr.get(url, **kwargs)
         except Exception as exc:  # noqa: BLE001 - ldap errors, an unknown route: one message
-            raise DirectoryError(f"the AD could not be read ({type(exc).__name__})") from None
+            logger.error("the AD could not be read (%s): %s: %s", url, type(exc).__name__, exc)
+            raise DirectoryError(DIRECTORY_MESSAGE) from None
 
     def person(self, name: str) -> dict[str, Any] | None:
         found = self._get(f"/users/{name}", attributes=self.ATTRS)

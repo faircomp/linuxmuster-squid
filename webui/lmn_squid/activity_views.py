@@ -92,6 +92,10 @@ def forward(path: str, timeout: float = VIEW_TIMEOUT) -> Callable[..., Any]:
             query = {str(k): str(v) for k, v in (http_context.query or {}).items()}
             identity = str(getattr(self.context, "identity", "") or "")
             status, data = self.call(identity, method, path.format(**kwargs), query, body, timeout)
+            if status >= 500 and status not in (502, 503, 504):
+                # never a 500 to the page: Ajenti answers it with its English "server error"
+                # dialog (lab B1); the page shows the bridge's German text instead
+                status = 502
             if status != 200:
                 raise EndpointReturn(status, data)
             return data

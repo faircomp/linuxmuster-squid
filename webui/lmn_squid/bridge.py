@@ -153,10 +153,15 @@ class Bridge:
             identity = self.identity_of(uid, req.get("identity"))
         except PermissionError as exc:
             self.service.audit(f"uid={uid} refused path={path[:100]} reason={exc}")
+            log.info("uid=%d identity=- %s %s -> 403", uid, method, path[:100])
             return 403, {"error": "identity", "message": str(exc)}
         query = {str(k): str(v)[:200] for k, v in list(query.items())[:20]}
-        status, data = self.service.dispatch(identity, method, path, query, body)
-        # who (kernel UID and person), what, result; never data (journal of the bridge)
+        try:
+            status, data = self.service.dispatch(identity, method, path, query, body)
+        except Exception:  # noqa: BLE001 - dispatch answers itself; this is the last resort
+            log.exception("uid=%d identity=%s %s %s failed", uid, identity, method, path[:100])
+            status, data = 502, {"error": "bridge", "message": self.core.INTERNAL_MESSAGE}
+        # who (kernel UID and person), what, result, for every request; never data (journal)
         log.info("uid=%d identity=%s %s %s -> %d", uid, identity, method, path[:100], status)
         return status, data
 
@@ -192,9 +197,9 @@ class _Handler(socketserver.BaseRequestHandler):
             self._send(status, payload)
         except (TimeoutError, socket.timeout):
             self._send(408, {"error": "timeout", "message": "request not complete in time"})
-        except Exception as exc:  # noqa: BLE001 - one answer, never a traceback to the page
-            log.exception("bridge request failed")
-            self._send(500, {"error": "bridge", "message": type(exc).__name__})
+        except Exception:  # noqa: BLE001 - one answer, never a traceback to the page
+            log.exception("bridge request failed (uid=%s)", locals().get("uid", "?"))
+            self._send(502, {"error": "bridge", "message": bridge.core.INTERNAL_MESSAGE})
         finally:
             bridge.slots.release()
 
