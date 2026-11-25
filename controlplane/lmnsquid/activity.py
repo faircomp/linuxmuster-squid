@@ -698,12 +698,13 @@ def main(argv: list[str] | None = None) -> int:
             if c.used or c.broken:
                 logger.info(
                     "activity: %s: %d file(s), %d line(s), %d used, %d without user, "
-                    "%d broken, %d too old, %d row(s) into %s (%.2f s)",
+                    "%d HTTPS side line(s), %d broken, %d too old, %d row(s) into %s (%.2f s)",
                     name,
                     c.files,
                     c.lines,
                     c.used,
                     c.anonymous,
+                    c.side,
                     c.broken,
                     c.dropped_old,
                     c.rows,
