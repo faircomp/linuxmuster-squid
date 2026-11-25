@@ -168,7 +168,10 @@ def main(argv: list[str]) -> int:
             if ready:
                 data = sock.recv(RECV_SIZE)
                 for line in data.split(b"\n"):
-                    if line.strip():
+                    # no user (no ticket, the health check, domains without authentication):
+                    # never stored, so not written either
+                    fields = line.split(None, 2)
+                    if len(fields) > 1 and fields[1] != b"-":
                         spool.write(line + b"\n")
             spool.tick()
     except Stop:

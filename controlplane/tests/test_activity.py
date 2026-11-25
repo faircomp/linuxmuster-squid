@@ -312,10 +312,11 @@ def _wait_files(directory: Path, prefix: str, count: int = 1, timeout: float = 1
 def test_receiver_finishes_files_on_time_and_on_sigterm(tmp_path: Path) -> None:
     proc, port = _receiver(tmp_path, LMN_ACTIVITY_ROLL_SECONDS="0.3")
     try:
+        _send(port, line(T0, "-", "healthcheck.invalid", 407, "TCP_DENIED"))
         _send(port, line(T0, "s1", "a.example"), line(T0, "s1", "b.example"))
         done = _wait_files(tmp_path, "act-")
         assert len(done) == 1
-        assert done[0].read_text().count("\n") == 2
+        assert done[0].read_text().count("\n") == 2, "the line without a user is not written"
         assert oct(done[0].stat().st_mode)[-3:] == "640"
         _send(port, line(T0 + 1, "s2", "c.example"))
         _wait_files(tmp_path, ".part-")

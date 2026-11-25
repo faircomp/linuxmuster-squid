@@ -614,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             lock.release()
         for name, c in results.items():
-            if c.files or c.broken:
+            if c.used or c.broken:
                 logger.info(
                     "activity: %s: %d file(s), %d line(s), %d used, %d without user, "
                     "%d broken, %d too old, %d row(s) into %s (%.2f s)",
