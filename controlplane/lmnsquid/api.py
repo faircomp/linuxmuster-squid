@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from . import activity, activity_api
 from . import catalog as catalog_mod
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
@@ -505,6 +506,9 @@ def create_app(
         """
         _require(name)
         reconciler.remove(name, keep_logs=keep_logs)
+        # The activity log's day files and spool go with the instance, also with keep_logs
+        # (they are derived from the access log, which keep_logs is about; ADR-023).
+        activity.purge_instance(settings.activity_dir, settings.activity_spool_dir, name)
         audit.info("delete instance name=%s keep_logs=%s", name, keep_logs)
 
     # ---------------------------------------------------------------- blocklist
@@ -836,4 +840,5 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    activity_api.register(app, settings, store, auth, _require, _apply, lambda n: docker.status(n))
     return app
