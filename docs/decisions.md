@@ -829,6 +829,38 @@ sites on individual students, mind performance when viewing"; spec
   exactly the unit's sandbox and checks remove, purge and the downgrade. Both are red against
   e77bf1e.
 
+**Addendum 4 (2026-11-25, lab round 4 against 7045c2a, B3):** the bridge still read no AD:
+linuxmusterTools' YAML loader (`lmnfile.py`, `YAMLLoader.__enter__`) chmods every file it opens to
+0600 when it runs as root, also for reading, and creates it if it is missing. Under
+`ProtectSystem=full` `/etc` is read-only: `chmod /etc/linuxmuster/webui/config.yml` failed with
+EROFS before the LDAP bind. The same loader opens `/etc/linuxmuster/sophomorix/<school>/
+custom_fields.yml` on every LDAP read when the school has one (linuxmusterTools outside the
+WebUI: `WEBUI_IMPORT` is false in the bridge). **Decision: `ProtectSystem=true`** (`/usr` and
+`/boot` read-only, `/etc` writable). Considered:
+- `ReadWritePaths=/etc/linuxmuster/webui/config.yml` (one file): a bind mount of the inode; a
+  config.yml replaced by rename would stay stale in the running bridge, and custom_fields.yml
+  of a school would still fail.
+- `ReadWritePaths=/etc/linuxmuster/webui` (+ `/etc/linuxmuster/sophomorix`): works today, but the
+  list has to follow linuxmusterTools' internals (every YAML file it may open as root), and a
+  missed path is the next outage on one school only.
+- reading the AD without linuxmusterTools' loader (own LDAP code or patching it): diverges from
+  the official plugins and breaks with linuxmusterTools upgrades.
+- what `ProtectSystem=full` would add: protection of `/etc` against the bridge itself. The bridge
+  runs as root and reads the AD with the domain's Administrator password
+  (`/etc/linuxmuster/.secret/administrator`); a compromised bridge owns the domain whether or not
+  `/etc` is read-only, so the read-only `/etc` buys little against what it breaks. The other
+  protections stay (`NoNewPrivileges`, `ProtectHome`, private `/tmp`, kernel and control-group
+  protections, address families, `RestrictNamespaces`, `RestrictSUIDSGID`).
+The bridge process lives from the first request until the service is stopped (socket
+activation, no idle exit); it reads the plugin's connection file on every request and the WebUI's
+config.yml on every AD read, so a new connection, a rotated token or a changed LDAP setting
+needs no restart (tested: a connection added by rename is used by the running process). An export
+refused by the proxies' own size limit now reads "Export zu groß" (`export_too_large`) instead of
+"a proxy cannot deliver its part". **Test:** `webui_bridge_systemd.sh` runs real requests through
+the installed unit against an OpenLDAP stand-in of the AD (LDAPS, sophomorix attributes, a
+school with custom_fields.yml): linuxmusterTools opens config.yml with its own loader, binds and
+reads the scope and a class. Red against 7045c2a with the lab's EROFS, green at HEAD.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

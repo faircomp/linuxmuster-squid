@@ -177,7 +177,13 @@ failed steps. Against e77bf1e it fails with the lab's B2 (digest loop on the man
 Not covered: real AD/LDAP (fixed directory in the bridge); the lab recheck does that.
 `scripts/tests/webui_bridge_systemd.sh <linuxmuster-squid-webui .deb>` (by hand after `make deb`)
 installs the built package in a container with systemd as PID 1, with the real linuxmusterTools
-(lmn73) and samba's `net`: linuxmusterTools is imported by `systemd-run` with exactly the
+(lmn73), samba's `net` and an OpenLDAP stand-in of the AD (`webui_bridge_systemd/`: LDAPS on
+localhost:636 with a trusted certificate, the bind DN and password linuxmusterTools uses, a
+sophomorix-like tree, a school with custom_fields.yml). Real requests go through the installed
+unit: linuxmusterTools opens the WebUI's config.yml with its own loader (which chmods it, lab B3)
+and reads the scope of a school admin and of a teacher (by UID) and a class; a connection added
+to the plugin's config.yml by rename is used by the running bridge (same PID); with the AD
+stopped, a German 503 logged with UID and identity. Also: linuxmusterTools is imported by `systemd-run` with exactly the
 `[Service]` sandbox options of the shipped unit (lab B1: `net conf list` needs netlink), a bridge
 request reaches the LDAP step (503 "directory" in German, logged with UID and identity); the socket enabled and active
 (0666), the service started by the first connection (socket activation, root), `SO_PEERCRED`

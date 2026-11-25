@@ -807,9 +807,11 @@ linuxmuster-squid-webui-activity` (e.g. samba's `net conf list` failing when lin
 imported); when the service fails: `systemctl restart linuxmuster-squid-webui-activity.socket`.
 "Zu viele Anfragen" = more than 60 requests of one person in 10 s (the page's live updates stay far
 below). Overhead of the bridge on top of the proxies: about 1 ms per request (local measurement,
-`/scope` from a fixed directory, median 0.95 ms). After changing the connection list by hand,
-the bridge sees the change at once (it reads the file per request); its cache of the proxies'
-overviews lasts 60 s, a change in the management page drops it.
+`/scope` from a fixed directory, median 0.95 ms). The bridge process runs from the first request until
+the service is stopped. It reads the connection list on every request and the WebUI's
+config.yml on every AD read: a new connection, a rotated token or a changed LDAP setting needs no
+restart. Its cache of the proxies' overviews lasts 60 s, a change in the management page drops
+it.
 
 **Removing or going back to an older build:** removing the package stops the socket and the
 service and drops their enable state. Replacing it by a build without the bridge (an older build

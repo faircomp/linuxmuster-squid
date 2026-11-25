@@ -18,9 +18,14 @@ MemoryMax=256M
 TasksMax=128
 
 NoNewPrivileges=yes
-# full, not strict: linuxmusterTools runs "net conf list" when imported, which opens Samba's
-# tdb files under /var/lib/samba (the WebUI's root workers run it without any sandbox).
-ProtectSystem=full
+# true (/usr, /boot read-only), not full or strict: linuxmusterTools writes under /etc while it
+# only reads. Its YAML loader chmods every file it opens as root (lmnfile.py: config.yml of the
+# WebUI, custom_fields.yml of every school), and "net conf list" at import opens samba's tdb
+# files under /var/lib/samba (lab 2026-11-25, B3). A list of writable paths would have to follow
+# linuxmusterTools' internals, and a single-file ReadWritePaths pins the inode: a config.yml
+# replaced by rename would stay stale in the running bridge. The bridge reads the AD with the
+# Administrator password anyway (ADR-023 addendum 4).
+ProtectSystem=true
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

@@ -208,6 +208,10 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     "Squid-Proxy" starts again (it ended in an endless update loop).
     Removing the package, or going back to a build without the service,
     stops it and leaves no unit enabled.
+  * WebUI plugin: the service of "Internetnutzung" can read the AD again
+    (linuxmusterTools changes the mode of the files it reads under /etc,
+    which its sandbox refused). An export too large for a proxy reads
+    "Export zu groß" instead of "a proxy cannot deliver its part".
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
