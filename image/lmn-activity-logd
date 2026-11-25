@@ -1,0 +1,182 @@
+#!/usr/bin/python3 -I
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Receiver of the activity log (ADR-023): squid's UDP log lines into finished spool files.
+
+squid.conf: ``access_log udp://127.0.0.1:3130 logformat=lmnactivity buffer-size=0KB``: squid
+sends every line at once as its own datagram and ignores send errors, so a receiver that is not
+running loses lines but never stops squid (squid's ``daemon:`` module ends squid when its daemon
+dies, measured with squid 6.14; ``on-error=drop`` does not change that). The entrypoint starts
+this receiver as ``proxy`` in a restart loop: ``lmn-activity-logd <address:port> <directory>``.
+
+The lines go to ``.part-<epoch>-<token>-<seq>`` in the directory (the host's spool of this
+instance); at the latest every ``ROLL_SECONDS`` (and at ``ROLL_BYTES`` and on SIGTERM) a part with
+content is renamed to ``act-<epoch>-<token>-<seq>.log``: a finished file, which the control
+plane's collector reads, sums into its day files and deletes. A file is never written after its
+rename, so the collector needs no offsets and never reads half a file twice.
+
+A write error (full disk, removed directory) drops the line and is reported on stderr at most
+once a minute. Lines are also dropped while the finished files this receiver wrote and the
+collector has not taken yet exceed ``PENDING_MAX`` bytes (a stopped collector must not fill the
+disk).
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import secrets
+import select
+import signal
+import socket
+import sys
+import time
+
+ROLL_SECONDS = float(os.environ.get("LMN_ACTIVITY_ROLL_SECONDS", "30"))
+ROLL_BYTES = 16 * 1024 * 1024
+PENDING_MAX = int(os.environ.get("LMN_ACTIVITY_PENDING_MAX", str(1024 * 1024 * 1024)))
+WAKE_SECONDS = min(5.0, ROLL_SECONDS)
+RECV_SIZE = 65535
+RECV_BUFFER = 4 * 1024 * 1024  # the kernel caps it at net.core.rmem_max
+
+
+def log(message: str) -> None:
+    try:
+        sys.stderr.write(f"lmn-activity-logd: {message}\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+class Spool:
+    def __init__(self, directory: str) -> None:
+        self.directory = directory
+        self.token = secrets.token_hex(4)
+        self.seq = 0
+        self.fd = -1
+        self.part = ""
+        self.started = 0.0
+        self.size = 0
+        self.pending: list[tuple[str, int]] = []
+        self.dropped = 0
+        self.reported = 0.0
+
+    def _open(self, now: float) -> bool:
+        self.seq += 1
+        name = f".part-{int(now):010d}-{self.token}-{self.seq:06d}"
+        path = os.path.join(self.directory, name)
+        try:
+            # 0640: the directory's set-group-id bit gives the file the control plane's group.
+            self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o640)
+        except OSError as exc:
+            self._problem(f"cannot create a file in {self.directory}: {exc.strerror}")
+            return False
+        self.part = path
+        self.started = now
+        self.size = 0
+        return True
+
+    def _problem(self, text: str) -> None:
+        now = time.monotonic()
+        if now - self.reported >= 60:
+            self.reported = now
+            suffix = f" ({self.dropped} line(s) dropped so far)" if self.dropped else ""
+            log(text + suffix)
+
+    def _pending_bytes(self) -> int:
+        alive: list[tuple[str, int]] = []
+        for path, size in self.pending:
+            if os.path.exists(path):
+                alive.append((path, size))
+        self.pending = alive
+        return sum(size for _path, size in alive)
+
+    def write(self, data: bytes) -> None:
+        now = time.time()
+        if self.fd < 0:
+            if self._pending_bytes() > PENDING_MAX:
+                self.dropped += 1
+                self._problem(f"{PENDING_MAX} bytes wait for the collector, lines are dropped")
+                return
+            if not self._open(now):
+                self.dropped += 1
+                return
+        try:
+            os.write(self.fd, data)
+        except OSError as exc:
+            self.dropped += 1
+            reason = "disk full" if exc.errno == errno.ENOSPC else exc.strerror
+            self._problem(f"cannot write {self.part}: {reason}")
+            return
+        self.size += len(data)
+        if self.size >= ROLL_BYTES:
+            self.roll()
+
+    def roll(self) -> None:
+        """Finish the current part (renamed for the collector); an empty one is removed."""
+        if self.fd < 0:
+            return
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        self.fd = -1
+        if self.size == 0:
+            try:
+                os.unlink(self.part)
+            except OSError:
+                pass
+            return
+        name = os.path.basename(self.part)[len(".part-") :]
+        done = os.path.join(self.directory, f"act-{name}.log")
+        try:
+            os.rename(self.part, done)
+        except OSError as exc:
+            # The collector takes a part nobody wrote to for a few minutes as well.
+            self._problem(f"cannot finish {self.part}: {exc.strerror}")
+            return
+        self.pending.append((done, self.size))
+
+    def tick(self) -> None:
+        if self.fd >= 0 and self.size > 0 and time.time() - self.started >= ROLL_SECONDS:
+            self.roll()
+
+
+class Stop(Exception):
+    pass
+
+
+def _stop(_signum: int, _frame: object) -> None:
+    raise Stop
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or ":" not in argv[1]:
+        log("usage: lmn-activity-logd <address:port> <directory>")
+        return 1
+    host, _, port = argv[1].rpartition(":")
+    os.umask(0o027)
+    spool = Spool(argv[2])
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECV_BUFFER)
+    sock.bind((host, int(port)))
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        while True:
+            ready, _w, _x = select.select([sock], [], [], WAKE_SECONDS)
+            if ready:
+                data = sock.recv(RECV_SIZE)
+                for line in data.split(b"\n"):
+                    if line.strip():
+                        spool.write(line + b"\n")
+            spool.tick()
+    except Stop:
+        pass
+    finally:
+        spool.roll()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

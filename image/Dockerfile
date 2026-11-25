@@ -61,8 +61,11 @@ LABEL org.faircomp.linuxmuster-squid.filter="2"
 COPY lmn-filter-acl  /usr/local/bin/lmn-filter-acl
 COPY lmn_filterdecision.py /usr/local/bin/lmn_filterdecision.py
 COPY errors/ERR_LMN_BLOCKED /usr/share/squid/errors/templates/ERR_LMN_BLOCKED
+# Activity log (ADR-023): squid's logfile daemon writing finished files into the instance's spool.
+LABEL org.faircomp.linuxmuster-squid.activity="1"
+COPY lmn-activity-logd /usr/local/bin/lmn-activity-logd
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/sni-sent.sh \
-      /usr/local/bin/lists-sync.sh /usr/local/bin/lmn-filter-acl \
+      /usr/local/bin/lists-sync.sh /usr/local/bin/lmn-filter-acl /usr/local/bin/lmn-activity-logd \
  && chmod 0644 /usr/local/bin/lmn_filterdecision.py \
  && /usr/bin/python3 -I -c 'import sqlite3, zoneinfo; zoneinfo.ZoneInfo("Europe/Berlin")'
 

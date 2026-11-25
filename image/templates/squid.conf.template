@@ -137,6 +137,10 @@ cache_dir ufs /var/spool/squid ${CACHE_SIZE_MB} 16 256
 # user, no address. Before the access log line: "access_log none" there would end the logging.
 logformat lmnfilter %{%Y-%m-%d}tl %{category}note
 access_log stdio:/var/log/squid/filter.log lmnfilter filter_categorised
+# Activity log (ADR-023, per instance, off by default; rendered by the entrypoint, empty when
+# off): user, domain and minute only, no URL, no client address, through lmn-activity-logd into
+# the host's spool of this instance (/var/log/lmnsquid-activity), summed there per minute.
+${ACTIVITY_LOG_DIRECTIVE}
 ${ACCESS_LOG_DIRECTIVE}
 cache_log /var/log/squid/cache.log
 
