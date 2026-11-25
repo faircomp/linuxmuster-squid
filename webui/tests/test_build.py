@@ -50,6 +50,8 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "resources/js/routing.es",
         "resources/partial/activity.html",
         "resources/partial/index.html",
+        "resources/partial/instance-row.html",
+        "resources/partial/server-menu.html",
         "runtime.py",
         "setup_runner.py",
         "sitefacts.py",

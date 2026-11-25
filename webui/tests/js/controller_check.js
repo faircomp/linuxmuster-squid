@@ -37,7 +37,7 @@ function settled(ok, value) {
     };
 }
 
-function harness(routes, stored) {
+function harness(routes, stored, opts) {
     const calls = [];
     const bodies = [];
     const respond = (method, url, body) => {
@@ -61,14 +61,17 @@ function harness(routes, stored) {
     const scope = {$watch: (expr, fn) => watchers.push(fn), $on() {}};
     const notes = [];
     const notify = {success: (t) => notes.push(['ok', t]), warning: (t) => notes.push(['warn', t]), error: (t) => notes.push(['err', t])};
-    const messagebox = {show: () => settled(true)};
+    const shows = [];
+    const messagebox = {show: (o) => { shows.push(o); return settled(!opts || opts.confirm !== false); }};
     const intervals = [];
     const $interval = (fn) => { intervals.push(fn); return fn; };
     $interval.cancel = (fn) => { const i = intervals.indexOf(fn); if (i >= 0) { intervals.splice(i, 1); } };
-    controllers.LMNSquidIndexController(scope, $http, $window, $interval, messagebox, {set() {}}, (s) => s, notify);
+    let search = {};
+    const $location = {search(set) { if (set === undefined) { return search; } search = Object.assign({}, set); return {replace() {}}; }};
+    controllers.LMNSquidIndexController(scope, $http, $window, $interval, messagebox, {set() {}}, (s) => s, notify, $location);
     const digest = () => watchers.forEach((fn) => fn());
     const tick = () => intervals.slice().forEach((fn) => fn());
-    return {scope, calls, bodies, store, notes, digest, tick, intervals, routes};
+    return {scope, calls, bodies, store, notes, digest, tick, intervals, routes, shows};
 }
 
 const SCHEMA = {instance: {properties: {
@@ -451,5 +454,52 @@ fs_.openDetail(fs_.connections[1], studentsRow, 'filter');
 fs_.detail.filter.catalog.categories.filter((c) => c.defaultVariant).forEach((c) => {
     assert.ok(c.id in fs_.detail.filter.variants, 'variant chosen for ' + c.id);
 });
+
+// --- round 2: internet use settings (E1), audit, the instance as a page, unsaved filter guard --
+const ACT = Object.assign({}, ROUTES, {
+    'GET /api/lmn/squid/a/activity': {status: 200, data: {timezone: 'Europe/Berlin', lesson_hours: ['07:45', '16:00'], instances: [
+        {name: 'default-school-teachers', enabled: false, retention_days: 7, usage: {days: 0, bytes: 0}}]}},
+    'PUT /api/lmn/squid/a/instances/default-school-teachers/activity': {status: 500, data: {error: 'http', status: 500, detail: {code: 'apply_failed', message: 'activity log not changed: x'}}},
+    'GET /api/lmn/squid/a/activity/audit': {status: 200, data: {total: 1, entries: [{ts: 1, actor: 'dslehr01', action: 'day'}]}},
+    'GET /api/lmn/squid/a/instances/default-school-teachers/status': {status: 200, data: {exists: true}},
+});
+const ha = harness(ACT, {});
+const sa = ha.scope;
+const teachers = sa.servers.a.instances.find((i) => i.name === 'default-school-teachers');
+assert.strictEqual(teachers.activity.enabled, false, 'the row knows the internet use state');
+sa.askEnable(sa.connections[0], sa.servers.a.activity.instances[0]);
+sa.enableDialog.confirmed = true;
+sa.confirmEnable();
+const put = ha.bodies[ha.calls.indexOf('PUT /api/lmn/squid/a/instances/default-school-teachers/activity')];
+assert.deepStrictEqual(put, {enabled: true, retention_days: 7, privacy_confirmed: true});
+assert.ok(/not changed; the instance runs as before/.test(sa.enableDialog.error), sa.enableDialog.error);
+sa.setSection('audit');
+assert.strictEqual(sa.audit.entries.length, 1);
+assert.strictEqual(sa.auditActionLabel('day'), 'Student day');
+// the instance page: opened from the address after its server loaded
+let hd = harness(ACT, {});
+hd.scope.openDetail(hd.scope.connections[0], teachers, 'status');
+assert.ok(hd.scope.detail);
+hd.scope.showTab('blocklist');
+assert.strictEqual(hd.scope.detail.tab, 'blocklist');
+hd.scope.closeDetail();
+assert.strictEqual(hd.scope.detail, null);
+// unsaved filter changes: the guard asks; "cancel" keeps the page and the changes
+hd = harness(ACT, {}, {confirm: false});
+hd.scope.openDetail(hd.scope.connections[0], teachers, 'status');
+hd.scope.detail.tab = 'filter';
+hd.scope.detail.filter = {dirty: true};
+hd.scope.closeDetail();
+assert.strictEqual(hd.shows.length, 1);
+assert.ok(hd.scope.detail && hd.scope.detail.filter.dirty, 'cancel keeps the unsaved changes');
+hd.scope.showTab('status');
+assert.strictEqual(hd.scope.detail.tab, 'filter');
+// confirmed: leaves
+hd = harness(ACT, {});
+hd.scope.openDetail(hd.scope.connections[0], teachers, 'status');
+hd.scope.detail.tab = 'filter';
+hd.scope.detail.filter = {dirty: true};
+hd.scope.closeDetail();
+assert.strictEqual(hd.scope.detail, null);
 
 console.log('controller checks: ok');

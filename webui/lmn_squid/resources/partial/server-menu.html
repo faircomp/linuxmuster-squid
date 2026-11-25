@@ -1,0 +1,20 @@
+<!--
+SPDX-FileCopyrightText: Kevin Stenzel
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The actions of one proxy server (ng-include with `conn` in scope), in both views.
+-->
+<div uib-dropdown class="btn-group">
+    <button uib-dropdown-toggle type="button" class="btn btn-default btn-sm"><i class="fas fa-server"></i> <span translate>Server</span> <span class="caret"></span></button>
+    <ul uib-dropdown-menu class="dropdown-menu-right">
+        <li><a ng:click="createInstance(conn.name)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></a></li>
+        <li class="divider"></li>
+        <li><a ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></a></li>
+        <li><a ng:click="openKeytab(conn)" title="{{'Create the keytab of this host on the school server and send it' | translate}}"><i class="fas fa-key"></i> <span translate>Keytab</span></a></li>
+        <li><a ng:click="serverOp(conn, 'update-all')" title="{{'Update every instance to the maintained image' | translate}}"><i class="fas fa-download"></i> <span translate>Update all images</span></a></li>
+        <li><a ng:click="serverOp(conn, 'reconcile')" title="{{'Re-apply every instance definition' | translate}}"><i class="fas fa-sync"></i> <span translate>Reconcile instances</span></a></li>
+        <li class="divider"></li>
+        <li><a ng:click="editConnection(conn)"><i class="fas fa-pen"></i> <span translate>Edit connection</span></a></li>
+        <li><a class="text-danger" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i> <span translate>Remove connection</span></a></li>
+    </ul>
+</div>

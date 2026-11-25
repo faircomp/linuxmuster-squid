@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ES5 on purpose (no arrow functions, template strings, let/const, classes): the package build
 // concatenates the sources without babel. webui/build_plugin.py refuses ES2015 syntax.
-angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, $window, $interval, messagebox, pageTitle, gettext, notify) {
+angular.module('lmn.squid').controller('LMNSquidIndexController', function ($scope, $http, $window, $interval, messagebox, pageTitle, gettext, notify, $location) {
     'use strict';
     pageTitle.set(gettext('Squid proxy'));
 
@@ -64,7 +64,6 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.closeInstForm = function () { $scope.instForm = null; };
     $scope.closeDelete = function () { $scope.deleteDialog = null; };
     $scope.closeRemoveConn = function () { $scope.removeConnDialog = null; };
-    $scope.closeDetail = function () { $scope.detail = null; };
 
     function enc(value) {
         return encodeURIComponent(value);
@@ -217,6 +216,8 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             server.version = resp.data.version;
             server.instances = resp.data.instances;
             rebuildGroups();
+            loadActivity(name);
+            openRoutedDetail();
             return server.instances;
         }, function (resp) {
             server.loading = false;
@@ -716,11 +717,244 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         }
     };
 
-    // ------------------------------------------- details: status, logs, lists
+    // ---------------------------------------- page sections (E1: internet use, its audit log)
+    var SECTIONS = ['servers', 'activity', 'audit'];
+    function route() {
+        return ($location && $location.search()) || {};
+    }
+    function setRoute(params, replace) {
+        if (!$location) {
+            return;
+        }
+        var loc = $location.search(params);
+        if (replace && loc && loc.replace) {
+            loc.replace();
+        }
+    }
+    $scope.section = SECTIONS.indexOf(route().section) >= 0 ? route().section : 'servers';
+    $scope.setSection = function (name) {
+        $scope.section = name;
+        setRoute(name === 'servers' ? {} : {section: name});
+        if (name === 'activity') {
+            $scope.connections.forEach(function (conn) { loadActivity(conn.name); });
+        } else if (name === 'audit' && !$scope.audit.loaded) {
+            $scope.loadAudit(0);
+        }
+    };
+
+    // ---------------------------------------------- internet use per server (ADR-023)
+    function loadActivity(name) {
+        var server = $scope.servers[name] || {};
+        $scope.servers[name] = server;
+        return $http.get(API + '/' + enc(name) + '/activity', {ignoreLoadingBar: true}).then(function (resp) {
+            var data = resp.data || {};
+            var byName = {};
+            (data.instances || []).forEach(function (a) {
+                a.newRetention = a.retention_days;
+                byName[a.name] = a;
+            });
+            server.activity = data;
+            server.activityError = null;
+            (server.instances || []).forEach(function (inst) { inst.activity = byName[inst.name] || null; });
+            if ($scope.detail && $scope.detail.conn.name === name) {
+                $scope.detail.activity = byName[$scope.detail.inst.name] || null;
+                $scope.detail.activityTz = data.timezone;
+            }
+        }, function (resp) {
+            server.activity = null;
+            server.activityError = $scope.errorText(resp);
+        });
+    }
+
+    function activityError(resp) {
+        var detail = (resp && resp.data && resp.data.detail) || {};
+        if (detail.code === 'ack_missing') {
+            return gettext('Confirm the privacy notice first.');
+        }
+        if (detail.code === 'apply_failed') {
+            return gettext('The internet use was not changed; the instance runs as before.') + ' ' + (detail.message || '');
+        }
+        return $scope.errorText(resp);
+    }
+
+    function putActivity(conn, a, body) {
+        return $http.put(API + '/' + enc(conn.name) + '/instances/' + enc(a.name) + '/activity', body);
+    }
+
+    $scope.saveRetention = function (conn, a) {
+        putActivity(conn, a, {enabled: a.enabled, retention_days: a.newRetention}).then(function () {
+            notify.success(gettext('Retention saved'));
+            loadActivity(conn.name);
+        }, function (resp) {
+            notify.error(activityError(resp));
+        });
+    };
+    $scope.askEnable = function (conn, a) {
+        $scope.enableDialog = {conn: conn, inst: a, retention: a.newRetention || a.retention_days, confirmed: false, busy: false, error: ''};
+    };
+    $scope.closeEnable = function () { $scope.enableDialog = null; };
+    $scope.confirmEnable = function () {
+        var dlg = $scope.enableDialog;
+        dlg.busy = true;
+        dlg.error = '';
+        putActivity(dlg.conn, dlg.inst, {enabled: true, retention_days: dlg.retention, privacy_confirmed: dlg.confirmed === true}).then(function () {
+            $scope.enableDialog = null;
+            notify.success(gettext('Internet use switched on'));
+            loadActivity(dlg.conn.name);
+        }, function (resp) {
+            dlg.busy = false;
+            dlg.error = activityError(resp);
+        });
+    };
+    $scope.askDisable = function (conn, a) {
+        $scope.disableDialog = {conn: conn, inst: a, deleteData: false, busy: false, error: ''};
+    };
+    $scope.closeDisable = function () { $scope.disableDialog = null; };
+    $scope.confirmDisable = function () {
+        var dlg = $scope.disableDialog;
+        dlg.busy = true;
+        dlg.error = '';
+        putActivity(dlg.conn, dlg.inst, {enabled: false, delete_data: dlg.deleteData === true}).then(function () {
+            $scope.disableDialog = null;
+            notify.success(gettext('Internet use switched off'));
+            loadActivity(dlg.conn.name);
+        }, function (resp) {
+            dlg.busy = false;
+            dlg.error = activityError(resp);
+        });
+    };
+
+    // ----------------------------------------------------------- audit log (per server)
+    $scope.auditActions = [
+        {id: 'users', label: gettext('Class list')},
+        {id: 'day', label: gettext('Student day')},
+        {id: 'timeline', label: gettext('Heat map or minutes')},
+        {id: 'domains', label: gettext('Most visited domains')},
+        {id: 'blocked', label: gettext('Blocked attempts')},
+        {id: 'search', label: gettext('Domain search')},
+        {id: 'export', label: gettext('Export')},
+        {id: 'settings', label: gettext('Settings changed')},
+        {id: 'delete_data', label: gettext('Data deleted')}
+    ];
+    $scope.auditActionLabel = function (id) {
+        var found = $scope.auditActions.filter(function (k) { return k.id === id; })[0];
+        return found ? found.label : id;
+    };
+    $scope.audit = {conn: '', days: 7, actor: '', action: '', offset: 0, entries: [], total: 0, loaded: false};
+    $scope.loadAudit = function (offset) {
+        var a = $scope.audit;
+        if (!a.conn && $scope.connections.length) {
+            a.conn = $scope.connections[0].name;
+        }
+        if (!a.conn) {
+            return;
+        }
+        var params = {days: a.days || 7, offset: offset || 0};
+        if (a.actor) {
+            params.actor = a.actor;
+        }
+        a.error = null;
+        $http.get(API + '/' + enc(a.conn) + '/activity/audit', {params: params}).then(function (resp) {
+            a.entries = resp.data.entries || [];
+            a.total = resp.data.total || 0;
+            a.offset = offset || 0;
+            a.loaded = true;
+            a.tz = (($scope.servers[a.conn] || {}).activity || {}).timezone;
+        }, function (resp) {
+            a.error = $scope.errorText(resp);
+        });
+    };
+
+    $scope.safesearchOn = function (inst) {
+        var ss = ((inst.state || {}).filter || {}).safesearch || {};
+        return Object.keys(ss).some(function (k) { return ss[k] && ss[k] !== 'off'; });
+    };
+
+    // ------------------------------------------- details: a page of its own (?conn=&name=&tab=)
+    var TABS = ['status', 'filter', 'blocklist', 'allowlist', 'noauth', 'logs', 'access', 'activity'];
+    // a thenable that goes on at once (nothing to confirm)
+    var GO_ON = {then: function (fn) { fn(); }};
+
+    function filterDirty() {
+        var d = $scope.detail;
+        return !!(d && d.tab === 'filter' && d.filter && d.filter.dirty);
+    }
+    function confirmDiscard() {
+        if (!filterDirty()) {
+            return GO_ON;
+        }
+        return messagebox.show({text: gettext('Discard the unsaved filter changes?'), positive: gettext('Discard'), negative: gettext('Cancel')}).then(function () {
+            $scope.detail.filter.dirty = false;
+        });
+    }
+
     $scope.openDetail = function (conn, inst, tab) {
         $scope.detail = {conn: conn, inst: inst, tab: tab || 'status', logQuery: {tail: 200, grep: ''}, newDomain: ''};
+        var server = $scope.servers[conn.name] || {};
+        if (server.activity) {
+            $scope.detail.activity = (server.activity.instances || []).filter(function (a) { return a.name === inst.name; })[0] || null;
+            $scope.detail.activityTz = server.activity.timezone;
+        }
+        setRoute({conn: conn.name, name: inst.name, tab: $scope.detail.tab});
         $scope.loadTab($scope.detail.tab);
     };
+
+    $scope.showTab = function (tab) {
+        if (!$scope.detail || tab === $scope.detail.tab) {
+            return;
+        }
+        confirmDiscard().then(function () {
+            setRoute({conn: $scope.detail.conn.name, name: $scope.detail.inst.name, tab: tab}, true);
+            $scope.loadTab(tab);
+        });
+    };
+
+    $scope.closeDetail = function () {
+        confirmDiscard().then(function () {
+            $scope.detail = null;
+            setRoute({});
+        });
+    };
+
+    // opens the instance named in the address once its server has loaded (reload, a link)
+    function openRoutedDetail() {
+        var r = route();
+        if (!r.conn || !r.name || ($scope.detail && $scope.detail.conn.name === r.conn && $scope.detail.inst.name === r.name)) {
+            return;
+        }
+        var conn = $scope.connByName(r.conn);
+        var server = $scope.servers[r.conn] || {};
+        var inst = (server.instances || []).filter(function (i) { return i.name === r.name; })[0];
+        if (conn && inst) {
+            $scope.detail = null;
+            $scope.openDetail(conn, inst, TABS.indexOf(r.tab) >= 0 ? r.tab : 'status');
+        }
+    }
+
+    $scope.$on('$routeUpdate', function () {
+        var r = route();
+        if (!r.conn) {
+            $scope.detail = null;
+            $scope.section = SECTIONS.indexOf(r.section) >= 0 ? r.section : 'servers';
+        } else if ($scope.detail && $scope.detail.conn.name === r.conn && $scope.detail.inst.name === r.name) {
+            if (r.tab && r.tab !== $scope.detail.tab && TABS.indexOf(r.tab) >= 0) {
+                $scope.loadTab(r.tab);
+            }
+        } else {
+            openRoutedDetail();
+        }
+    });
+
+    // leaving the instance page with unsaved filter changes: ask first
+    $scope.$on('$locationChangeStart', function (event, next) {
+        if (!filterDirty() || (next || '').indexOf('tab=filter') >= 0) {
+            return;
+        }
+        event.preventDefault();
+        confirmDiscard().then(function () {
+            $window.location.href = next;
+        });
+    });
 
     $scope.loadTab = function (tab) {
         var d = $scope.detail;
@@ -733,6 +967,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         var failed = function (resp) { d.loading = false; d.error = $scope.errorText(resp); };
         if (tab === 'filter') {
             loadFilterTab(d);
+        } else if (tab === 'activity') {
+            d.loading = false;
+            loadActivity(d.conn.name);
         } else if (tab === 'status') {
             $http.get(base + '/status').then(done, failed);
         } else if (tab === 'logs' || tab === 'access') {
@@ -757,6 +994,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             d.data = resp.data;
             d.newDomain = '';
             d.dirty = true;
+            $scope.reloadList();  // applied at once, no second step
         }, function (resp) {
             d.error = $scope.errorText(resp) + ' ' + gettext('Enter a domain such as example.org.');
         });
@@ -768,6 +1006,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         del(base + '/' + enc(domain)).then(function (resp) {
             d.data = resp.data;
             d.dirty = true;
+            $scope.reloadList();
         }, function (resp) { d.error = $scope.errorText(resp); });
     };
 

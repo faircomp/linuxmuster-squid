@@ -17,6 +17,8 @@ resources:
     - 'resources/js/filters.es'
     - 'resources/js/controllers/index.controller.es'
     - 'resources/partial/index.html'
+    - 'resources/partial/instance-row.html'
+    - 'resources/partial/server-menu.html'
     - 'resources/css/dialogs.css'
     - 'resources/js/controllers/activity.controller.es'
     - 'resources/partial/activity.html'

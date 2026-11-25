@@ -1566,3 +1566,105 @@ msgstr "zu viele Personen auf einmal"
 
 msgid "version too old for this function (update linuxmuster-squid)"
 msgstr "Version zu alt für diese Funktion (linuxmuster-squid aktualisieren)"
+
+msgid "Access log of the internet use"
+msgstr "Zugriffsprotokoll der Internetnutzung"
+
+msgid "Actions"
+msgstr "Aktionen"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Class list"
+msgstr "Klassenliste"
+
+msgid "Confirm the privacy notice first."
+msgstr "Bitte zuerst den Datenschutz-Hinweis bestätigen."
+
+msgid "Create keytab"
+msgstr "Keytab erzeugen"
+
+msgid "Data deleted"
+msgstr "Daten gelöscht"
+
+msgid "Discard"
+msgstr "Verwerfen"
+
+msgid "Discard the unsaved filter changes?"
+msgstr "Ungespeicherte Filteränderungen verwerfen?"
+
+msgid "Export"
+msgstr "Export"
+
+msgid "Heat map or minutes"
+msgstr "Heatmap oder Minuten"
+
+msgid "Internet use switched off"
+msgstr "Internetnutzung ausgeschaltet"
+
+msgid "Internet use switched on"
+msgstr "Internetnutzung eingeschaltet"
+
+msgid "Internet use: settings"
+msgstr "Internetnutzung: Einstellungen"
+
+msgid "Lists"
+msgstr "Listen"
+
+msgid "Most visited domains"
+msgstr "Häufigste Domains"
+
+msgid "No proxy instance on this server yet."
+msgstr "Noch keine Proxy-Instanz auf diesem Server."
+
+msgid "No proxy server connected yet."
+msgstr "Noch kein Proxy-Server verbunden."
+
+msgid "Open"
+msgstr "Öffnen"
+
+msgid "Open the internet use view"
+msgstr "Ansicht „Internetnutzung“ öffnen"
+
+msgid "Refused requests of the view and those without data are in the school server's system log:"
+msgstr "Abgelehnte Abrufe der Ansicht und solche ohne Daten stehen im Systemprotokoll des Schulservers:"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Servers and instances"
+msgstr "Server und Instanzen"
+
+msgid "Settings changed"
+msgstr "Einstellungen geändert"
+
+msgid "Student day"
+msgstr "Schülertag"
+
+msgid "Switch the internet use off"
+msgstr "Internetnutzung ausschalten"
+
+msgid "Switch the internet use on"
+msgstr "Internetnutzung einschalten"
+
+msgid "The internet use is recorded for no instance until it is switched on here. Switching it on or off restarts the instance (a few seconds). The retention applies at once."
+msgstr "Die Internetnutzung wird für keine Instanz erfasst, bis sie hier eingeschaltet wird. Ein- und Ausschalten startet die Instanz neu (einige Sekunden). Die Aufbewahrung gilt sofort."
+
+msgid "The internet use is stored per user, domain and minute (no full addresses). These are personal data."
+msgstr "Die Internetnutzung wird je Benutzer, Domain und Minute gespeichert (keine vollständigen Adressen). Das sind personenbezogene Daten."
+
+msgid "The internet use was not changed; the instance runs as before."
+msgstr "Die Internetnutzung wurde nicht geändert; die Instanz läuft wie vorher."
+
+msgid "Try again"
+msgstr "Erneut versuchen"
+
+msgid "all kinds"
+msgstr "alle Arten"
+
+msgid "days"
+msgstr "Tage"
+
+msgid "live"
+msgstr "live"
