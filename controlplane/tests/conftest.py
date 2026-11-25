@@ -53,6 +53,12 @@ class FakeDockerService:
         # Opt-in: refuse a missing keytab like the real ensure_running (most tests name
         # keytabs that do not exist on disk).
         self.check_secrets = False
+        # image -> {"created": iso, "labels": {...}} for image_info (update-all's checks);
+        # an image not listed cannot be inspected (None), as an unpullable one
+        self.images: dict[str, dict[str, Any]] = {}
+
+    def image_info(self, image: str, pull: bool = True) -> dict[str, Any] | None:
+        return self.images.get(image)
 
     def env_for(self, inst: Instance) -> dict[str, str]:
         # The real one (it touches no Docker), so API tests see the env a container gets.

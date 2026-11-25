@@ -148,6 +148,25 @@ def test_cli_update_all(patch_client: None, instance_data: dict[str, Any]) -> No
     assert DEFAULT_IMAGE in runner.invoke(cli.app, ["show", "default-school-teachers"]).output
 
 
+def test_cli_update_all_names_kept_instances(
+    patch_client: None, instance_data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """update-all that leaves an instance on its image says so and exits 1 (the package's
+    postinst then shows the line in the apt output; cold recheck N1)."""
+    from lmnsquid.updater import Updater
+
+    def kept(self: Updater, target: str) -> list[dict[str, Any]]:
+        return [
+            {"name": "s-students", "updated": False, "kept": True, "image": "x:new",
+             "target": target, "reason": "the target image has no activity log"}
+        ]  # fmt: skip
+
+    monkeypatch.setattr(Updater, "update_all", kept)
+    r = runner.invoke(cli.app, ["update-all"])
+    assert r.exit_code == 1
+    assert "s-students kept on its image x:new: the target image has no activity log" in r.output
+
+
 def test_cli_edit_and_version(patch_client: None, instance_data: dict[str, Any]) -> None:
     runner.invoke(
         cli.app,

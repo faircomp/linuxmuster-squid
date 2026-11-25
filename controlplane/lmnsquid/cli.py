@@ -774,7 +774,18 @@ def update_all() -> None:
         resp = c.post("/v1/update-all")
     _emit(resp)
     results = resp.json().get("results", [])
-    _fail_if([r["name"] for r in results if "error" in r or "rolled_back_to" in r], "update-all")
+    for r in results:
+        if r.get("kept"):
+            # never a silent downgrade: the package's postinst shows these lines in apt
+            typer.secho(
+                f"update-all: {r['name']} kept on its image {r.get('image')}: {r.get('reason')}",
+                fg=typer.colors.YELLOW,
+                err=True,
+            )
+    _fail_if(
+        [r["name"] for r in results if "error" in r or "rolled_back_to" in r or r.get("kept")],
+        "update-all",
+    )
 
 
 @app.command()

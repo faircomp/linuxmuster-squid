@@ -242,7 +242,7 @@ if [ -d /run/systemd/system ]; then
                 # The CLI names the affected instances on stderr and carries the reason
                 # per instance; show those lines here so they reach the apt output, the
                 # full result stays in the journal.
-                printf '%s\n' "$out" | grep -E 'instance\(s\) failed|"error": ' \
+                printf '%s\n' "$out" | grep -E 'instance\(s\) failed|"error": |kept on its image' \
                     | head -n 5 | sed 's/^/  /' >&2
                 echo "  Full output: journalctl -t linuxmuster-squid; state: lmnsquid list" >&2
             fi

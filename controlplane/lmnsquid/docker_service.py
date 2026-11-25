@@ -572,6 +572,24 @@ class DockerService:
             "activity_capable": bool(labels.get(activity.ACTIVITY_LABEL)),
         }
 
+    def image_info(self, image: str, pull: bool = True) -> Optional[dict[str, Any]]:
+        """Creation time and labels of ``image`` (pulled first when missing and ``pull``);
+        ``None`` when it cannot be had. Used by update-all, before any container changes."""
+        try:
+            obj = self.client.images.get(image)
+        except ImageNotFound:
+            if not pull:
+                return None
+            try:
+                self._pull(image)
+                obj = self.client.images.get(image)
+            except (ImageNotFound, APIError):
+                return None
+        except APIError:
+            return None
+        attrs = getattr(obj, "attrs", None) or {}
+        return {"created": attrs.get("Created"), "labels": dict(obj.labels or {})}
+
     def logs(
         self,
         name: str,
