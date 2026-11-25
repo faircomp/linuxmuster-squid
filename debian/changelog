@@ -192,6 +192,16 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     the instance opens as a page with Overview, Filter, Lists, Logs and
     Internet use (no more dialog with seven tabs); unsaved filter changes
     are no longer lost silently; list changes apply at once.
+  * WebUI plugin: the page "Internetnutzung" reaches the proxies through a
+    local service, linuxmuster-squid-webui-activity (socket-activated,
+    root, /run/linuxmuster-squid-webui/activity.sock): teachers' WebUI
+    sessions run with their own user id and cannot read the proxies'
+    tokens. The service takes the caller from the kernel, computes what
+    the person may see from the AD itself and answers only that; the
+    package enables and starts the socket. The plugin now depends on
+    lmn_common (like every lmn_* plugin), so its menu entry can no longer
+    break the whole WebUI menu; proxies of other schools and proxies
+    without the activity log no longer block an export.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

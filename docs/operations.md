@@ -785,6 +785,29 @@ school days a year about 5.5 GiB per 1000 students at 365 days' retention (10.5 
 day of the year were a school day), 0.2 GiB at the default 7 days. Scale linearly with users and
 requests; plan the space of `/var/lib/linuxmuster-squid` accordingly.
 
+### The bridge of the view on the school server
+
+The page *Internetnutzung* reaches the proxies through a local service of the plugin package
+(ADR-023 addendum 2): `linuxmuster-squid-webui-activity.socket` listens on
+`/run/linuxmuster-squid-webui/activity.sock` and starts `linuxmuster-squid-webui-activity.service`
+(root) on the first request. It reads the connection list with the tokens and the AD; the WebUI's
+workers (teachers run with their own UID) only talk to the socket. The package enables and starts
+the socket; an upgrade restarts the service.
+
+```bash
+systemctl status linuxmuster-squid-webui-activity.socket linuxmuster-squid-webui-activity.service
+journalctl -u linuxmuster-squid-webui-activity.service    # one line per request: uid, identity, path, status
+journalctl -t lmn-squid-activity                          # the audit lines of the view (who looked at whom)
+```
+
+The page says "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht" when the
+socket is stopped or the service fails: `systemctl restart linuxmuster-squid-webui-activity.socket`.
+"Zu viele Anfragen" = more than 60 requests of one person in 10 s (the page's live updates stay far
+below). Overhead of the bridge on top of the proxies: about 1 ms per request (local measurement,
+`/scope` from a fixed directory, median 0.95 ms). After changing the connection list by hand,
+the bridge sees the change at once (it reads the file per request); its cache of the proxies'
+overviews lasts 60 s, a change in the management page drops it.
+
 ### ⚠️ Data protection (GDPR)
 
 Access logs show **who visited/was blocked from which site** = personal data

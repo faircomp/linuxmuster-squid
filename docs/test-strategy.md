@@ -144,6 +144,27 @@ directories `deploy/e2e/lists-noauth/`, `deploy/e2e/lists-legacy/` for the noaut
 403) is proven against a real domain in the lab (7.3.1 campaign fix) and is part of the
 acceptance list in `deployment-gpo.md`.
 
+## Heavy tier — the WebUI plugin in the real WebUI core (Docker)
+
+`scripts/tests/webui_ajenti_it.sh` (in `run.sh e2e`/`all` when the hub's upstream checkouts are
+there; image `scripts/tests/webui_ajenti_it/Dockerfile`): aj 2.2.16 and ajenti.plugin.core 0.116
+(the lab's versions) in a venv like `/opt/linuxmuster`, the real upstream `lmn_common` and
+`linuxmusterTools` exported from `upstream/linuxmuster-webui7` and `upstream/linuxmuster-tools`
+at `lmn73` (`sophomorix.ini` from sophomorix4), a test authentication provider that demotes
+workers like lmn_auth (administrators root, teacher and student with their own UIDs), the bridge
+(root, fixed directory), a real control plane with activity data, the connection file 0600 root.
+Checks: load order (lmn_common before lmn_squid); `GET /api/core/sidebar` for global admin,
+school admin, teacher and student (200; *Internetnutzung* under *Klassenzimmer*, not for the
+student); the view's endpoints in the forked gevent workers, three times in a row; teacher scope
+(own class yes, other class 403, export 403, management 403); school admin lists and export;
+student 403; then the bridge directly from processes running as the teacher, the student,
+`nobody` and root (`SO_PEERCRED`: claiming another identity 403, students and unknown accounts
+403). `webui_ajenti_it.sh broken` makes lmn_common fail at import: the sidebar still builds, the
+entry goes under *Software*. Against 54448dc the test fails with the lab's A5 (sidebar 500), A6
+("operation on destroyed loop" from the second request on) and A7 (teacher 409, config not
+readable) — evidence in the hub, `work/linuxmuster-squid/lab-activity-2026-11-25/runde3-it/`.
+Not covered: the browser (Angular) side and real AD/LDAP; the lab recheck does those.
+
 ## Negative/security catalog (grows per phase; part of the DoD)
 
 - **P1:** no ticket→407; student→403; SPN mismatch/FQDN-as-IP → no 200.

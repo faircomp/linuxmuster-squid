@@ -748,6 +748,53 @@ sites on individual students, mind performance when viewing"; spec
   TLS connection reuse, "active now" on the class tiles (it would read activity data on the start
   page).
 
+**Addendum 2 (2026-11-25, lab recheck of the WebUI, `lab-activity-2026-11-25.md` section
+"Nachtest Runde 2"):** three blockers of the real WebUI that the plugin's unit tests could not see.
+- **A7, the activity bridge (new trust boundary):** the WebUI runs the workers of teachers (and
+  students) with the person's own UID (lmn_auth `get_isolation_uid`); administrators' workers run
+  as root. A teacher's worker cannot read `/etc/linuxmuster-squid-webui/config.yml` (0600 root,
+  the proxies' root-equivalent tokens, T18) and must not. Every request of the view, of every role,
+  now goes through one code path: the WebUI endpoint (`activity_views.py`, a thin forwarder that
+  checks the permission and the origin) sends `{"v": 1, identity, method, path, query, body}` over
+  the unix socket `/run/linuxmuster-squid-webui/activity.sock` to the bridge
+  `linuxmuster-squid-webui-activity.service` (root, socket-activated, `bridge.py`), which runs
+  the whole view logic (`activity_core.py`: scope from the AD, proxy requests with the tokens,
+  audit, merging). The bridge takes the caller from the kernel (`SO_PEERCRED`): a non-root
+  caller *is* the account of its UID (`getpwuid`, winbind domain prefix removed); a claimed
+  identity must be that one. Only root callers (administrators' workers, which can read the
+  tokens anyway) name the logged-in person. The scope is computed in the bridge from the AD; a
+  users list of the caller is never trusted. Limits: 256 KiB per request, 10 s to send it, one
+  request per connection, at most 32 at once, per UID 60 requests in 10 s (root 600), no shell,
+  no path from the caller. The socket is 0666: a local group cannot list the AD's teacher UIDs in
+  advance, and the authorisation is per request from the UID (a local process of a student or of
+  `nobody` gets 403). Considered and rejected: sudo for teacher workers (upstream gives teachers
+  `sudo ALL` through `webui-sudoers`, so it would work on today's servers, but it would tie the
+  view to a sudo rule upstream may narrow, and a sudo helper started per request is slower and
+  parses arguments from the caller); a token readable by a group (exposes the tokens to every
+  teacher process); a fixed per-teacher token on the proxy (the proxies would need the AD).
+- **A6:** the worker held a module-level `ThreadPoolExecutor`; aj forks the workers with gevent
+  (gipc), and the pool's threads did not survive: from the second request on "operation on
+  destroyed loop" (500). The worker now does only a cooperative socket call; the bridge, a normal
+  threaded process, fans out to the proxies (its pool is created lazily per process). A bridge
+  that is down or slow becomes a German message on the page (503/504), never an empty table.
+- **A5:** the entry under `category:class` broke the whole sidebar (500 "Attachment point not
+  found") whenever aj loaded the plugin before lmn_common, which defines the category. The plugin
+  now depends on lmn_common with a hard `!PluginDependency` like every upstream `lmn_*` plugin
+  (aj 2.2.16 orders an `!OptionalPluginDependency` unreliably: its "less strict" pass put
+  lmn_squid first in the integration test), and attaches to `category:class` only when
+  lmn_common was imported before it; otherwise under *Software* (lmn_common can fail at import
+  while its dependents still load).
+- **A8:** a proxy holding no instance of the requested school (its connection is tagged with
+  other schools) is not asked, and a proxy whose control plane predates the activity log
+  (`too_old`) holds no data; neither refuses an export any more. A proxy of the school that does
+  not answer still refuses it.
+- **Tests that would have caught them:** `scripts/tests/webui_ajenti_it.sh` (e2e tier) loads the
+  plugin into the real aj 2.2.16 with ajenti.plugin.core 0.116 and the real upstream lmn_common
+  and linuxmusterTools (lmn73), builds the sidebar for every role and calls the view in forked
+  gevent workers demoted to the teacher's and the student's UIDs, through the bridge, against a
+  real control plane; then talks to the bridge directly as those UIDs. Against 54448dc it fails
+  with exactly the lab's A5, A6 and A7 errors.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)
