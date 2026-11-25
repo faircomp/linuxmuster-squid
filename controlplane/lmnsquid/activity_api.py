@@ -187,6 +187,10 @@ class ActivitySettings(BaseModel):
         return _printable(v, 128) or "api"
 
 
+# How long switching the log waits for a collector run to finish (seconds).
+COLLECT_LOCK_WAIT = 120.0
+
+
 def register(
     app: FastAPI,
     settings: Settings,
@@ -389,6 +393,30 @@ def register(
         )
         toggled = merged.activity_log_enabled != inst.activity_log_enabled
         result: dict[str, Any] | None = None
+        # No collector run while the log is switched: the container needs the spool for ~10 s
+        # before the definition says "on", and a run in between took the definition's "off"
+        # and removed the fresh spool (cold recheck N2). A run that is busy is waited for.
+        lock = activity.hold_collect_lock(settings.activity_dir, COLLECT_LOCK_WAIT)
+        if lock is None:
+            _fail(
+                "busy",
+                "the activity collector is working through a backlog; try again in a minute",
+                status.HTTP_409_CONFLICT,
+            )
+        try:
+            return _switch(name, body, inst, merged, switching_on, toggled, result)
+        finally:
+            lock.release()  # type: ignore[union-attr]
+
+    def _switch(
+        name: str,
+        body: ActivitySettings,
+        inst: Instance,
+        merged: Instance,
+        switching_on: bool,
+        toggled: bool,
+        result: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         try:
             # The definition is written only after the container matches it: a failure leaves
             # the instance as it was (lab 2026-11-25: the definition said "on", the container

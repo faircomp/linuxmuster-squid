@@ -286,7 +286,9 @@ class DockerService:
         # The catalog directory must exist before Docker mounts it (else Docker creates a
         # root-owned one); SafeSearch addresses are resolved again for a new container.
         os.makedirs(self.catalog_dir, mode=0o755, exist_ok=True)
+        spool_repaired = False
         if inst.activity_log_enabled:
+            spool_repaired = activity.spool_ok(self.activity_spool_dir, inst.name) is not True
             activity.ensure_spool(self.activity_spool_dir, inst.name)
         self.filters.refresh_safesearch(inst.name)
 
@@ -296,6 +298,10 @@ class DockerService:
             existing.reload()
             if not (existing.attrs.get("State") or {}).get("Running", False):
                 existing.start()
+            elif spool_repaired:
+                # the spool was missing or Docker's (root): the running container still has
+                # the old directory mounted; a restart mounts the repaired one (cold recheck N2)
+                existing.restart()
             return self.status(inst.name)
 
         # Leftovers of an interrupted replacement.

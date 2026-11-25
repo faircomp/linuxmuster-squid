@@ -779,6 +779,10 @@ def create_app(
         audit.info("start instance name=%s", name)
         if not docker.status(name).get("exists"):
             return _ensure(inst)
+        if inst.activity_log_enabled:
+            # a missing or foreign spool is repaired before the container mounts it again
+            # (cold recheck N2)
+            activity.ensure_spool(settings.activity_spool_dir, name)
         return docker.start(name)
 
     @app.post("/v1/instances/{name}/stop", dependencies=auth)
@@ -793,6 +797,10 @@ def create_app(
         audit.info("restart instance name=%s", name)
         if not docker.status(name).get("exists"):
             return _ensure(inst)
+        if inst.activity_log_enabled:
+            # a missing or foreign spool is repaired before the container mounts it again
+            # (cold recheck N2)
+            activity.ensure_spool(settings.activity_spool_dir, name)
         return docker.restart(name)
 
     @app.get("/v1/instances/{name}/status", dependencies=auth)

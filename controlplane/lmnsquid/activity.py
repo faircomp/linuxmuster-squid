@@ -117,12 +117,43 @@ def ensure_spool(root: str, name: str) -> Path:
     base.mkdir(mode=0o750, parents=True, exist_ok=True)
     path = spool_dir(root, name)
     try:
+        st = path.lstat()
+    except FileNotFoundError:
+        st = None
+    if st is not None and (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid()):
+        # Docker created it (root:root 0755) because the spool was missing when the container
+        # was started: squid cannot write into it and chmod is refused (cold recheck N2, B).
+        # The parent is ours: an empty one goes, a non-empty one is put aside.
+        try:
+            path.rmdir() if stat.S_ISDIR(st.st_mode) else path.unlink()
+        except OSError:
+            aside = base / f".stale-{_safe(name)}-{int(time.time())}"
+            os.rename(path, aside)
+            logger.warning("activity: %s: spool not ours, put aside as %s", name, aside)
+        else:
+            logger.warning("activity: %s: spool not ours (uid %d), created again", name, st.st_uid)
+    try:
         path.mkdir(mode=0o700)
     except FileExistsError:
         pass
     if stat.S_IMODE(path.stat().st_mode) != SPOOL_MODE:
         os.chmod(path, SPOOL_MODE)
     return path
+
+
+def spool_ok(root: str, name: str) -> bool | None:
+    """Whether the spool is ours with its mode (``None``: there is none)."""
+    try:
+        st = spool_dir(root, name).lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(st.st_mode)
+        and st.st_uid == os.geteuid()
+        and stat.S_IMODE(st.st_mode) == SPOOL_MODE
+    )
 
 
 def day_name(day: datetime.date) -> str:
@@ -198,6 +229,7 @@ def purge_instance(data_root: str, spool_root: str, name: str) -> None:
     """Delete everything the activity log holds of ``name``: day files and spool."""
     shutil.rmtree(data_dir(data_root, name), ignore_errors=True)
     shutil.rmtree(spool_dir(spool_root, name), ignore_errors=True)
+    shutil.rmtree(quarantine_dir(spool_root, name), ignore_errors=True)
 
 
 def delete_data(data_root: str, spool_root: str, name: str) -> int:
@@ -208,6 +240,7 @@ def delete_data(data_root: str, spool_root: str, name: str) -> int:
         remove_day_file(path)
     # what the collector gave up on is activity data too
     shutil.rmtree(data_dir(data_root, name) / QUARANTINE_DIR, ignore_errors=True)
+    shutil.rmtree(quarantine_dir(spool_root, name), ignore_errors=True)
     _unlink(data_dir(data_root, name) / ATTEMPTS_FILE)
     spool = spool_dir(spool_root, name)
     try:
@@ -234,11 +267,20 @@ def usage(data_root: str, spool_root: str, name: str) -> dict[str, object]:
                 pass
     waiting = 0
     waiting_bytes = 0
+    last = 0.0
+    for _day, path in files[-1:]:
+        try:
+            last = max(last, os.stat(f"{path}-wal").st_mtime)
+        except FileNotFoundError:
+            pass
+        last = max(last, os.stat(path).st_mtime)
     try:
         for entry in os.scandir(spool_dir(spool_root, name)):
             if entry.name.startswith(("act-", ".part-")):
+                st = entry.stat(follow_symlinks=False)
                 waiting += 1
-                waiting_bytes += entry.stat(follow_symlinks=False).st_size
+                waiting_bytes += st.st_size
+                last = max(last, st.st_mtime)
     except (FileNotFoundError, PermissionError):
         pass
     return {
@@ -248,7 +290,11 @@ def usage(data_root: str, spool_root: str, name: str) -> dict[str, object]:
         "newest": files[-1][0].isoformat() if files else None,
         "spool_files": waiting,
         "spool_bytes": waiting_bytes,
-        "quarantined": len(quarantined(data_root, name)),
+        "quarantined": len(quarantined(data_root, name, spool_root)),
+        # when lines last arrived (newest spool file or day file); with the log on and nothing
+        # for long, the WebUI says so (cold recheck N2)
+        "last_data": int(last) if last else None,
+        "spool_ok": spool_ok(spool_root, name),
     }
 
 
@@ -775,18 +821,35 @@ def _write_attempts(directory: Path, attempts: dict[str, int]) -> None:
     os.replace(tmp, path)
 
 
-def quarantined(data_root: str, name: str) -> list[str]:
-    """Spool files of ``name`` the collector gave up on (oldest first)."""
-    try:
-        return sorted(e.name for e in os.scandir(data_dir(data_root, name) / QUARANTINE_DIR))
-    except FileNotFoundError:
-        return []
+def quarantine_dir(spool_root: str, name: str) -> Path:
+    """Where the collector puts a spool file it gave up on: beside the instance spools, on the
+    same filesystem (a rename, also for a file the collector cannot read; cold recheck N3), not
+    in the directory the container mounts."""
+    return Path(spool_root) / ".quarantine" / _safe(name)
 
 
-def _quarantine(path: Path, target: Path, inst: str, attempts: int) -> None:
-    directory = target / QUARANTINE_DIR
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    shutil.move(str(path), str(directory / path.name))
+def quarantined(data_root: str, name: str, spool_root: str | None = None) -> list[str]:
+    """Spool files of ``name`` the collector gave up on (also those a build before the move
+    put into the data directory)."""
+    found: set[str] = set()
+    places = [data_dir(data_root, name) / QUARANTINE_DIR]
+    if spool_root is not None:
+        places.append(quarantine_dir(spool_root, name))
+    for place in places:
+        try:
+            found.update(e.name for e in os.scandir(place))
+        except (FileNotFoundError, PermissionError):
+            pass
+    return sorted(found)
+
+
+def _quarantine(path: Path, spool_root: str, inst: str, attempts: int) -> None:
+    """Move ``path`` into the quarantine by rename: atomic, nothing left behind on failure (a
+    copy whose source could not be removed reported data as missing that were there, N4)."""
+    directory = quarantine_dir(spool_root, inst)
+    directory.parent.mkdir(mode=0o700, exist_ok=True)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    os.replace(path, directory / path.name)
     logger.error(
         "activity: %s: spool file %s failed %d times, moved to %s (not counted; delete it or "
         "move it back into the spool to try again)",
@@ -823,9 +886,11 @@ def collect_instance(
         tried = attempts.get(source, 0)
         if tried >= MAX_ATTEMPTS:
             try:
-                _quarantine(path, target, inst.name, tried)
+                _quarantine(path, spool_root, inst.name, tried)
             except OSError as exc:
+                # the counter stays: the next run tries the move again (N3)
                 logger.error("activity: %s: quarantine of %s failed: %s", inst.name, path.name, exc)
+                continue
             attempts.pop(source, None)
             _write_attempts(target, attempts)
             continue
@@ -850,9 +915,16 @@ def collect_instance(
                 exc,
             )
             continue
-        _unlink(path)
+        # stored completely: whether or not it can be removed now, it is no failed attempt (a
+        # file that stays is skipped by the ledger next time, and never quarantined; N4)
         attempts.pop(source, None)
         _write_attempts(target, attempts)
+        try:
+            _unlink(path)
+        except OSError as exc:
+            logger.error(
+                "activity: %s: %s is collected but cannot be removed: %s", inst.name, path.name, exc
+            )
     # files that left the spool (collected by an older run, deleted by hand) need no counter
     waiting = {_source_name(p) for p in spool_files(spool_dir(spool_root, inst.name), now)}
     stale = [k for k in attempts if k not in waiting]
@@ -918,6 +990,23 @@ class Lock:
             self.fd = -1
 
 
+def collect_lock(data_root: str) -> Lock:
+    """The collector's lock; the control plane holds it while it switches the log on or off,
+    so no collector run sees the definition in between (cold recheck N2)."""
+    return Lock(Path(data_root) / ".collect.lock")
+
+
+def hold_collect_lock(data_root: str, timeout: float) -> Lock | None:
+    """Wait up to ``timeout`` seconds for the collector's lock; ``None`` if a run keeps it."""
+    lock = collect_lock(data_root)
+    deadline = time.monotonic() + timeout
+    while not lock.acquire():
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.2)
+    return lock
+
+
 def iter_instances(instances_dir: str) -> Iterator[Instance]:
     from .store import Store
 
@@ -950,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
         paths = Paths(
             settings.activity_dir, settings.activity_spool_dir, ZoneInfo(settings.filter_timezone)
         )
-        lock = Lock(Path(settings.activity_dir) / ".collect.lock")
+        lock = collect_lock(settings.activity_dir)
         if not lock.acquire():
             logger.info("activity: another collector run is still working")
             return 0

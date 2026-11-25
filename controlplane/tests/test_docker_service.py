@@ -281,3 +281,29 @@ def test_wait_healthy_fails_fast_on_exit(tmp_path: Path) -> None:
         "State": {"Running": True, "Health": {"Status": "starting"}},
     }
     assert "not healthy after" in (ds._wait_healthy(c) or "")
+
+
+def test_a_repaired_spool_restarts_the_running_container(tmp_path: Path) -> None:
+    """The spool of a running instance with the log on was missing (a collector run removed
+    it during switching on; cold recheck N2): ensure_running creates it again and restarts the
+    container so its mount sees the new directory; a sound spool restarts nothing."""
+    from lmnsquid import activity
+
+    ds = _service(tmp_path)
+    ds.activity_spool_dir = str(tmp_path / "spool")
+    inst = _inst(
+        activity_log_enabled=True,
+        activity_ack_by="admin",
+        activity_ack_at="2026-11-25T09:00:00+00:00",
+    )
+    digest = ds.fingerprint(ds.spec_for(inst))
+    existing = _container("lmnsquid-s-teachers", {SPEC_LABEL: digest}, running=True)
+    _registry(ds, {"lmnsquid-s-teachers": existing})
+
+    ds.ensure_running(inst)
+    assert activity.spool_ok(ds.activity_spool_dir, inst.name) is True
+    existing.restart.assert_called_once()
+    ds.client.containers.create.assert_not_called()
+
+    ds.ensure_running(inst)
+    existing.restart.assert_called_once()  # nothing to repair the second time

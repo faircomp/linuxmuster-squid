@@ -7,6 +7,7 @@ files nor the other instances, and a file that keeps failing goes to quarantine.
 from __future__ import annotations
 
 import json
+import os
 import random
 import resource
 import sqlite3
@@ -166,13 +167,13 @@ def test_a_failing_file_stops_neither_files_nor_instances(
     assert attempts == {bad.name: activity.MAX_ATTEMPTS}
     activity.collect_all([students, teachers], paths, now=T0 + 3600)
     assert not bad.exists()
-    assert activity.quarantined(data, students.name) == [bad.name]
+    assert activity.quarantined(data, students.name, spool) == [bad.name]
     assert activity.usage(data, spool, students.name)["quarantined"] == 1
     assert "moved to" in caplog.text and bad.name in caplog.text
     assert not (Path(data) / students.name / activity.ATTEMPTS_FILE).exists()
     # switching off with deletion removes the quarantine too (personal data)
     activity.delete_data(data, spool, students.name)
-    assert activity.quarantined(data, students.name) == []
+    assert activity.quarantined(data, students.name, spool) == []
 
 
 def test_a_run_killed_by_a_file_counts_as_an_attempt(env: Env) -> None:
@@ -182,7 +183,7 @@ def test_a_run_killed_by_a_file_counts_as_an_attempt(env: Env) -> None:
     target.mkdir(parents=True)
     (target / activity.ATTEMPTS_FILE).write_text(json.dumps({path.name: activity.MAX_ATTEMPTS}))
     env.collect()
-    assert activity.quarantined(env.data, env.inst.name) == [path.name]
+    assert activity.quarantined(env.data, env.inst.name, env.spool_root) == [path.name]
 
 
 def _big_file(path: Path, mib: int) -> int:
@@ -242,3 +243,57 @@ def test_memory_does_not_grow_with_the_file(tmp_path: Path) -> None:
     )
     assert total == expected
     _ = resource  # the runner measures in its own process
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of mode 000")
+def test_an_unreadable_file_reaches_the_quarantine(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cold recheck N3: under the unit, spool and data directory are separate mounts; moving a
+    file the collector cannot read to the data directory meant copying it, which failed, and the
+    counter started again. The quarantine is beside the spool now: a rename."""
+    path = env.put(line(T0, "s1", "a.example"))
+    path.chmod(0)
+    for _ in range(activity.MAX_ATTEMPTS):
+        env.collect()
+    assert path.exists()
+    # a move that fails keeps the counter; the next run moves it
+    real = os.replace
+
+    def fails_once(src: Any, dst: Any) -> None:
+        monkeypatch.setattr(os, "replace", real)
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "replace", fails_once)
+    env.collect()
+    assert path.exists() and activity.quarantined(env.data, env.inst.name, env.spool_root) == []
+    env.collect()
+    assert not path.exists()
+    assert activity.quarantined(env.data, env.inst.name, env.spool_root) == [path.name]
+    assert activity.usage(env.data, env.spool_root, env.inst.name)["quarantined"] == 1
+    target = activity.quarantine_dir(env.spool_root, env.inst.name) / path.name
+    assert target.exists()
+    (target).chmod(0o600)
+
+
+def test_a_collected_file_that_cannot_be_removed_is_no_loss(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cold recheck N4: a file stored completely whose removal fails is not a failed attempt:
+    never quarantined (the WebUI would report data as missing that are there), never counted
+    twice."""
+    path = env.put(line(T0, "s1", "a.example") + line(T0 + 1, "s2", "b.example"))
+
+    real = activity._unlink
+
+    def refuse(p: Any) -> None:
+        if Path(p).parent == env.spool:  # the spool file, not the collector's own files
+            raise PermissionError(13, "Permission denied", str(p))
+        real(p)
+
+    monkeypatch.setattr(activity, "_unlink", refuse)
+    for _ in range(activity.MAX_ATTEMPTS + 2):
+        env.collect()
+    assert path.exists()
+    assert activity.quarantined(env.data, env.inst.name, env.spool_root) == []
+    assert env.total() == 2
