@@ -236,6 +236,33 @@ acceptance list in `deployment-gpo.md`.
   systemctl): an upgrade starts the catalog unit without blocking, not with the timer disabled,
   not on a new installation, and a failed start does not fail the configure.
   Lab plan: `work/tasks/squid-filterkategorien.md`.
+- **Activity log (ADR-023):** `controlplane/tests/test_activity.py` (line parser: realm stripped,
+  `%40`, blocked by 403/TCP_DENIED/category, no user; broken and cut lines counted; collector:
+  per-minute sums, a file collected twice counted once, restart between files, stale parts taken
+  once under the finished file's name, split at local midnight, future lines, retention by whole
+  day files and dropped old lines, spool mode 3733, purge, lock; the image's UDP receiver as a
+  process: finished files on time and on SIGTERM, mode 0640, lines dropped while 1 GiB waits,
+  survives a missing directory; queries: scope by user list, partial and whole days, active now,
+  hour and minute timeline, top domains with users and category, subdomain search with literal
+  LIKE characters, CSV, limits, time budget, retention also before deletion),
+  `test_activity_api.py` (off by default and no container change, old definitions load, switching
+  on needs the confirmation, retention without replacement, switching off deletes on request,
+  every query audited with person/scope/users before reading, unwritable audit log → 503, input
+  checks, 401/403, the instance's deletion removes its activity data, PATCH cannot switch it on,
+  spool mounted only while on and the fingerprint independent of retention), `test_cli.py`
+  (`lmnsquid activity …`), webui `test_activity_views.py` (real control plane, fake AD shaped like
+  linuxmusterTools: teacher sees only students of own classes and projects incl. a project's
+  member group, never a teacher of the same class, never another school, role groups ignored;
+  out-of-scope group/user/school 403 before any proxy is asked; school administrator the whole
+  school, export allowed, audit not; students/staff 403 also with the permission granted by hand;
+  role from the AD not the session; global settings with the confirmation; a proxy that does not
+  answer is named; CSRF), `test_permissions.py` (`lm:squid:activity` for the three roles only,
+  management unchanged), node `webui/tests/js/activity_check.js` (ranges, class members without
+  activity, heat map). **E2E** (`squid-filter` with `ACTIVITY_LOG_ENABLED=1`): the spool holds
+  the Kerberos user, the domain, 403 and the category of a blocked request, no URL and no client
+  address; the production collector turns it into a day file and empties the spool. Measured
+  locally with squid 6.14: a killed receiver does not stop squid (the `daemon:` module did).
+  Load: `scripts/tests/activity_load.py` (numbers in operations.md).
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke

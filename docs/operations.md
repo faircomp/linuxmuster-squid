@@ -666,6 +666,88 @@ logs; all request/cache logs live in the Docker volumes above.
 - **For centralized long-term analysis** instead hook the Docker `syslog` log driver into your
   existing syslog/SIEM — the control plane is **not** a log database.
 
+## Activity log (per instance, off by default)
+
+Who visited which domain, per minute (ADR-023): per user, domain and minute the number of
+requests, the bytes, the blocked requests and the filter category of a blocked one. No URLs (also
+not for HTTP), no client addresses. Users come from the Kerberos ticket (realm removed); requests
+without a user (no ticket, domains without authentication) are not recorded.
+
+**Switch on** (restarts the instance once, health-gated):
+
+```bash
+lmnsquid activity enable default-school-students --ack-by "Name of who confirmed" --retention-days 7
+lmnsquid activity status                 # settings, stored days and size, files waiting
+lmnsquid activity retention default-school-students 14
+lmnsquid activity disable default-school-students [--delete-data]
+lmnsquid activity delete-data default-school-students
+```
+
+or in the WebUI, page *Internetprotokoll*, tab *Einstellungen* (global administrators). Switching
+on needs the confirmation of the privacy notice (below); who confirmed it and when is stored in
+the instance definition (`activity_ack_by`, `activity_ack_at`, in its git change log). Needs a
+data-plane image built from 7.3.11 or later (`image_capable` in `GET /v1/instances/<name>/activity`).
+
+**Where the data are:** squid sends each line over UDP to a receiver in the container, which
+writes finished files into `/var/spool/linuxmuster-squid/activity/<name>/` (at the latest every
+30 s); `linuxmuster-squid-activity.timer` runs `lmnsquid-activity collect` every 30 s as
+`lmnsquid`, which sums them into `/var/lib/linuxmuster-squid/activity/<name>/<YYYY-MM-DD>.sqlite`
+(local day of `filter_timezone`) and deletes them. Data appear in queries about 30–70 s after
+the request. `journalctl -u linuxmuster-squid-activity` shows one line per run with work
+(files, lines, used, without user, broken, too old). If the collector stops, the receiver keeps
+at most 1 GiB per instance waiting and then drops new lines (logged in the container log).
+
+**Retention:** 1–365 days per instance (default 7; 1 = today only). Whole day files are deleted
+by the collector; a query never reads a file older than the retention, even before it is
+deleted. Switching off keeps the data until they expire, unless deleted at once. `lmnsquid rm`
+deletes the instance's activity data (also with `--keep-logs`); `apt-get purge` deletes all.
+
+**Queries** (API, CLI, WebUI), always with a time range: users active in the range
+(`lmnsquid activity users --range today|hour|7d|30d [--user …]`), one user's timeline per hour or
+per minute (`timeline <user> [--minute]`), top domains (`domains`), who was on a domain or a
+subdomain of it (`search <domain>`), CSV per minute (`export`, at most 31 days). Limits: 366 days
+per query (minute timeline 2 days), 10 000 users per request, 1 million export rows, 20 s per
+query ("query too large": choose a shorter range or fewer users).
+
+**Audit log:** every query and every settings change is written to
+`/var/lib/linuxmuster-squid/activity/_audit/<day>.jsonl` before anything is read: time, person
+(the WebUI user, or `cli:<user>`), role, what for (class, project, user), time range, instances,
+the users (up to 200 names), the domain of a search. A query whose audit line cannot be written is
+refused. Kept `activity_audit_retention_days` days (config.yml, default 365, 1–3650).
+`lmnsquid activity audit [--days 30] [--actor …]`; in the WebUI tab *Zugriffsprotokoll* (global
+administrators only).
+
+**Who sees what in the WebUI** (decided on the school server from the AD on every request, never
+in the browser): global administrators everything (optionally one school); school administrators
+every user of their school; teachers only users with the role student of their own school who are
+in a class or project the teacher is a member or admin of (also through a project's member
+groups), never other teachers; students and every other role nothing. Export only for school and
+global administrators. Only the proxies whose instances belong to the school are asked; one that
+does not answer is named on the page. With several proxy servers the domain counts per user are
+added up per server.
+
+**Load (measured locally, `scripts/tests/activity_load.py`):** 1000 students, 8 school hours a day, about
+2.5 million requests per day (5 days a week in practice; measured with 7 days in a row),
+Xeon E5-2609 v3 1.9 GHz, one core, SSD, 2026-11-25:
+
+| What | Measured |
+|---|---|
+| collector, one 30-second file (≈ 2 600 lines, what the timer sees at peak) | 0.05 s (+ ≈ 0.3 s Python start) |
+| collector, a whole day as a backlog (960 files, 2.5 million lines) | 66 s, RSS 44 MiB |
+| day file | 28.7 MiB (957 000 minute rows, 91 500 user-domain rows, 17 600 domains) |
+| overview of a class (30 students), today / 90 minutes / 7 days | 0.007 / 0.013 / 0.055 s |
+| one student: 7 days per hour (heat map) / one hour per minute / one day per minute | 0.006 / 0.001 / 0.005 s |
+| top domains of a class, today / 90 minutes | 0.016 / 0.024 s |
+| who of a class was on a domain, 7 days | 0.067 s |
+| all 1000 users today / 7 days (with distinct domains; 7 days without them 0.06 s) | 0.21 / 1.49 s |
+| top domains of everyone today / who of everyone was on a domain today | 0.35 / 0.012 s |
+| CSV of a class for a day (28 500 rows) | 0.28 s |
+
+**Disk:** about 29 MiB per school day per 1000 active students at this rate, i.e. with 190
+school days a year about 5.5 GiB per 1000 students at 365 days' retention (10.5 GiB if every
+day of the year were a school day), 0.2 GiB at the default 7 days. Scale linearly with users and
+requests; plan the space of `/var/lib/linuxmuster-squid` accordingly.
+
 ### ⚠️ Data protection (GDPR)
 
 Access logs show **who visited/was blocked from which site** = personal data
@@ -679,6 +761,16 @@ Access logs show **who visited/was blocked from which site** = personal data
   written when the access log is off (nothing in it identifies a person).
 - **`lmnsquid rm` deletes the log volume** with the instance (the deletion path); pass
   `--keep-logs` only when a retention obligation requires it.
+- **Activity log (ADR-023)** is off by default. Before switching it on for an instance, clarify
+  (this is no legal advice, but these points are required in practice): the **legal basis**
+  (school law of the state, the school's terms of use for the network, consent where required,
+  for employees a service agreement); **inform the people concerned** (students, parents,
+  staff) about purpose, content, retention and who can see it; for **employees involve the staff
+  council** (Personalrat), monitoring of staff is subject to co-determination; record it in the
+  **record of processing activities** and check whether a **data protection impact assessment**
+  is needed. Keep the retention as short as the purpose allows. Who confirmed this and when is
+  stored when switching on. Teachers see only their own students; every access is in the audit
+  log, which only global administrators can read.
 
 ## Backup
 

@@ -158,6 +158,28 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     "apply to other instances" and the container log scroll on their own,
     sized to the window so they fit into the dialog (no scroll area inside
     a scrolling one at 125 % zoom).
+  * Activity log per instance (off by default; docs/operations.md,
+    "Activity log"): who visited which domain, per minute (requests,
+    bytes, blocked, filter category; no URLs, no client addresses), kept
+    1-365 days (default 7) as one file per day. Switching it on needs who
+    confirmed the privacy notice; switching it off can delete the data at
+    once; deleting an instance deletes its activity data, purge deletes
+    all of it. The collector runs every 30 s (linuxmuster-squid-activity
+    .timer) and does nothing while no instance has the log on. Queries
+    through the API and "lmnsquid activity ..." are limited and written
+    to an audit log first (kept 365 days, activity_audit_retention_days).
+    Takes effect with a data-plane image built from this release; an
+    instance is restarted once when the log is switched on or off.
+  * WebUI plugin: new page "Internetprotokoll" (permission
+    lm:squid:activity) for teachers, school and global administrators:
+    per class or project the students with activity now/today, requests,
+    domains and blocked attempts, top domains, "who was on X", a heat map
+    of the last 7 days per student with the minutes of an hour, live
+    reload, CSV export for administrators; settings with the privacy
+    notice and the audit log for global administrators. Teachers see only
+    students of their own classes and projects, school administrators
+    their school; the server decides this from the AD on every request.
+    Log out and in again after the upgrade (new permission).
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

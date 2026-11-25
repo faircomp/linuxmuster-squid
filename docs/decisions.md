@@ -626,6 +626,78 @@ the image. HTTPS still shows no block page (ADR-002 unchanged).
 as for ADR-016. A catalog of the first test build (format 1) is reported as unusable until the
 next `lmnsquid catalog update`.
 
+### ADR-023 — Activity log: UDP receiver in the container, spool files, one SQLite file per day, scope by user list
+**Status:** Proposed (2026-11-25, Kevin: task `work/tasks/squid-aktivitaetsprotokoll.md`).
+**Decision:** per instance, off by default, an activity log of who visited which domain, per
+minute: one row per user, domain and minute with requests, bytes, blocked requests and the filter
+category of a blocked one. No URLs (also not for HTTP), no client address. Switching it on
+(`PUT /v1/instances/{name}/activity`, CLI `lmnsquid activity enable --ack-by`, WebUI settings)
+needs who confirmed the privacy notice; who and when are stored in the instance definition (and
+so in its git change log). Retention per instance, 1–365 days, default 7.
+**Capture:** squid writes the `lmnactivity` format (`%ts %un %>rd %>Hs %Ss %<st
+%{category}note`) to `udp://127.0.0.1:3130` with `buffer-size=0KB` (one datagram per line, sent
+at once); the receiver `lmn-activity-logd` (Python, in the image, started by the entrypoint as
+`proxy` in a restart loop) writes the lines into `.part-*` files in the instance's spool
+(`/var/spool/linuxmuster-squid/activity/<name>/` on the host, mounted only while the log is on)
+and renames a part to `act-*.log` at the latest after 30 s or 16 MiB. A finished file is never
+written again. The collector `lmnsquid-activity collect` (systemd timer every 30 s, as
+`lmnsquid`, `MemoryMax=256M`) reads the finished files one at a time, sums them per user, domain
+and minute, adds them to `/var/lib/linuxmuster-squid/activity/<name>/<YYYY-MM-DD>.sqlite` (local
+day of `filter_timezone`) and deletes them. The file's name is inserted into the day file's table
+`ingested` in the same transaction as its rows: a run that stops anywhere (before the commit,
+between the commit and the delete) neither loses a file nor counts it twice; a part left by a
+receiver that died is taken once nobody wrote to it for 5 minutes, under the ledger name of the
+finished file it would have become. Lines without a user (no ticket, noauth domains, the health
+check) are not stored; a line cut short or broken is counted and skipped.
+**Day file:** tables `act(u, m, h)` (per minute, primary key user+minute+domain, WITHOUT ROWID),
+`uh(u, hr)` (per user and hour: overview, heat map), `uhd(u, h)` (per user and domain for the
+day, with an index on the domain: top domains and "who was on X"), `users`/`hosts` dictionaries;
+WAL. Retention deletes whole day files (`retention_days` = 1 keeps today only), also before a
+query reads them; no DELETE over big tables.
+**Queries:** `POST /v1/activity/{users,timeline,domains,search,export}`, each with a time range,
+the instances and optionally `users`: the list of users the caller may see. Every SQL statement is
+restricted to that list (`json_each`), so the proxy never returns another user. Limits: range up
+to 366 days (minute timeline 2 days, export 31 days and 1 million rows), at most 10 000 users per
+request, page sizes, 20 s per query (SQLite progress handler, then 422 "query too large").
+**Audit:** every query (and every settings change) is written to
+`/var/lib/linuxmuster-squid/activity/_audit/<day>.jsonl` before anything is read (who, role, what
+for, time range, instances, the users list up to 200 names, the user of a timeline, the domain of a
+search); a query whose audit line cannot be written is refused (503). Own retention
+(`activity_audit_retention_days`, default 365). `GET /v1/activity/audit`; in the WebUI only for
+global administrators.
+**WebUI:** a second page "Internetprotokoll" with its own permission `lm:squid:activity` (true for
+globaladministrator, schooladministrator and teacher); the management keeps its global-admin-only
+permissions. The scope is computed on the school server from the AD on every request (cached
+10 s for the person, 60 s for the school's users), the way the official plugins read it
+(linuxmusterTools: `/users/<name>`, `/rawusers` of the school, `/projects/<cn>`): a global
+administrator sees everything (or one school), a school administrator every user of their school,
+a teacher only users with `sophomorixRole` student of their school who are in a class or project
+the teacher is in (sophomorix syncs members and admins of a group into its `member`, so the
+teacher's `memberOf` holds both; a project's member and admin groups count with their students;
+role groups such as `students` never count as a class). Other roles 403, also with the permission
+granted by hand, and the role comes from the AD, not from the session. Only that list goes to the
+proxies; a user or group outside it is 403 before any proxy is asked. Export (CSV) for school and
+global administrators only. Every proxy whose instances belong to the school is asked in
+parallel; one that does not answer is named and does not block the page.
+**Deviations from the task, and why:** (1) Capture by UDP to a receiver that writes finished files
+instead of reading the access log by offset and inode: squid's `daemon:` module ends squid when its
+log daemon dies (measured with squid 6.14, also with `on-error=drop`), the access log can be off
+(`access_log_enabled: false`) and holds full URLs and client addresses, and reading the Docker
+volume needs root or `docker exec`. With finished files the collector needs no offsets: rotation
+and restarts cannot double-count or skip, which is what offset + inode is for. Price: lines squid
+sends while the receiver restarts (1 s) are lost, and a burst larger than the socket buffer
+(`net.core.rmem_max`, 208 KiB by default ≈ 2500 lines) would be dropped; measured load is far
+below. (2) No separate index "domain + time" on the minute table: the day table `uhd` has the
+domain index and the first/last minute; a partial-day search refines the candidates through the
+primary key (user + minute). The minute table stays as small as possible. (3) The settings
+(switch, retention, confirmation) live in the new page's tab for global administrators, not in the
+management page, so the two pages stay independent.
+**Why per day files:** retention is a file deletion, a day file is written by one collector run at
+a time and read by any number of queries (WAL), a broken file costs one day, and the size per day
+is known. **Price:** a few minutes of the day can sit in the spool when the collector is stopped
+(the receiver stops accepting at 1 GiB waiting per instance); a multi-day query opens one file per
+day and instance.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)
