@@ -37,6 +37,8 @@ SCHOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,30}$")
 ROLE_GROUP_RE = re.compile(r"^(?:[a-z0-9-]+-)?(?:students|teachers|parents)$")
 CACHE_SECONDS = 60.0
 PERSON_CACHE_SECONDS = 10.0
+SCOPE_CACHE_SECONDS = 10.0
+PROJECT_CACHE_SECONDS = 300.0
 
 
 class ScopeDenied(Exception):
@@ -80,6 +82,7 @@ class Scope:
     users: set[str] | None  # None: everyone
     groups: list[Group]
     names: dict[str, str]  # user -> display name of the visible users
+    classes_of: dict[str, list[str]] = field(default_factory=dict)  # user -> groups in scope
 
     @property
     def can_export(self) -> bool:
@@ -179,7 +182,7 @@ def _members(
         wanted |= set(
             CACHE.get(
                 ("project", school, name),
-                CACHE_SECONDS,
+                PROJECT_CACHE_SECONDS,
                 lambda: directory.project_groups(school, name),
             )
         )
@@ -254,7 +257,21 @@ def scope_for(identity: str | None, directory: Directory, school: str | None = N
         for u in users
         if _str(u["sAMAccountName"]).lower() in visible
     }
-    return Scope(identity, role, target, visible, groups, names)
+    classes_of: dict[str, list[str]] = {}
+    for g in groups:
+        for m in g.members:
+            classes_of.setdefault(m["user"], []).append(g.name)
+    return Scope(identity, role, target, visible, groups, names, classes_of)
+
+
+def cached_scope(identity: str | None, directory: Directory, school: str | None = None) -> Scope:
+    """:func:`scope_for`, computed at most every 10 s per person and school (no activity data;
+    a refusal is never cached)."""
+    return CACHE.get(
+        ("scope", identity, school),
+        SCOPE_CACHE_SECONDS,
+        lambda: scope_for(identity, directory, school),
+    )
 
 
 class LdapDirectory:

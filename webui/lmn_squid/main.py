@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sidebar entries and permissions of the plugin (permissions.yml): the management for global
-administrators, the activity log view "Internetprotokoll" for teachers and administrators."""
+administrators under Software, the activity view "Internetnutzung" for teachers and
+administrators under Klassenzimmer."""
 
 from __future__ import annotations
 
-from typing import Any
+import builtins
+from typing import Any, Callable
 
 from aj.auth import PermissionProvider
 from aj.plugins.core.api.sidebar import SidebarItemProvider
@@ -13,6 +15,20 @@ from jadi import component
 
 URL = "/view/lmn/squid"
 ACTIVITY_URL = "/view/lmn/squid-activity"
+
+# the WebUI installs gettext's _ as a builtin; tests and tools have none
+_: Callable[[str], str] = getattr(builtins, "_", lambda text: text)
+
+
+# The activity view sits with what teachers do with their classes: upstream's category
+# "Klassenzimmer" (category:class of lmn_common; Kevin E2, 2026-11-25). Its name cannot be
+# changed here; to move the entry, change only these two lines. weight 30: after "Einschreiben"
+# (25), before "Passwörter drucken" (40). The names are msgids translated by the WebUI
+# (locale/de/LC_MESSAGES/app.po).
+ACTIVITY_CATEGORY = "category:class"
+ACTIVITY_NAME = _("Internet use")
+ACTIVITY_WEIGHT = 30
+MANAGEMENT_NAME = _("Squid proxy")
 
 
 @component(SidebarItemProvider)
@@ -24,16 +40,17 @@ class ItemProvider(SidebarItemProvider):
         return [
             {
                 "attach": "category:software",
-                "name": "Squid proxy",
+                "name": MANAGEMENT_NAME,
                 "icon": "fas fa-shield-alt",
                 "url": URL,
                 "children": [],
             },
             {
-                "attach": "category:software",
-                "name": "Internetprotokoll",
-                "icon": "fas fa-history",
+                "attach": ACTIVITY_CATEGORY,
+                "name": ACTIVITY_NAME,
+                "icon": "fas fa-globe",
                 "url": ACTIVITY_URL,
+                "weight": ACTIVITY_WEIGHT,
                 "children": [],
             },
         ]

@@ -1386,3 +1386,6 @@ msgstr "nur mit gesperrten Versuchen"
 
 msgid "requests in this hour"
 msgstr "Anfragen in dieser Stunde"
+
+msgid "Internet use"
+msgstr "Internetnutzung"

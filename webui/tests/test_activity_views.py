@@ -86,6 +86,7 @@ class FakeDirectory:
 def ad(webui: WebUI) -> Iterator[FakeDirectory]:
     fake = FakeDirectory()
     activity_scope.CACHE.clear()
+    activity_views.forget_instances()
     webui.activity.directory_factory = lambda: fake  # type: ignore[method-assign]
     yield fake
     activity_scope.CACHE.clear()
@@ -100,6 +101,12 @@ def cp(tmp_path: Path) -> Iterator[dict[str, Any]]:
 def login(webui: WebUI, user: str, role: str, granted: set[str] | None = None) -> None:
     webui.as_role(role, granted=granted, user=user)
     activity_scope.CACHE.clear()
+
+
+def members(webui: WebUI, kind: str, name: str, **query: str) -> list[str]:
+    status, data = webui.call("GET", f"{PREFIX}/group/{kind}/{name}/members", query=query)
+    assert status == 200, data
+    return [m["user"] for m in data["members"]]
 
 
 def setup_proxy(webui: WebUI, cp: dict[str, Any], seed: bool = True) -> int:
@@ -119,7 +126,7 @@ def setup_proxy(webui: WebUI, cp: dict[str, Any], seed: bool = True) -> int:
     assert webui.call("POST", "/api/lmn/squid/proxy1/instances", inst)[0] == 200
     status, data = webui.call(
         "PUT",
-        f"{PREFIX}/settings/proxy1/default-school-students",
+        "/api/lmn/squid/proxy1/instances/default-school-students/activity",
         {"enabled": True, "privacy_confirmed": True, "retention_days": 7},
     )
     assert status == 200, data
@@ -164,8 +171,12 @@ def test_teacher_sees_only_students_of_own_classes_and_projects(
     login(webui, "dslehr01", "teacher")
     status, info = webui.call("GET", f"{PREFIX}/scope")
     assert status == 200 and info["role"] == "teacher" and info["school"] == "default-school"
-    groups = {(g["kind"], g["name"]): [m["user"] for m in g["members"]] for g in info["groups"]}
-    assert groups == {("class", "5a"): ["s5a1", "s5a2"], ("project", "p_robotik"): ["s7c1", "sp1"]}
+    groups = {(g["kind"], g["name"]): g["count"] for g in info["groups"]}
+    assert groups == {("class", "5a"): 2, ("project", "p_robotik"): 2}
+    assert "members" not in info["groups"][0], "the start page loads no member lists"
+    assert members(webui, "class", "5a") == ["s5a1", "s5a2"]
+    assert members(webui, "project", "p_robotik") == ["s7c1", "sp1"]
+    assert members(webui, "class", "5a", teachers="1") == ["s5a1", "s5a2"], "never teachers"
     assert info["can_export"] is False and info["is_global"] is False
 
     status, data = users_of(webui, now)
@@ -178,7 +189,7 @@ def test_teacher_sees_only_students_of_own_classes_and_projects(
 
     # the proxy audited it with the person and the class
     login(webui, "global-admin", "globaladministrator")
-    status, audit = webui.call("GET", f"{PREFIX}/audit", query={"days": "1"})
+    status, audit = webui.call("GET", "/api/lmn/squid/proxy1/activity/audit", query={"days": "1"})
     assert status == 200
     mine = [e for e in audit["entries"] if e["actor"] == "dslehr01"]
     assert mine[0]["scope"] == "class 5a" and mine[0]["users"] == ["s5a1", "s5a2"]
@@ -211,12 +222,15 @@ def test_teacher_is_refused_outside_the_scope(
         )
         assert status == 403, user
     assert webui.call("POST", f"{PREFIX}/export", {"since": now - 60, "until": now})[0] == 403
-    assert webui.call("GET", f"{PREFIX}/audit")[0] == 403
-    assert webui.call("GET", f"{PREFIX}/settings")[0] == 403
+    assert webui.call("GET", "/api/lmn/squid/proxy1/activity/audit")[0] == 403
+    assert webui.call("GET", "/api/lmn/squid/proxy1/activity")[0] == 403
     status, _ = webui.call(
-        "PUT", f"{PREFIX}/settings/proxy1/default-school-students", {"enabled": False}
+        "PUT",
+        "/api/lmn/squid/proxy1/instances/default-school-students/activity",
+        {"enabled": False},
     )
     assert status == 403
+    assert webui.call("GET", f"{PREFIX}/group/class/6b/members")[0] == 403
     assert len(cp["recorder"].seen) == asked, "nothing reached a proxy"
 
 
@@ -264,10 +278,11 @@ def test_school_admin_sees_the_school_and_nothing_else(
     )
     assert status == 200
     rows = data["csv"].strip().splitlines()
-    # a school administrator sees every member of the class, teachers included
-    assert rows[0].startswith("time,user,domain") and len(rows) == 3
-    assert {r.split(",")[1] for r in rows[1:]} == {"s6b1", "dslehr02"}
-    assert webui.call("GET", f"{PREFIX}/audit")[0] == 403
+    # teachers of the class only on request (E3)
+    assert rows[0].startswith("time,user,domain") and [r.split(",")[1] for r in rows[1:]] == [
+        "s6b1"
+    ]
+    assert webui.call("GET", "/api/lmn/squid/proxy1/activity/audit")[0] == 403
 
 
 def test_students_and_other_roles_get_nothing(
@@ -318,17 +333,25 @@ def test_global_admin_all_schools_and_settings(
     assert len(data["users"]) == len(USERS)
     status, info = webui.call("GET", f"{PREFIX}/scope", query={"school": "default-school"})
     assert ("class", "5a") in {(g["kind"], g["name"]) for g in info["groups"]}
-    status, settings = webui.call("GET", f"{PREFIX}/settings")
-    inst = settings["servers"][0]["instances"][0]
+    status, settings = webui.call("GET", "/api/lmn/squid/proxy1/activity")
+    inst = settings["instances"][0]
     assert inst["enabled"] and inst["usage"]["days"] == 1
     # switching on again without the confirmation: the proxy refuses (422 passed on)
-    path = f"{PREFIX}/settings/proxy1/default-school-students"
-    assert webui.call("PUT", path, {"enabled": False, "delete_data": True})[0] == 200
-    status, data = webui.call("PUT", path, {"enabled": True})
+    assert (
+        webui.call(
+            "PUT",
+            "/api/lmn/squid/proxy1/instances/default-school-students/activity",
+            {"enabled": False, "delete_data": True},
+        )[0]
+        == 200
+    )
+    status, data = webui.call(
+        "PUT", "/api/lmn/squid/proxy1/instances/default-school-students/activity", {"enabled": True}
+    )
     assert status == 422 and "privacy notice" in str(data)
     webui.as_root()
     activity_scope.CACHE.clear()
-    root_status, _ = webui.call("GET", f"{PREFIX}/settings")
+    root_status, _ = webui.call("GET", "/api/lmn/squid/proxy1/activity")
     assert root_status == 200
 
 
@@ -348,7 +371,7 @@ def test_a_proxy_that_does_not_answer_does_not_block(
     status, data = users_of(webui, now)
     assert time.monotonic() - started < 8
     assert status == 200 and len(data["users"]) == 4
-    assert [u["connection"] for u in data["unreachable"]] == ["down"]
+    assert [(u["connection"], u["kind"]) for u in data["unreachable"]] == [("down", "unreachable")]
 
 
 def test_state_changing_requests_need_json_from_the_same_site(
@@ -362,8 +385,15 @@ def test_state_changing_requests_need_json_from_the_same_site(
     evil = {**SAME_ORIGIN, "HTTP_ORIGIN": "https://evil.example"}
     assert webui.call("POST", f"{PREFIX}/query/users", body, env=evil)[0] == 403
     login(webui, "global-admin", "globaladministrator")
-    path = f"{PREFIX}/settings/proxy1/default-school-students"
-    assert webui.call("PUT", path, {"enabled": False}, env=evil)[0] == 403
+    assert (
+        webui.call(
+            "PUT",
+            "/api/lmn/squid/proxy1/instances/default-school-students/activity",
+            {"enabled": False},
+            env=evil,
+        )[0]
+        == 403
+    )
 
 
 def test_bad_input_is_a_readable_422(webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]) -> None:
@@ -384,7 +414,7 @@ def test_bad_input_is_a_readable_422(webui: WebUI, ad: FakeDirectory, cp: dict[s
 
 def test_every_activity_endpoint_needs_the_permission() -> None:
     routes = [f for f in vars(activity_views.ActivityHandler).values() if hasattr(f, "url_pattern")]
-    assert len(routes) == 9
+    assert len(routes) == 10
     for fn in routes:
         assert fn.url_pattern.pattern.startswith("^/api/lmn/squid-activity/")
         assert fn.permission_id == activity_views.PERM_ACTIVITY
@@ -416,3 +446,224 @@ def test_ldap_directory_wraps_reader_errors(monkeypatch: pytest.MonkeyPatch) -> 
     assert directory.person("dslehr01")["sophomorixRole"] == "teacher"  # type: ignore[index]
     reader.get = lambda url, **kw: {"sophomorixMemberGroups": ["7c"], "sophomorixAdminGroups": []}
     assert directory.project_groups("default-school", "p_x") == ["7c"]
+
+
+# ------------------------------------------------------------- round 2 (spec + lab findings)
+
+
+def test_people_search_stays_in_the_scope_and_asks_no_proxy(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
+) -> None:
+    setup_proxy(webui, cp, seed=False)
+    login(webui, "dslehr01", "teacher")
+    webui.call("GET", f"{PREFIX}/scope")  # warms the instance cache
+    asked = len(cp["recorder"].seen)
+    status, data = webui.call("GET", f"{PREFIX}/people", query={"q": "s"})
+    assert (status, data) == (200, {"people": []}), "at least two characters"
+    status, data = webui.call("GET", f"{PREFIX}/people", query={"q": "S5"})
+    assert [p["user"] for p in data["people"]] == ["s5a1", "s5a2"]
+    assert data["people"][0]["classes"] == ["5a"]
+    for q in ("lehr", "s6b", "o5a"):
+        assert webui.call("GET", f"{PREFIX}/people", query={"q": q})[1]["people"] == [], q
+    assert len(cp["recorder"].seen) == asked, "no proxy request"
+
+
+def test_teachers_in_a_class_only_on_request_for_admins(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
+) -> None:
+    now = setup_proxy(webui, cp)
+    login(webui, "pgmadmin", "schooladministrator")
+    assert members(webui, "class", "5a") == ["s5a1", "s5a2"]
+    assert members(webui, "class", "5a", teachers="1") == ["dslehr01", "dslehr03", "s5a1", "s5a2"]
+    group = {"kind": "class", "name": "5a"}
+    found = {u["user"] for u in users_of(webui, now, group=group)[1]["users"]}
+    assert found == {"s5a1", "s5a2"}
+    found = {u["user"] for u in users_of(webui, now, group=group, teachers=True)[1]["users"]}
+    assert found == {"s5a1", "s5a2", "dslehr01", "dslehr03"}
+    # a teacher asking for teachers gets students only
+    login(webui, "dslehr01", "teacher")
+    found = {u["user"] for u in users_of(webui, now, group=group, teachers=True)[1]["users"]}
+    assert found == {"s5a1", "s5a2"}
+
+
+def test_student_day_merged_and_revalidated(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
+) -> None:
+    import datetime
+
+    now = setup_proxy(webui, cp)
+    login(webui, "dslehr01", "teacher")
+    day = datetime.datetime.fromtimestamp(now, ZoneInfo("Europe/Berlin")).date().isoformat()
+    status, data = webui.call("POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": day})
+    assert status == 200, data
+    assert data["display"] == "S5A1" and data["classes"] == ["5a"]
+    assert data["totals"]["blocked"] == 1 and data["totals"]["domains"] == 2
+    assert {d["domain"] for d in data["domains"]} == {"site-s5a1.example", "bad.example"}
+    etags = data["etags"]
+    assert etags["proxy1"]
+    status, again = webui.call(
+        "POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": day, "etags": etags}
+    )
+    assert status == 200 and again["not_modified"] is True
+    # the drill-down of one domain, and the heat map
+    status, rows = webui.call(
+        "POST",
+        f"{PREFIX}/query/timeline",
+        {
+            "user": "s5a1",
+            "since": now - 3600,
+            "until": now + 60,
+            "resolution": "minute",
+            "domain": "bad.example",
+        },
+    )
+    assert [r["domain"] for r in rows["rows"]] == ["bad.example"]
+    # out of scope
+    for user in ("s6b1", "dslehr03"):
+        assert webui.call("POST", f"{PREFIX}/query/day", {"user": user, "day": day})[0] == 403
+
+
+def test_blocked_attempts_of_a_class(webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]) -> None:
+    now = setup_proxy(webui, cp)
+    login(webui, "dslehr01", "teacher")
+    body = {"since": now - 3600, "until": now + 60, "group": {"kind": "class", "name": "5a"}}
+    status, data = webui.call("POST", f"{PREFIX}/query/blocked", body)
+    assert status == 200
+    assert data["domains"] == [
+        {"domain": "bad.example", "blocked": 1, "users": 1, "category": "porn"}
+    ]
+
+
+def test_limits_are_named_not_unreachable(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
+) -> None:
+    """Lab A2: a limit of the proxy was shown as "not reachable" and 422."""
+    now = setup_proxy(webui, cp)
+    login(webui, "global-admin", "globaladministrator")
+    import lmnsquid.activity_query as aq
+
+    old = aq.MAX_SEARCH_CANDIDATES
+    aq.MAX_SEARCH_CANDIDATES = 1
+    try:
+        status, data = webui.call(
+            "POST",
+            f"{PREFIX}/query/search",
+            {"since": now - 3600, "until": now + 60, "domain": "example"},
+        )
+    finally:
+        aq.MAX_SEARCH_CANDIDATES = old
+    assert status == 200
+    (fail,) = data["unreachable"]
+    assert (fail["kind"], fail["code"]) == ("limit", "too_many_hits")
+    assert "too many hits" in fail["message"]
+
+
+def test_export_is_refused_when_a_proxy_cannot_deliver(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
+) -> None:
+    now = setup_proxy(webui, cp)
+    body = {
+        "name": "down",
+        "url": f"https://127.0.0.1:{free_port()}",
+        "token": TOKEN,
+        "fingerprint": cp["fingerprint"],
+    }
+    assert webui.call("POST", "/api/lmn/squid/connections", body)[0] == 200
+    login(webui, "pgmadmin", "schooladministrator")
+    status, data = webui.call("POST", f"{PREFIX}/export", {"since": now - 3600, "until": now + 60})
+    assert status == 409 and data["error"] == "export_incomplete"
+    assert data["unreachable"][0]["connection"] == "down"
+
+
+def test_refusals_and_empty_scopes_are_audited(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lab A4: refused requests and those without a proxy request were in no log."""
+    lines: list[str] = []
+    monkeypatch.setattr(activity_views, "audit_line", lines.append)
+    now = setup_proxy(webui, cp, seed=False)
+    login(webui, "dslehr02", "teacher")
+    ad.users["dslehr02"]["schoolclasses"] = []
+    activity_scope.CACHE.clear()
+    assert users_of(webui, now)[1]["users"] == []
+    assert (
+        webui.call("POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": "2026-11-25"})[0] == 403
+    )
+    assert any("dslehr02" in ln and "empty scope" in ln for ln in lines), lines
+    assert any("dslehr02" in ln and "refused" in ln and "/query/day" in ln for ln in lines), lines
+    login(webui, "dslehr01", "teacher")
+    users_of(webui, now, group={"kind": "class", "name": "5a"})
+    assert any("dslehr01" in ln and "class 5a" in ln for ln in lines)
+
+
+def test_a_hanging_proxy_costs_at_most_the_deadline(
+    webui: WebUI, ad: FakeDirectory, cp: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+    import threading
+
+    now = setup_proxy(webui, cp)
+    hang = socket.socket()
+    hang.bind(("127.0.0.1", 0))
+    hang.listen(5)
+    port = hang.getsockname()[1]
+    stop = threading.Event()
+
+    def accept() -> None:
+        held = []
+        while not stop.is_set():
+            try:
+                hang.settimeout(0.2)
+                held.append(hang.accept()[0])  # accept, never answer the TLS handshake
+            except OSError:
+                pass
+
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        body = {
+            "name": "hang",
+            "url": f"https://127.0.0.1:{port}",
+            "token": TOKEN,
+            "fingerprint": cp["fingerprint"],
+        }
+        assert webui.call("POST", "/api/lmn/squid/connections", body)[0] == 200
+        monkeypatch.setattr(activity_views, "DEADLINE", 1.0)
+        login(webui, "dslehr01", "teacher")
+        started = time.monotonic()
+        status, data = users_of(webui, now)
+        took = time.monotonic() - started
+    finally:
+        stop.set()
+        hang.close()
+    assert status == 200 and len(data["users"]) == 4
+    assert took < 2.5, took
+    assert data["unreachable"][0]["connection"] == "hang"
+    assert data["unreachable"][0]["kind"] in ("timeout", "unreachable")
+    assert set(data["timing"]["proxies"]) == {"proxy1"}
+
+
+def test_scope_of_a_large_school_is_fast_and_small(webui: WebUI) -> None:
+    """Fake AD: 1000 users, 40 classes, 20 projects; /scope without LDAP < 50 ms, < 20 KB."""
+    import json as jsonlib
+
+    fake = FakeDirectory()
+    fake.users = {"pgmadmin": _user("pgmadmin", "schooladministrator")}
+    for i in range(1000):
+        fake.users[f"s{i:04d}"] = _user(
+            f"s{i:04d}", "student", classes=[f"k{i % 40:02d}"], projects=[f"p{i % 20:02d}"]
+        )
+    activity_scope.CACHE.clear()
+    webui.activity.directory_factory = lambda: fake  # type: ignore[method-assign]
+    login(webui, "pgmadmin", "schooladministrator")
+    status, info = webui.call("GET", f"{PREFIX}/scope")  # cold: builds the scope
+    assert status == 200 and len(info["groups"]) == 60
+    started = time.monotonic()
+    for _ in range(10):
+        webui.call("GET", f"{PREFIX}/scope")
+    warm_ms = (time.monotonic() - started) * 100
+    assert warm_ms < 50, warm_ms
+    assert len(jsonlib.dumps(info)) < 20_000
+    started = time.monotonic()
+    status, data = webui.call("GET", f"{PREFIX}/people", query={"q": "s09"})
+    assert status == 200 and len(data["people"]) == 10
+    assert (time.monotonic() - started) * 1000 < 50

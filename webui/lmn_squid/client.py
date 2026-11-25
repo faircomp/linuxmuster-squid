@@ -44,14 +44,17 @@ SHORT = (3.0, 10.0)  # connect, read: overview, status, lists -- never block the
 LONG = (5.0, 900.0)  # create/patch/update/rollback/reconcile: health-gated, may take minutes
 
 
+NOT_MODIFIED = object()  # 304: the caller's copy is current
+
+
 class ControlPlaneError(Exception):
     """A request that did not succeed, in words an admin can act on.
 
     ``kind``: ``too_old`` (the control plane lacks the endpoint, 404 without a sentence),
     ``unreachable``, ``timeout``, ``fingerprint``, ``tls``, ``auth`` (the control
     plane refused the token), ``allowlist`` (its TLS listener refused this client's address,
-    ``tls_allowed_clients``), ``http`` (any other error status) or ``invalid`` (bad input
-    caught before sending).
+    ``tls_allowed_clients``), ``too_large`` (an answer over 16 MiB), ``http`` (any other error
+    status) or ``invalid`` (bad input caught before sending).
     """
 
     def __init__(
@@ -180,15 +183,20 @@ class ControlPlaneClient:
         auth: bool = True,
         raw: bytes | None = None,
         text: bool = False,
+        etag: str | None = None,
     ) -> Any:
         """Send one request; return the decoded JSON body (``None`` for an empty one).
 
         ``raw`` is sent as ``application/octet-stream`` (a keytab for ``PUT /v1/secrets``).
         ``text``: a successful answer is returned as text (the activity log's CSV export).
+        ``etag``: sent as ``If-None-Match``; an unchanged answer (304) returns
+        :data:`NOT_MODIFIED`, a JSON object answer carries the server's ETag as ``_etag``.
         """
         if query:
             path = f"{path}?{urlencode({k: v for k, v in query.items() if v is not None})}"
         headers = {"Accept": "application/json"}
+        if etag:
+            headers["If-None-Match"] = etag
         if auth:
             headers["Authorization"] = f"Bearer {self.conn.token}"
         payload = None
@@ -212,8 +220,10 @@ class ControlPlaneClient:
         finally:
             conn.close()
         if len(raw) > MAX_BODY:
-            raise ControlPlaneError("http", f"{self.conn.url}: answer too large", resp.status)
+            raise ControlPlaneError("too_large", f"{self.conn.url}: answer too large", resp.status)
         data: Any = None
+        if resp.status == 304:
+            return NOT_MODIFIED
         if text and resp.status < 400:
             return raw.decode("utf-8", "replace")
         if raw:
@@ -244,4 +254,6 @@ class ControlPlaneClient:
             raise ControlPlaneError(
                 "http", f"{self.conn.url}: {resp.status} {resp.reason}", resp.status, detail
             )
+        if isinstance(data, dict) and resp.getheader("ETag"):
+            data["_etag"] = resp.getheader("ETag")
         return data
