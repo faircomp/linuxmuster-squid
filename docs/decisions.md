@@ -861,6 +861,35 @@ the installed unit against an OpenLDAP stand-in of the AD (LDAPS, sophomorix att
 school with custom_fields.yml): linuxmusterTools opens config.yml with its own loader, binds and
 reads the scope and a class. Red against 7045c2a with the lab's EROFS, green at HEAD.
 
+**Addendum 5 (2026-11-25, cold check of 8a9e458, `kalte-pruefung-activity-2026-11-25.md`):**
+- **M1, the collector's memory:** it read a spool file whole and kept every parsed line: 209 MB
+  (cold check) to 285 MiB (here) for one 16-MiB file under `MemoryMax=256M`; a bigger file
+  killed every run and with it the collection of the other instances. It now streams: a file is
+  read line by line and stored in chunks of 20 000 lines, each chunk per day in one transaction
+  with the ledger name `<file>#<chunk>` (chunk boundaries depend only on the file's content, so
+  a run killed mid-file continues where it stopped and counts nothing twice; a ledger entry of a
+  whole file from the earlier collector is honoured). The pairing of HTTPS side lines with their
+  CONNECT line works across chunks: the CONNECT lines of the last seconds stay in a window (lines
+  up to 30 s out of order), a side line waits until no partner can follow, and marks a partner
+  stored with an earlier chunk blocked within the current chunk's transaction. Every count is the
+  same as reading the file whole; where a user had several categories on one domain in one minute
+  (or day), which of them is stored can depend on the chunking, as it already depended on the
+  file order. Peak RSS: 63 MiB for 16 MiB, 64 MiB for 24 MiB, 68 MiB for 100 MiB; a 200-MiB
+  file is collected under the unit's own limit (`scripts/tests/activity_memory.sh`).
+  Every file on its own: an attempt is counted before the file is read (so a run the file kills
+  counts too); a failing file does not stop the other files or instances; after 3 attempts it
+  goes to `<data>/<instance>/quarantine/` with an error line in the journal, and the WebUI shows
+  "N Spool-Datei(en) in Quarantäne" on the instance (removing the data removes the quarantine).
+  The receiver already rolls a file at 16 MiB and stops writing at 1 GiB waiting; no change in
+  the image.
+- **m1:** a request outside the caller's classes is answered 404 by the WebUI (the bridge keeps
+  403 `scope`): Ajenti adds a "Sicherheitsfehler" toast with English JSON to every 403; the page
+  shows its own German message as before. aj's own permission refusals stay 403.
+- **m3:** "whose data" of the access log is stored machine-readable (`class 5a`, `user s5a1`,
+  `all visible users (default-school)`) and shown in German.
+- **m4:** a state-changing request (every query of the view is a POST) without `Origin` and
+  without `Referer` is refused; browsers send at least one of them for these requests.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

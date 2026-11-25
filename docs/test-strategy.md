@@ -192,6 +192,16 @@ reinstall keeps it working; remove, purge and a downgrade to a build without the
 nothing listening, no dangling symlink and no enable state. Against e77bf1e: red (B1 and the
 leftovers of the lab's rollback).
 
+## Collector memory (systemd user manager)
+
+`scripts/tests/activity_memory.sh [MiB]` (default 200): one spool file of that size (2000 users,
+3000 domains, 6 hours) is collected by `systemd-run --user` with the `MemoryMax` of
+`linuxmuster-squid-activity.service` and no swap, in a directory on disk (a tmpfs would charge the
+day files to the unit's memory); it must finish and count every line. The fast tier has
+`controlplane/tests/test_activity_stream.py`: chunks give what the whole file gives (side lines
+across chunk boundaries), a run cut short counts nothing twice, a failing file stops neither the
+other files nor the other instance and goes to quarantine, peak RSS of a 24-MiB file under 96 MiB.
+
 ## Negative/security catalog (grows per phase; part of the DoD)
 
 - **P1:** no ticket→407; student→403; SPN mismatch/FQDN-as-IP → no 200.

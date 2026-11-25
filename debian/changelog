@@ -212,6 +212,14 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     (linuxmusterTools changes the mode of the files it reads under /etc,
     which its sandbox refused). An export too large for a proxy reads
     "Export zu groß" instead of "a proxy cannot deliver its part".
+  * Activity collector: reads a spool file in chunks, so its memory no
+    longer grows with the file (a big file was killed by the unit's
+    memory limit and stopped the collection of every instance). A file
+    that fails three times is moved to the instance's quarantine folder,
+    named in the journal and shown in the WebUI; the others go on.
+  * WebUI plugin: a person outside one's classes no longer adds an English
+    "Security error" toast; the access log names whose data in German;
+    a request without Origin and Referer is refused.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

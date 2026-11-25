@@ -762,6 +762,8 @@ Xeon E5-2609 v3 1.9 GHz, one core, SSD, 2026-11-25:
 |---|---|
 | collector, one 30-second file (≈ 2 600 lines, what the timer sees at peak) | 0.05 s (+ ≈ 0.3 s Python start) |
 | collector, a whole day as a backlog (960 files, 2.5 million lines) | 66 s, RSS 44 MiB (69 s since HTTPS side lines are paired, 2026-11-25) |
+| collector, one spool file of 16 / 24 / 100 MiB (240 000 / 350 000 / 1.46 million lines) | peak RSS 63 / 64 / 68 MiB (streamed in chunks of 20 000 lines; before: 285 / 409 MiB) |
+| collector, one spool file of 200 MiB (2.9 million lines) under the unit's `MemoryMax=256M`, no swap | collected, no OOM kill (`scripts/tests/activity_memory.sh`) |
 | day file | 28.7 MiB (957 000 minute rows, 91 500 user-domain rows, 17 600 domains) |
 | overview of a class (30 students), today / 90 minutes / 7 days | 0.007 / 0.013 / 0.055 s |
 | one student: 7 days per hour (heat map) / one hour per minute / one day per minute | 0.006 / 0.001 / 0.005 s |
@@ -784,6 +786,13 @@ the lab measures the end-to-end times.
 school days a year about 5.5 GiB per 1000 students at 365 days' retention (10.5 GiB if every
 day of the year were a school day), 0.2 GiB at the default 7 days. Scale linearly with users and
 requests; plan the space of `/var/lib/linuxmuster-squid` accordingly.
+
+**Quarantine:** a spool file the collector could not take three times (an error, or a run that
+ended with it) is moved to `/var/lib/linuxmuster-squid/activity/<instance>/quarantine/` and named
+in the journal (`journalctl -u linuxmuster-squid-activity`); the other files and instances go on.
+The WebUI shows "Spool-Datei(en) in Quarantäne" on the instance. Its requests are missing in the
+view: move the file back into the instance's spool to try again (after fixing the cause), or
+delete it. Removing the instance's data (switching off with deletion) removes the quarantine.
 
 ### The bridge of the view on the school server
 
