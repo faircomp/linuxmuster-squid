@@ -33,7 +33,7 @@ German ("Bundesland").
             <label translate>School</label>
             <select class="form-control" style="width: 150px;" ng:model="filter.school">
                 <option value="" translate>all schools</option>
-                <option ng:repeat="s in schools()" value="{{s}}">{{s}}</option>
+                <option ng:repeat="s in schoolList" value="{{s}}">{{s}}</option>
             </select>
         </div>
         <div class="btn-group" title="{{'Group the page by proxy server or by school' | translate}}">

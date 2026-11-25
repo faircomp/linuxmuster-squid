@@ -20,6 +20,7 @@ global.angular = {
     isArray: Array.isArray,
     copy: (x) => JSON.parse(JSON.stringify(x)),
     toJson: JSON.stringify,
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
 };
 // The bundle wraps nothing itself; each file starts with 'use strict' like babel's output.
 new Function(fs.readFileSync(process.argv[2], 'utf8'))();
@@ -114,7 +115,7 @@ assert.deepStrictEqual(one.rows.map((r) => r.conn.display_name + ':' + r.inst.na
     ['Server B:one-students', 'Server A:one-teachers']);
 assert.deepStrictEqual(s.groups.find((g) => g.school === 'zeta').rows, []);
 assert.deepStrictEqual(s.downServers.map((c) => c.name), ['c']);
-assert.deepStrictEqual(s.schools(), ['default-school', 'beta', 'one', 'zeta']);
+assert.deepStrictEqual(s.schoolList, ['default-school', 'beta', 'one', 'zeta']);
 
 // filters work in the school view
 s.filter.school = 'one'; h.digest();
@@ -501,5 +502,11 @@ hd.scope.detail.tab = 'filter';
 hd.scope.detail.filter = {dirty: true};
 hd.scope.closeDetail();
 assert.strictEqual(hd.scope.detail, null);
+
+// --- every helper a template evaluates answers on the started page (lab B2)
+const helpers = require('./template_helpers.js');
+const fresh = harness(ROUTES, {});
+const checked = helpers(fresh.scope, ['index.html', 'instance-row.html', 'server-menu.html'], 'management');
+console.log('template helpers of the management page: ' + checked.length);
 
 console.log('controller checks: ok');

@@ -25,6 +25,7 @@ global.angular = {
     isArray: Array.isArray,
     copy: (x) => (x === undefined ? x : JSON.parse(JSON.stringify(x))),
     toJson: JSON.stringify,
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
     extend: Object.assign,
     forEach: (obj, fn) => { if (!obj) { return; } if (Array.isArray(obj)) { obj.forEach(fn); } else { Object.keys(obj).forEach((k) => fn(obj[k], k)); } },
 };
@@ -165,4 +166,8 @@ h.$scope.sel.day = '2026-11-20';
 assert.strictEqual(h.$scope.canGoBack(), false);
 h.$scope.sel.day = '2026-11-21';
 assert.strictEqual(h.$scope.canGoBack(), true);
+// ---- every helper the template evaluates answers on the started page (lab B2)
+const helpers = require('./template_helpers.js');
+const checked = helpers(harness({}).$scope, ['activity.html'], 'internet use');
+console.log('template helpers of the internet use page: ' + checked.length);
 console.log('activity controller ok');

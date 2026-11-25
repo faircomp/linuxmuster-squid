@@ -280,11 +280,18 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             return g;
         });
         $scope.downServers = down;
+        var list = schools();
+        if (!angular.equals(list, $scope.schoolList)) {
+            $scope.schoolList = list;
+        }
     }
     $scope.rebuildGroups = rebuildGroups;
     $scope.$watch('filter', rebuildGroups, true);
 
-    $scope.schools = function () {
+    // the schools of the filter menu: rebuilt with the groups (a template must not get a new
+    // array per digest)
+    $scope.schoolList = [];
+    function schools() {
         var seen = {};
         $scope.connections.forEach(function (conn) {
             conn.schools.forEach(function (s) { seen[s] = true; });
@@ -292,13 +299,16 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
             ((server && server.instances) || []).forEach(function (i) { seen[i.school] = true; });
         });
         return Object.keys(seen).sort(schoolOrder);
-    };
+    }
 
     $scope.serverVisible = function (conn) {
+        if (!conn) {
+            return false;
+        }
         if ($scope.filter.server && $scope.filter.server !== conn.name) {
             return false;
         }
-        if (!$scope.filter.school || conn.schools.indexOf($scope.filter.school) >= 0) {
+        if (!$scope.filter.school || (conn.schools || []).indexOf($scope.filter.school) >= 0) {
             return true;
         }
         var server = $scope.servers[conn.name];
@@ -306,7 +316,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     };
 
     $scope.instanceVisible = function (inst) {
-        return !$scope.filter.school || inst.school === $scope.filter.school;
+        return !!inst && (!$scope.filter.school || inst.school === $scope.filter.school);
     };
 
     // Bootstrap label class of a container state: green healthy/running, orange starting or
@@ -338,7 +348,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     };
 
     $scope.stateText = function (inst) {
-        var s = inst.state;
+        var s = inst && inst.state;
         if (!s) {
             return gettext('unknown');
         }
@@ -872,7 +882,7 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     };
 
     $scope.safesearchOn = function (inst) {
-        var ss = ((inst.state || {}).filter || {}).safesearch || {};
+        var ss = (((inst && inst.state) || {}).filter || {}).safesearch || {};
         return Object.keys(ss).some(function (k) { return ss[k] && ss[k] !== 'off'; });
     };
 
@@ -1190,10 +1200,13 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return text.join(' ').toLowerCase().indexOf(q) >= 0;
     };
     $scope.groupVisible = function (g) {
-        return g.categories.some($scope.catMatches);
+        return !!g && (g.categories || []).some($scope.catMatches);
     };
     $scope.groupOpen = function (g) {
-        var f = $scope.detail.filter;
+        var f = $scope.detail && $scope.detail.filter;
+        if (!f || !f.ui || !g || !g.group) {
+            return false;
+        }
         return !!(f.ui.query || f.ui.open[g.group.id]);
     };
     $scope.toggleGroup = function (g) {
@@ -1214,8 +1227,11 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return (f && ((f.view && f.view.timezone) || (f.catalog && f.catalog.timezone))) || 'Europe/Berlin';
     };
     $scope.groupActive = function (g, f) {
-        f = f || $scope.detail.filter;
-        return g.categories.filter(function (c) { return f.checked[c.id]; }).length;
+        f = f || ($scope.detail && $scope.detail.filter);
+        if (!g || !f) {
+            return 0;
+        }
+        return (g.categories || []).filter(function (c) { return f.checked[c.id]; }).length;
     };
     // "all on" / "all off" of a group (the visible categories of a search only)
     $scope.setGroup = function (g, on) {
@@ -1225,18 +1241,21 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     };
     // "why blocked?": the variants of a category that list the name, by their labels
     $scope.variantLabels = function (row) {
-        var f = $scope.detail.filter;
+        var f = ($scope.detail && $scope.detail.filter) || {};
+        if (!row) {
+            return '';
+        }
         var cat = f.catalog && f.catalog.byId[row.category];
         return (row.variants || []).map(function (v) {
             return (cat && cat.variantById[v] && cat.variantById[v].label) || v;
         }).join(', ');
     };
     $scope.catState = function (c, f) {
-        f = f || $scope.detail.filter;
-        if (!f.checked[c.id]) {
+        f = f || ($scope.detail && $scope.detail.filter);
+        if (!c || !f || !f.checked[c.id]) {
             return 'off';
         }
-        return (f.schedules[c.id] || []).length ? 'scheduled' : 'on';
+        return ((f.schedules || {})[c.id] || []).length ? 'scheduled' : 'on';
     };
     $scope.catStateText = function (state) {
         return {on: gettext('on'), off: gettext('off'), scheduled: gettext('time-controlled')}[state];
@@ -1245,8 +1264,11 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         return {on: 'success', off: 'default', scheduled: 'info'}[state];
     };
     $scope.variantOf = function (c, f) {
-        f = f || $scope.detail.filter;
-        return c.variantById[f.variants[c.id]] || c.defaultVariant;
+        f = f || ($scope.detail && $scope.detail.filter);
+        if (!c) {
+            return null;
+        }
+        return (f && c.variantById[(f.variants || {})[c.id]]) || c.defaultVariant;
     };
     $scope.variantChanged = function () {
         $scope.detail.filter.dirty = true;
@@ -1465,6 +1487,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
     $scope.closeBulk = function () { $scope.bulk = null; };
     $scope.bulkRowVisible = function (r) {
         var q = String(($scope.bulk && $scope.bulk.query) || '').toLowerCase().trim();
+        if (!r || !r.inst || !r.conn) {
+            return false;
+        }
         return !q || [r.inst.name, r.inst.school, r.inst.role, r.conn.display_name].join(' ').toLowerCase().indexOf(q) >= 0;
     };
     $scope.bulkSelectRole = function () {
@@ -1503,6 +1528,9 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         });
     };
     $scope.bulkResultText = function (r) {
+        if (!r) {
+            return '';
+        }
         if (!r.ok) {
             return (r.message || r.error || '') + (r.detail ? ' ' + (typeof r.detail === 'string' ? r.detail : angular.toJson(r.detail)) : '');
         }
