@@ -202,6 +202,12 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     lmn_common (like every lmn_* plugin), so its menu entry can no longer
     break the whole WebUI menu; proxies of other schools and proxies
     without the activity log no longer block an export.
+  * WebUI plugin: the service of "Internetnutzung" can read the AD under
+    its systemd sandbox (samba's "net conf list" needs netlink); its
+    errors are German messages with the details in its journal. The page
+    "Squid-Proxy" starts again (it ended in an endless update loop).
+    Removing the package, or going back to a build without the service,
+    stops it and leaves no unit enabled.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

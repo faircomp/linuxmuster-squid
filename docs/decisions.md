@@ -795,6 +795,40 @@ sites on individual students, mind performance when viewing"; spec
   real control plane; then talks to the bridge directly as those UIDs. Against 54448dc it fails
   with exactly the lab's A5, A6 and A7 errors.
 
+**Addendum 3 (2026-11-25, lab round 3 against e77bf1e, `lab-activity-2026-11-25.md` section
+"Runde 3"):**
+- **B1, the bridge could not read the AD:** importing linuxmusterTools runs samba's
+  `net conf list`, which lists the network interfaces over netlink; the unit's
+  `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` refused that ("Could not determine network
+  interfaces"), every request ended in a 500 with the class name `CalledProcessError`. The unit
+  now allows `AF_NETLINK`. The rest of the sandbox was checked against what linuxmusterTools
+  needs as root: LDAPS to `localhost:636` (AF_INET), reading `/etc/linuxmuster/webui/config.yml`,
+  `/etc/linuxmuster/.secret/administrator`, `sophomorix.ini`, `devices.csv` and `smb.conf`, and
+  samba's registry and lock files under `/var/lib/samba` and `/run/samba`
+  (`ProtectSystem=full` keeps `/var` and `/run` writable). Errors of the bridge are German texts
+  on the page and details in its journal, never an exception class; every request, a failed
+  one included, is logged with UID and identity; the WebUI never passes a 500 on (Ajenti would
+  show its English "Server error occured" dialog), a bridge error is 502.
+- **B2, the management page did not start:** `stateText(detail.inst)` in the (hidden) instance
+  page threw on every digest while no instance was open; Ajenti turned each exception into an
+  error toast, the toast started the next digest: `$rootScope:infdig`, "Angular bootstrap has
+  failed". It was already in 54448dc, hidden behind A5. Every function a template evaluates now
+  answers on undefined arguments, and no template iterates a function that builds a new array per
+  digest (`schools()` became `schoolList`, kept with the groups).
+- **Packaging:** removing the plugin package left the enable symlink of the socket behind, and
+  replacing it by a build without the bridge (the lab's way back to an older build of the same
+  version) left the socket listening: dpkg deletes our unit files only after our `postrm
+  upgrade`, and the older build's scripts do not know them. `postrm remove`/`purge` now stop both
+  units and drop their enable state; `postrm upgrade` starts a transient job that waits until
+  dpkg is done with the package and, if the socket unit is gone, stops and forgets both units.
+  debhelper's own `dh_installsystemd` snippets would not cover that downgrade either.
+- **Tests:** `webui_ajenti_it.sh` now also runs the real ajenti-panel with headless Chromium
+  (every page, tab and dialog of the plugin for global admin, school admin, teacher and student;
+  any console error, page error, bootstrap failure, Ajenti error dialog, 5xx or unexpected 4xx
+  fails); `webui_bridge_systemd.sh` imports the real linuxmusterTools with samba's `net` under
+  exactly the unit's sandbox and checks remove, purge and the downgrade. Both are red against
+  e77bf1e.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

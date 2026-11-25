@@ -801,12 +801,29 @@ journalctl -t lmn-squid-activity                          # the audit lines of t
 ```
 
 The page says "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht" when the
-socket is stopped or the service fails: `systemctl restart linuxmuster-squid-webui-activity.socket`.
+socket is stopped, "Interner Fehler des Dienstes der Internetnutzung" or "Das Benutzerverzeichnis
+(AD) konnte nicht gelesen werden" with the reason in `journalctl -u
+linuxmuster-squid-webui-activity` (e.g. samba's `net conf list` failing when linuxmusterTools is
+imported); when the service fails: `systemctl restart linuxmuster-squid-webui-activity.socket`.
 "Zu viele Anfragen" = more than 60 requests of one person in 10 s (the page's live updates stay far
 below). Overhead of the bridge on top of the proxies: about 1 ms per request (local measurement,
 `/scope` from a fixed directory, median 0.95 ms). After changing the connection list by hand,
 the bridge sees the change at once (it reads the file per request); its cache of the proxies'
 overviews lasts 60 s, a change in the management page drops it.
+
+**Removing or going back to an older build:** removing the package stops the socket and the
+service and drops their enable state. Replacing it by a build without the bridge (an older build
+of the same version) is cleaned up by a short job after dpkg has finished
+(`linuxmuster-squid-webui-bridge-check-*`). A build of 2026-11-25 up to e77bf1e did not do that;
+after going back from one of those, clean up by hand:
+
+```bash
+systemctl stop linuxmuster-squid-webui-activity.socket linuxmuster-squid-webui-activity.service
+rm -f /etc/systemd/system/sockets.target.wants/linuxmuster-squid-webui-activity.socket \
+      /var/lib/systemd/deb-systemd-helper-enabled/sockets.target.wants/linuxmuster-squid-webui-activity.socket \
+      /var/lib/systemd/deb-systemd-helper-enabled/linuxmuster-squid-webui-activity.socket.dsh-also
+systemctl daemon-reload
+```
 
 ### ⚠️ Data protection (GDPR)
 

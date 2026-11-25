@@ -163,13 +163,28 @@ student 403; then the bridge directly from processes running as the teacher, the
 entry goes under *Software*. Against 54448dc the test fails with the lab's A5 (sidebar 500), A6
 ("operation on destroyed loop" from the second request on) and A7 (teacher 409, config not
 readable) — evidence in the hub, `work/linuxmuster-squid/lab-activity-2026-11-25/runde3-it/`.
-Not covered: the browser (Angular) side and real AD/LDAP; the lab recheck does those.
+Then the same container runs the real `ajenti-panel` (the flags of linuxmuster-webui, the real
+core, lmn_common and plugin bundles) and `browser.py` drives headless Chromium (Playwright)
+through every page of the plugin as global admin, school admin, teacher and student: the
+management page (servers, both internet-use sections, the instance page with all eight tabs and
+all thirteen dialogs, opened through the controller's own functions, nothing confirmed), the
+internet use page (start, class with its blocked attempts, domains, "who was on", teachers on,
+the student's day, school hours, a domain, the previous day, another class's student) and the
+refusals. A step fails on a console error, an uncaught page error, an Angular bootstrap failure
+or digest loop, Ajenti's "Server error occured" dialog, any 5xx and any 4xx the role does not
+expect; some steps also need their data on the page. `LMNSQUID_IT_OUT=<dir>` keeps screenshots of
+failed steps. Against e77bf1e it fails with the lab's B2 (digest loop on the management page).
+Not covered: real AD/LDAP (fixed directory in the bridge); the lab recheck does that.
 `scripts/tests/webui_bridge_systemd.sh <linuxmuster-squid-webui .deb>` (by hand after `make deb`)
-installs the built package in a container with systemd as PID 1: the socket enabled and active
+installs the built package in a container with systemd as PID 1, with the real linuxmusterTools
+(lmn73) and samba's `net`: linuxmusterTools is imported by `systemd-run` with exactly the
+`[Service]` sandbox options of the shipped unit (lab B1: `net conf list` needs netlink), a bridge
+request reaches the LDAP step (503 "directory" in German, logged with UID and identity); the socket enabled and active
 (0666), the service started by the first connection (socket activation, root), `SO_PEERCRED`
 through the systemd-passed socket (a local user claiming another identity: 403), no traceback
-without an AD (503 "directory"), reinstall keeps it working, remove stops it, purge leaves
-nothing.
+reinstall keeps it working; remove, purge and a downgrade to a build without the bridge leave
+nothing listening, no dangling symlink and no enable state. Against e77bf1e: red (B1 and the
+leftovers of the lab's rollback).
 
 ## Negative/security catalog (grows per phase; part of the DoD)
 
