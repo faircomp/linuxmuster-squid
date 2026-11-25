@@ -852,6 +852,25 @@ angular.module('lmn.squid').controller('LMNSquidIndexController', function ($sco
         {id: 'settings', label: gettext('Settings changed')},
         {id: 'delete_data', label: gettext('Data deleted')}
     ];
+    // "Whose data" of an audit line, stored machine-readable by the bridge ("class 5a",
+    // "user s5a1 domain x.example", ...), shown in German (cold check m3)
+    $scope.auditScopeText = function (text) {
+        var t = String(text || '');
+        var m;
+        if ((m = /^all visible users \((.*)\)$/.exec(t))) {
+            return gettext('all visible people') + ' (' + m[1] + ')';
+        }
+        if (t === 'all schools') {
+            return gettext('all schools');
+        }
+        if ((m = /^(school|class|project) (.+)$/.exec(t))) {
+            return {school: gettext('school'), class: gettext('class'), project: gettext('project')}[m[1]] + ' ' + m[2];
+        }
+        if ((m = /^user (\S+)(?: domain (\S+))?(?: (\d{4}-\d{2}-\d{2}))?$/.exec(t))) {
+            return gettext('person') + ' ' + m[1] + (m[2] ? ', ' + gettext('domain') + ' ' + m[2] : '') + (m[3] ? ', ' + m[3] : '');
+        }
+        return t;
+    };
     $scope.auditActionLabel = function (id) {
         var found = $scope.auditActions.filter(function (k) { return k.id === id; })[0];
         return found ? found.label : id;

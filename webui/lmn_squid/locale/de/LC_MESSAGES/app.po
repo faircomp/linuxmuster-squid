@@ -1687,3 +1687,30 @@ msgstr "Interner Fehler des Dienstes der Internetnutzung; Einzelheiten im Journa
 
 msgid "The user directory (AD) could not be read; details in the journal (journalctl -u linuxmuster-squid-webui-activity)."
 msgstr "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Journal (journalctl -u linuxmuster-squid-webui-activity)."
+
+msgid "spool file(s) in quarantine"
+msgstr "Spool-Datei(en) in Quarantäne"
+
+msgid "The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view."
+msgstr "Der Sammler hat diese Dateien des Proxys aufgegeben (journalctl -u linuxmuster-squid-activity auf dem Proxy-Host); ihre Anfragen fehlen in der Ansicht."
+
+msgid "They are in the quarantine folder of the instance's activity data; move them back into the spool to try again, or delete them."
+msgstr "Sie liegen im Ordner quarantine der Aktivitätsdaten der Instanz; zum erneuten Versuch zurück in den Spool verschieben oder löschen."
+
+msgid "all visible people"
+msgstr "alle sichtbaren Personen"
+
+msgid "school"
+msgstr "Schule"
+
+msgid "class"
+msgstr "Klasse"
+
+msgid "project"
+msgstr "Projekt"
+
+msgid "person"
+msgstr "Person"
+
+msgid "domain"
+msgstr "Domain"

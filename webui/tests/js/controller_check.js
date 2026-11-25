@@ -503,6 +503,17 @@ hd.scope.detail.filter = {dirty: true};
 hd.scope.closeDetail();
 assert.strictEqual(hd.scope.detail, null);
 
+// --- "whose data" of the audit log: stored machine-readable, shown through gettext (cold check m3)
+{
+    const a = harness(ROUTES, {}).scope.auditScopeText;
+    assert.strictEqual(a('all visible users (default-school)'), 'all visible people (default-school)');
+    assert.strictEqual(a('user s5a1 domain x.example'), 'person s5a1, domain x.example');
+    assert.strictEqual(a('class extraklasse'), 'class extraklasse');
+    assert.strictEqual(a('project p1'), 'project p1');
+    assert.strictEqual(a('all schools'), 'all schools');
+    assert.strictEqual(a(undefined), '');
+}
+
 // --- every helper a template evaluates answers on the started page (lab B2)
 const helpers = require('./template_helpers.js');
 const fresh = harness(ROUTES, {});

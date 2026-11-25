@@ -183,7 +183,9 @@ German ("Bundesland").
                         <input type="number" min="1" max="365" class="form-control input-sm" style="width: 80px; display: inline-block;" ng:model="a.newRetention">
                         <button type="button" class="btn btn-default btn-sm" ng:show="a.newRetention != a.retention_days" ng:click="saveRetention(conn, a)" translate>Save retention</button>
                     </td>
-                    <td>{{a.usage.days | lmnNum}} <span translate>days</span> · {{a.usage.bytes / 1048576 | lmnNum}} MB</td>
+                    <td>{{a.usage.days | lmnNum}} <span translate>days</span> · {{a.usage.bytes / 1048576 | lmnNum}} MB
+                        <div class="label label-danger" ng:show="a.usage.quarantined" title="{{'The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view.' | translate}}">{{a.usage.quarantined | lmnNum}} <span translate>spool file(s) in quarantine</span></div>
+                    </td>
                     <td class="text-muted"><span ng:show="a.ack_by">{{a.ack_by}}, {{a.ack_at | lmnTime:servers[conn.name].activity.timezone:'datetime'}}</span></td>
                     <td class="text-right">
                         <button type="button" class="btn btn-lmn btn-sm" ng:show="!a.enabled" ng:click="askEnable(conn, a)" translate>Switch on</button>
@@ -225,7 +227,7 @@ German ("Bundesland").
                 <td>{{e.actor}}</td>
                 <td class="text-muted">{{e.role}}</td>
                 <td>{{auditActionLabel(e.action) | translate}} <span class="text-muted">{{e.domain || e.user || e.instance}}</span> <span class="label label-default" ng:show="e.live" translate>live</span></td>
-                <td>{{e.scope}} <span class="text-muted" ng:show="e.users_count != null">({{e.users_count | lmnNum}})</span></td>
+                <td>{{auditScopeText(e.scope)}} <span class="text-muted" ng:show="e.users_count != null">({{e.users_count | lmnNum}})</span></td>
                 <td class="text-muted"><span ng:show="e.since">{{e.since | lmnTime:audit.tz:'short'}} – {{e.until | lmnTime:audit.tz:'short'}}</span></td>
             </tr>
         </table>
@@ -653,6 +655,11 @@ German ("Bundesland").
                     <span ng:show="detail.activity.ack_by" class="text-muted"><span translate>Confirmed by</span> {{detail.activity.ack_by}}, {{detail.activity.ack_at | lmnTime:detail.activityTz:'datetime'}}</span>
                 </p>
                 <p><span translate>Stored data</span>: {{detail.activity.usage.days | lmnNum}} <span translate>days</span> · {{detail.activity.usage.bytes / 1048576 | lmnNum}} MB</p>
+                <div class="alert alert-danger" ng:show="detail.activity.usage.quarantined">
+                    {{detail.activity.usage.quarantined | lmnNum}} <span translate>spool file(s) in quarantine</span>:
+                    <span translate>The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view.</span>
+                    <span translate>They are in the quarantine folder of the instance's activity data; move them back into the spool to try again, or delete them.</span>
+                </div>
                 <div class="form-inline" style="margin-bottom: 10px;">
                     <label translate>Retention (days)</label>
                     <input type="number" min="1" max="365" class="form-control input-sm" style="width: 80px;" ng:model="detail.activity.newRetention">
@@ -910,6 +917,9 @@ German ("Bundesland").
         <h4 translate>Filter per school and group</h4>
     </div>
     <div class="modal-body">
+        <!-- at 1366 px the catalog column was cut off (cold check m5): the label wraps, and a
+             table wider than the dialog scrolls inside it -->
+        <div style="overflow-x: auto;">
         <table class="table table-condensed">
             <tr><th translate>School</th><th translate>Role</th><th translate>Proxy server</th><th translate>Active categories</th><th translate>SafeSearch</th><th translate>Catalog</th><th></th></tr>
             <tr ng:repeat="row in filterOverview.rows">
@@ -925,10 +935,11 @@ German ("Bundesland").
                     <span class="label label-warning" ng:show="row.filter.problem" title="{{filterProblemText(row.filter.problem)}}" translate>problem</span>
                 </td>
                 <td>{{yesNo(safesearchOn(row.filter.safesearch))}}</td>
-                <td><span ng:show="catalogs[row.conn.name]" class="label label-{{catalogs[row.conn.name].available ? (catalogs[row.conn.name].old ? 'warning' : 'success') : 'danger'}}">{{catalogs[row.conn.name].available ? timeText(catalogs[row.conn.name].checked || catalogs[row.conn.name].built, catalogs[row.conn.name].timezone) : ('missing' | translate)}}</span></td>
+                <td><span ng:show="catalogs[row.conn.name]" style="white-space: normal; display: inline-block;" class="label label-{{catalogs[row.conn.name].available ? (catalogs[row.conn.name].old ? 'warning' : 'success') : 'danger'}}">{{catalogs[row.conn.name].available ? timeText(catalogs[row.conn.name].checked || catalogs[row.conn.name].built, catalogs[row.conn.name].timezone) : ('missing' | translate)}}</span></td>
                 <td class="text-right"><button type="button" class="btn btn-default btn-sm" ng:click="openFilterFromOverview(row)"><i class="fas fa-filter"></i> <span translate>Filter</span></button></td>
             </tr>
         </table>
+        </div>
         <p class="small text-muted"><span class="label label-success" translate>on</span> <span class="label label-info"><i class="fas fa-clock"></i> <span translate>time-controlled</span></span> <span translate>* = other lists than recommended</span></p>
         <div class="alert alert-info" ng:show="!filterOverview.rows.length" translate>No proxy instances.</div>
     </div>
