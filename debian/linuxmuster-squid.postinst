@@ -19,6 +19,13 @@ mkdir -p /etc/linuxmuster-squid/secrets /etc/linuxmuster-squid/blocklists \
 # it as user proxy (ADR-022).
 chmod 755 /var/lib/linuxmuster-squid /var/lib/linuxmuster-squid/catalog
 
+# Activity log (ADR-023): the day files (private) and the spool the containers write into. The
+# spool is outside /var/lib/linuxmuster-squid, whose ownership is reset below on every
+# configure: the files in it belong to squid's proxy user of the containers.
+mkdir -p /var/lib/linuxmuster-squid/activity /var/spool/linuxmuster-squid/activity
+chown lmnsquid:lmnsquid /var/spool/linuxmuster-squid /var/spool/linuxmuster-squid/activity
+chmod 750 /var/spool/linuxmuster-squid /var/spool/linuxmuster-squid/activity
+
 # Config with a random API token (only if it does not exist yet)
 CFG=/etc/linuxmuster-squid/config.yml
 if [ ! -f "$CFG" ]; then
@@ -83,7 +90,7 @@ INST_DIR=/var/lib/linuxmuster-squid/instances
 # caught by the 7.3.3 release gate). Running first, the chown also repairs root-owned
 # files those versions left in the repository, before git touches it as lmnsquid below.
 chown -R lmnsquid:lmnsquid /etc/linuxmuster-squid /var/lib/linuxmuster-squid
-chmod 700 /etc/linuxmuster-squid/secrets "$TLS_DIR"
+chmod 700 /etc/linuxmuster-squid/secrets "$TLS_DIR" /var/lib/linuxmuster-squid/activity
 
 # Git change log of the instance definitions (docs/operations.md). Every git command runs
 # AS lmnsquid, the owner of the repository and the user the service commits as, so git
@@ -178,11 +185,23 @@ else
     deb-systemd-helper update-state "$TIMER" >/dev/null || true
 fi
 
+# The activity log's collector (ADR-023), by the same rules. It reads nothing while no instance
+# has the log on (the log itself is off by default).
+ACTIVITY_TIMER=linuxmuster-squid-activity.timer
+deb-systemd-helper unmask "$ACTIVITY_TIMER" >/dev/null || true
+if deb-systemd-helper --quiet was-enabled "$ACTIVITY_TIMER"; then
+    deb-systemd-helper enable "$ACTIVITY_TIMER" >/dev/null || true
+else
+    deb-systemd-helper update-state "$ACTIVITY_TIMER" >/dev/null || true
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
-    if [ "$(systemctl is-enabled "$TIMER" 2>/dev/null)" = enabled ]; then
-        deb-systemd-invoke start "$TIMER" || true
-    fi
+    for timer in "$TIMER" "$ACTIVITY_TIMER"; do
+        if [ "$(systemctl is-enabled "$timer" 2>/dev/null)" = enabled ]; then
+            deb-systemd-invoke start "$timer" || true
+        fi
+    done
     # Enabled: restart on an upgrade (loads the new code, starts a stopped service), start on
     # a new installation. Disabled or masked: only try-restart, so a service that still runs
     # gets the new code and a stopped one stays stopped (restart would do the same for a

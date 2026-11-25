@@ -11,6 +11,8 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop linuxmuster-squid.service >/dev/null || true
     deb-systemd-invoke stop linuxmuster-squid-catalog.timer \
         linuxmuster-squid-catalog.service >/dev/null || true
+    deb-systemd-invoke stop linuxmuster-squid-activity.timer \
+        linuxmuster-squid-activity.service >/dev/null || true
 fi
 #DEBHELPER#
 exit 0
