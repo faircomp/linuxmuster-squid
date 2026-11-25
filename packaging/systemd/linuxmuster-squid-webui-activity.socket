@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=linuxmuster-squid WebUI: bridge of the internet use view (socket)
+Documentation=https://github.com/faircomp/linuxmuster-squid
+
+[Socket]
+ListenStream=/run/linuxmuster-squid-webui/activity.sock
+# Every local process may connect: the bridge decides per request from the caller's UID
+# (SO_PEERCRED) what it may see; the WebUI runs teachers' workers with their AD UIDs, which a
+# local group cannot list in advance (ADR-023 addendum 2).
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -9,5 +9,10 @@ if [ "$1" = remove ] || [ "$1" = upgrade ] || [ "$1" = deconfigure ]; then
     rm -rf /usr/lib/linuxmuster-webui/plugins/lmn_squid/__pycache__
 fi
 
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop linuxmuster-squid-webui-activity.socket \
+        linuxmuster-squid-webui-activity.service >/dev/null || true
+fi
+
 #DEBHELPER#
 exit 0

@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=linuxmuster-squid WebUI: bridge of the internet use view
+Documentation=https://github.com/faircomp/linuxmuster-squid
+Requires=linuxmuster-squid-webui-activity.socket
+After=network-online.target
+
+[Service]
+Type=simple
+# Root: it reads the proxies' tokens (/etc/linuxmuster-squid-webui/config.yml, 0600 root) and the
+# AD the way the WebUI's root workers do (linuxmusterTools). The interpreter of the WebUI's venv
+# (linuxmusterTools and python-ldap come from its system site packages).
+ExecStart=/bin/sh -c 'PY=/opt/linuxmuster/bin/python3; [ -x "$PY" ] || PY=/usr/bin/python3; exec "$PY" -I /usr/lib/linuxmuster-webui/plugins/lmn_squid/bridge.py'
+Restart=on-failure
+RestartSec=2
+MemoryMax=256M
+TasksMax=128
+
+NoNewPrivileges=yes
+# full, not strict: linuxmusterTools runs "net conf list" when imported, which opens Samba's
+# tdb files under /var/lib/samba (the WebUI's root workers run it without any sandbox).
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

@@ -3,6 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -e
 
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+
 case "$1" in
     remove)
         # The plugin files are gone: drop its permissions from the merged file and LDAP and
@@ -23,6 +27,7 @@ case "$1" in
         rm -rf /run/lmn_squid
         ;;
     purge)
+        deb-systemd-helper purge linuxmuster-squid-webui-activity.socket >/dev/null || true
         # The connection list with the control planes' tokens. The service accounts
         # squid-<host> and their SPNs in AD stay: remove them with samba-tool (docs/install.md).
         rm -rf /etc/linuxmuster-squid-webui /run/lmn_squid
