@@ -62,6 +62,7 @@ def main() -> None:
         settings.blocklists_dir,
         catalog_dir=settings.catalog_dir,
         filter_timezone=settings.filter_timezone,
+        activity_spool_dir=settings.activity_spool_dir,
     )
     reconciler = Reconciler(store, docker)
     updater = Updater(store, docker, reconciler)

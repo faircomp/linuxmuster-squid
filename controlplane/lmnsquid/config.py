@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_PREFIX = "LMNSQUID_"
@@ -37,6 +38,11 @@ class Settings(BaseSettings):
     # Time zone of the filter's schedules: school time, not the proxy host's clock zone (a VM
     # from a cloud image runs in UTC). Also the zone the WebUI shows server times in.
     filter_timezone: str = "Europe/Berlin"
+    # Activity log (ADR-023): the day files per instance, the spool the containers write into
+    # (outside /var/lib, which the package's configure chowns), the audit log's retention.
+    activity_dir: str = "/var/lib/linuxmuster-squid/activity"
+    activity_spool_dir: str = "/var/spool/linuxmuster-squid/activity"
+    activity_audit_retention_days: int = 365
     docker_host: str | None = None
     bind_host: str = "127.0.0.1"
     bind_port: int = 8080
@@ -55,6 +61,13 @@ class Settings(BaseSettings):
     tls_allowed_clients: list[str] = []  # addresses/CIDRs; empty = any peer that reaches it
 
     model_config = SettingsConfigDict(env_prefix=_ENV_PREFIX)
+
+    @field_validator("activity_audit_retention_days")
+    @classmethod
+    def _v_audit_retention(cls, v: int) -> int:
+        if not 1 <= v <= 3650:
+            raise ValueError("activity_audit_retention_days must be between 1 and 3650")
+        return v
 
 
 def load_settings(config_path: str | None = None) -> Settings:
