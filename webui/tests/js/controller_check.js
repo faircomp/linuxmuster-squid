@@ -12,6 +12,8 @@ const controllers = {};
 const mod = {
     config() { return mod; },
     controller(name, fn) { controllers[name] = fn; return mod; },
+    factory() { return mod; },
+    filter() { return mod; },
 };
 global.angular = {
     module: () => mod,

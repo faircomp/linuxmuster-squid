@@ -45,6 +45,7 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "resources/css/dialogs.css",
         "resources/js/controllers/activity.controller.es",
         "resources/js/controllers/index.controller.es",
+        "resources/js/filters.es",
         "resources/js/module.es",
         "resources/js/routing.es",
         "resources/partial/activity.html",

@@ -1,133 +1,326 @@
 // SPDX-FileCopyrightText: Kevin Stenzel
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Activity log view "Internetprotokoll" (ADR-023). ES5 on purpose (webui/build_plugin.py).
-// The server decides what the person may see; this page only asks and shows.
-angular.module('lmn.squid').controller('LMNSquidActivityController', function ($scope, $http, $interval, $window, pageTitle, gettext, notify) {
+// Internetnutzung (ADR-023): start page, class list and the student page, all on one route; the
+// page comes from the query string. ES5 on purpose (webui/build_plugin.py). The server decides
+// what the person may see; every request for activity data is audited on the proxy, so this page
+// asks only for what it shows: nothing on the start page, one cheap list for a class, one day and
+// one heat map for a student, details only when opened.
+angular.module('lmn.squid').controller('LMNSquidActivityController', function ($scope, $http, $interval, $location, $window, $document, pageTitle, gettext, notify, lmnSquidTime) {
     'use strict';
-    pageTitle.set(gettext('Internet activity log'));
+    pageTitle.set(gettext('Internet use'));
 
     var API = '/api/lmn/squid-activity';
-    var LIVE_SECONDS = 30;
-    // "Unterrichtszeit": today from 7:45 to 16:00 (local time of the browser)
-    var LESSON_START = [7, 45];
-    var LESSON_END = [16, 0];
+    var VIEW_URL = '/view/lmn/squid-activity';
+    var SESSION_GAP = 4 * 60;      // minutes without activity that still belong to one session
+    var GROUP_LIVE = 60;           // seconds
+    var USER_LIVE = 30;            // the collector runs every 30 s; faster brings nothing
+    var LIVE_MAX = 15 * 60;        // live updates end after 15 minutes
     var HEAT_DAYS = 7;
+    var T = lmnSquidTime;
 
     $scope.loaded = false;
     $scope.loadError = '';
     $scope.busy = false;
     $scope.info = {groups: [], schools: []};
-    $scope.sel = {school: '', group: '', range: 'today', live: false};
-    $scope.tab = {index: 0, name: 'overview'};
+    $scope.tz = 'Europe/Berlin';
+    $scope.page = 'start';
+    $scope.sel = {school: '', range: 'today', part: 'day', live: false, teachers: false, background: false, day: ''};
+    $scope.failures = [];
+    $scope.showFailures = false;
+    $scope.people = {selected: null};
+    $scope.tiles = {filter: ''};
+    $scope.group = null;
+    $scope.groupKey = '';
+    $scope.members = [];
+    $scope.teachersHidden = 0;
     $scope.rows = [];
     $scope.loadedRows = false;
-    $scope.domains = [];
-    $scope.loadedDomains = false;
-    $scope.search = {domain: '', users: [], done: false};
-    $scope.unreachable = [];
-    $scope.sort = {key: 'requests', reverse: true};
+    $scope.anyActivity = false;
     $scope.tableFilter = {text: '', activeOnly: false, blockedOnly: false};
-    $scope.detail = null;
-    $scope.settings = {servers: []};
-    $scope.audit = [];
-    $scope.auditForm = {days: 7, actor: ''};
-    $scope.enableDialog = null;
-    $scope.disableDialog = null;
+    $scope.sort = {key: 'active', reverse: false};
+    $scope.sortKeys = ['-active_now', 'display'];
+    $scope.agg = {
+        blocked: {open: false, rows: []},
+        domains: {open: false, rows: [], background: false},
+        search: {open: false, rows: [], domain: ''}
+    };
+    $scope.person = {};
+    $scope.dayData = null;
+    $scope.sessions = [];
+    $scope.chosenSession = null;
+    $scope.blockedTicks = [];
+    $scope.axis = {ticks: []};
+    $scope.domainsShown = {rows: [], other: {count: 0}};
+    $scope.domainDetail = {};
+    $scope.heat = [];
+    $scope.dateInput = {value: null};
     $scope.hours = [];
     var h;
     for (h = 0; h < 24; h++) {
         $scope.hours.push(h);
     }
-    $scope.ranges = [
-        {id: 'hour', label: gettext('This hour')},
+    $scope.groupRanges = [
         {id: 'today', label: gettext('Today so far')},
-        {id: 'lesson', label: gettext('School hours')},
-        {id: 'week', label: gettext('7 days')}
+        {id: 'hour', label: gettext('This hour')},
+        {id: 'lesson', label: gettext('School hours')}
     ];
+    $scope.dayParts = [
+        {id: 'day', label: gettext('Whole day')},
+        {id: 'lesson', label: gettext('School hours')},
+        {id: 'hour', label: gettext('This hour')}
+    ];
+
+    // ------------------------------------------------------------------ helpers
+    function now() {
+        return Math.floor(Date.now() / 1000);
+    }
+
+    var FAILURE_TEXT = {
+        unreachable: gettext('not reachable'),
+        timeout: gettext('does not answer in time (5 s)'),
+        too_old: gettext('version too old for this function (update linuxmuster-squid)'),
+        auth: gettext('token refused'),
+        allowlist: gettext('refuses this server (tls_allowed_clients)'),
+        tls: gettext('certificate does not match the stored fingerprint'),
+        fingerprint: gettext('certificate does not match the stored fingerprint'),
+        too_large: gettext('answer too large: choose a shorter range or one class')
+    };
+    var LIMIT_TEXT = {
+        range_too_long: gettext('time range too long'),
+        too_many_users: gettext('too many people at once'),
+        too_many_hits: gettext('too many hits: choose a shorter range or a longer domain name'),
+        query_too_large: gettext('query too large: choose a shorter range or fewer people')
+    };
+    $scope.failureText = function (f) {
+        if (f.kind === 'limit') {
+            return LIMIT_TEXT[f.code] || f.message;
+        }
+        return (FAILURE_TEXT[f.kind] || gettext('error')) + (f.kind === 'error' && f.message ? ': ' + f.message : '');
+    };
+    $scope.toggleFailures = function () { $scope.showFailures = !$scope.showFailures; };
+
+    function noteFailures(list) {
+        $scope.failures = list || [];
+    }
 
     function errorText(resp) {
         var data = resp && resp.data;
+        if (data && data.error === 'export_incomplete') {
+            return gettext('Export refused: a proxy server cannot deliver its part.') + ' ' +
+                (data.unreachable || []).map(function (f) { return f.connection + ': ' + $scope.failureText(f); }).join('; ');
+        }
+        if (data && data.error === 'export_too_large') {
+            return gettext('Export too large: choose a shorter range or one class.');
+        }
+        if (data && data.error === 'scope') {
+            return gettext('Not in your classes and projects.');
+        }
         if (data && data.message) {
             return data.message;
-        }
-        if (data && data.detail) {
-            return typeof data.detail === 'string' ? data.detail : angular.toJson(data.detail);
         }
         return gettext('Request failed') + ' (' + (resp && resp.status) + ')';
     }
 
-    // since/until in epoch seconds for a named range, in the browser's local time
-    function rangeOf(id, now) {
-        var d = new Date(now);
-        var end = Math.floor(now / 1000) + 60;
+    $scope.href = function (params) {
+        var parts = [];
+        var all = angular.copy(params || {});
+        if ($scope.sel.school && !all.school) {
+            all.school = $scope.sel.school;
+        }
+        angular.forEach(['school', 'group', 'user', 'day'], function (k) {
+            if (all[k]) {
+                parts.push(k + '=' + encodeURIComponent(all[k]));
+            }
+        });
+        return VIEW_URL + (parts.length ? '?' + parts.join('&') : '');
+    };
+
+    function go(params) {
+        var all = angular.copy(params || {});
+        if ($scope.sel.school && !all.school) {
+            all.school = $scope.sel.school;
+        }
+        $location.search(all);
+    }
+
+    $scope.categoryLabel = function (id) {
+        return ($scope.info.category_labels || {})[id] || id;
+    };
+
+    $scope.durationText = function (minutes) {
+        if (!minutes) {
+            return '0 min';
+        }
+        var hh = Math.floor(minutes / 60);
+        var mm = minutes % 60;
+        return (hh ? hh + ' h ' : '') + mm + ' min';
+    };
+
+    function lesson(day) {
+        var lh = $scope.info.lesson_hours || ['07:45', '16:00'];
+        return [T.at(day, lh[0], $scope.tz), T.at(day, lh[1], $scope.tz)];
+    }
+
+    function currentHour(day) {
+        var p = T.parts(now(), $scope.tz);
+        var two = (p.h < 10 ? '0' : '') + p.h;
+        var start = T.at(day, two + ':00', $scope.tz);
+        return [start, start + 3600];
+    }
+
+    // since/until of the class list's range (today in the proxies' zone)
+    function groupRange(id, t) {
+        var day = T.dayOf(t, $scope.tz);
         if (id === 'hour') {
-            d.setMinutes(0, 0, 0);
-            return [Math.floor(d.getTime() / 1000), end];
+            return [currentHour(day)[0], t + 60];
         }
         if (id === 'lesson') {
-            var s = new Date(now);
-            s.setHours(LESSON_START[0], LESSON_START[1], 0, 0);
-            var e = new Date(now);
-            e.setHours(LESSON_END[0], LESSON_END[1], 0, 0);
-            return [Math.floor(s.getTime() / 1000), Math.min(Math.floor(e.getTime() / 1000), end)];
+            var l = lesson(day);
+            return [l[0], Math.min(l[1], t + 60)];
         }
-        d.setHours(0, 0, 0, 0);
-        if (id === 'week') {
-            d.setDate(d.getDate() - 6);
-        }
-        return [Math.floor(d.getTime() / 1000), end];
+        return [T.dayStart(day, $scope.tz), t + 60];
     }
-    $scope.rangeOf = rangeOf;
+    $scope.groupRange = groupRange;
 
-    function rangeLabel() {
-        var r = rangeOf($scope.sel.range, Date.now());
-        var from = new Date(r[0] * 1000);
-        var to = new Date(Math.min(r[1] * 1000, Date.now()));
-        function two(n) { return (n < 10 ? '0' : '') + n; }
-        function fmt(x) { return two(x.getDate()) + '.' + two(x.getMonth() + 1) + '. ' + two(x.getHours()) + ':' + two(x.getMinutes()); }
-        $scope.rangeText = fmt(from) + ' – ' + fmt(to);
-    }
-
-    function selectedGroup() {
-        if (!$scope.sel.group) {
-            return null;
-        }
-        var i = $scope.sel.group.indexOf(':');
-        return {kind: $scope.sel.group.substring(0, i), name: $scope.sel.group.substring(i + 1)};
-    }
-
-    function groupMembers() {
-        var g = selectedGroup();
-        var i;
-        if (!g) {
-            return [];
-        }
-        for (i = 0; i < $scope.info.groups.length; i++) {
-            if ($scope.info.groups[i].kind === g.kind && $scope.info.groups[i].name === g.name) {
-                return $scope.info.groups[i].members || [];
+    // ------------------------------------------------------------------ sessions
+    // minutes [[t, n, x, d], ...] (t = start of the minute, seconds) -> sessions
+    function buildSessions(minutes) {
+        var out = [];
+        var cur = null;
+        angular.forEach(minutes, function (m) {
+            if (cur && m[0] - (cur.end - 60) <= SESSION_GAP + 60) {
+                cur.end = m[0] + 60;
+                cur.minutes += 1;
+                cur.requests += m[1];
+                cur.blocked += m[2];
+            } else {
+                cur = {start: m[0], end: m[0] + 60, minutes: 1, requests: m[1], blocked: m[2]};
+                out.push(cur);
             }
+        });
+        return out;
+    }
+    $scope.buildSessions = buildSessions;
+
+    function layoutDay(data) {
+        var sessions = buildSessions(data.minutes || []);
+        var start = T.dayStart($scope.sel.day, $scope.tz);
+        var first = sessions.length ? sessions[0].start : start + 7 * 3600;
+        var last = sessions.length ? sessions[sessions.length - 1].end : start + 17 * 3600;
+        var from = Math.min(start + 7 * 3600, first - (first - start) % 3600);
+        var to = Math.max(start + 17 * 3600, last + (3600 - (last - start) % 3600) % 3600);
+        var span = Math.max(to - from, 3600);
+        function pct(t) { return Math.max(0, Math.min(100, (t - from) * 100 / span)); }
+        angular.forEach(sessions, function (s) {
+            s.left = pct(s.start);
+            s.width = Math.max(0.3, pct(s.end) - pct(s.start));
+            s.title = T.format(s.start, $scope.tz, 'time') + '–' + T.format(s.end, $scope.tz, 'time') +
+                ' · ' + s.minutes + ' min' + (s.blocked ? ' · ' + s.blocked + ' ' + gettext('of them blocked') : '');
+        });
+        var ticks = [];
+        var t;
+        for (t = from; t <= to; t += 3600) {
+            ticks.push({left: pct(t), label: T.format(t, $scope.tz, 'time').substring(0, 2)});
         }
-        return [];
+        var blocked = [];
+        angular.forEach(data.minutes || [], function (m) {
+            if (m[2]) {
+                blocked.push({left: pct(m[0]), title: T.format(m[0], $scope.tz, 'time') + ' · ' + m[2] + ' ' + gettext('blocked')});
+            }
+        });
+        $scope.sessions = sessions;
+        $scope.axis = {ticks: ticks};
+        $scope.blockedTicks = blocked;
     }
 
-    function baseBody() {
-        var r = rangeOf($scope.sel.range, Date.now());
-        return {since: r[0], until: r[1], school: $scope.sel.school || null, group: selectedGroup()};
+    $scope.refreshDomains = function () {
+        var src = $scope.chosenSession && $scope.chosenSession.data ? $scope.chosenSession.data : $scope.dayData;
+        var rows = [];
+        angular.forEach((src && src.domains) || [], function (d) {
+            if ($scope.sel.background || !d.background) {
+                rows.push(d);
+            }
+        });
+        $scope.domainsShown = {rows: rows, other: (src && src.other) || {count: 0}};
+    };
+
+    // ------------------------------------------------------------------ heat map
+    function heatColor(n, max) {
+        if (!n) {
+            return '#f2f2f2';
+        }
+        var level = Math.min(1, Math.log(1 + n) / Math.log(1 + Math.max(max, 1)));
+        return 'hsl(207, 70%, ' + Math.round(90 - level * 55) + '%)';
     }
 
-    // The proxies' rows plus every member of the chosen group without activity (zeros), so a
-    // class shows all its students.
+    function buildHeat(rows, today) {
+        var byHour = {};
+        var max = 0;
+        angular.forEach(rows, function (r) {
+            byHour[r.t] = r;
+            max = Math.max(max, r.requests);
+        });
+        var out = [];
+        var d;
+        for (d = HEAT_DAYS - 1; d >= 0; d--) {
+            var day = T.addDays(today, -d);
+            var start = T.dayStart(day, $scope.tz);
+            var cells = [];
+            var hh;
+            for (hh = 0; hh < 24; hh++) {
+                var t = start + hh * 3600;
+                var r = byHour[t] || {requests: 0, blocked: 0};
+                cells.push({
+                    t: t, hour: hh, requests: r.requests, blocked: r.blocked,
+                    color: heatColor(r.requests, max),
+                    title: hh + ':00 – ' + r.requests + ' ' + gettext('requests in this hour') + (r.blocked ? ', ' + r.blocked + ' ' + gettext('of them blocked') : '')
+                });
+            }
+            out.push({day: day, label: T.format(start + 43200, $scope.tz, 'weekday').substring(0, 10), cells: cells});
+        }
+        return out;
+    }
+    $scope.buildHeat = buildHeat;
+
+    // ------------------------------------------------------------------ start page
+    $scope.tileVisible = function (g) {
+        var f = ($scope.tiles.filter || '').toLowerCase();
+        return !f || g.name.toLowerCase().indexOf(f) >= 0;
+    };
+
+    $scope.findPeople = function (q) {
+        var params = {q: q};
+        if ($scope.sel.school) {
+            params.school = $scope.sel.school;
+        }
+        return $http.get(API + '/people', {params: params}).then(function (resp) {
+            return resp.data.people || [];
+        }, function () {
+            return [];
+        });
+    };
+
+    $scope.openPerson = function (p) {
+        go({user: p.user});
+    };
+
+    $scope.changeSchool = function () {
+        go({school: $scope.sel.school});
+        loadScope();
+    };
+
+    // ------------------------------------------------------------------ class page
     function mergeRows(found, members) {
         var byUser = {};
         var out = [];
         angular.forEach(found, function (r) {
             byUser[r.user] = r;
-            out.push(r);
         });
         angular.forEach(members, function (m) {
-            if (!byUser[m.user]) {
-                out.push({user: m.user, display: m.display, requests: 0, domains: 0, blocked: 0, last: 0, active_now: false});
-            }
+            var r = byUser[m.user] || {user: m.user, requests: 0, blocked: 0, last: 0, active_now: false};
+            r.display = m.display;
+            r.role = m.role;
+            out.push(r);
         });
         return out;
     }
@@ -154,14 +347,41 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
             $scope.sort.key = key;
             $scope.sort.reverse = key !== 'display' && key !== 'user';
         }
+        $scope.sortKeys = [key];
     };
 
-    function loadUsers() {
+    function groupBody() {
+        var r = groupRange($scope.sel.range, now());
+        return {since: r[0], until: r[1], school: $scope.sel.school || null, group: $scope.group, teachers: $scope.sel.teachers};
+    }
+
+    function rangeLabel(r) {
+        $scope.rangeText = T.format(r[0], $scope.tz, 'short') + ' – ' + T.format(Math.min(r[1], now()), $scope.tz, 'time');
+    }
+
+    function loadMembers() {
+        var params = {};
+        if ($scope.sel.school) {
+            params.school = $scope.sel.school;
+        }
+        if ($scope.sel.teachers) {
+            params.teachers = '1';
+        }
+        return $http.get(API + '/group/' + encodeURIComponent($scope.group.kind) + '/' + encodeURIComponent($scope.group.name) + '/members', {params: params}).then(function (resp) {
+            $scope.members = resp.data.members || [];
+            $scope.teachersHidden = resp.data.teachers_hidden || 0;
+        });
+    }
+
+    function loadGroupRows() {
+        var body = groupBody();
+        rangeLabel([body.since, body.until]);
         $scope.busy = true;
-        return $http.post(API + '/query/users', baseBody()).then(function (resp) {
-            $scope.rows = mergeRows(resp.data.users || [], groupMembers());
-            $scope.unreachable = resp.data.unreachable || [];
+        return $http.post(API + '/query/users', body).then(function (resp) {
+            $scope.rows = mergeRows(resp.data.users || [], $scope.members);
+            $scope.anyActivity = (resp.data.users || []).length > 0;
             $scope.loadedRows = true;
+            noteFailures(resp.data.unreachable);
         }, function (resp) {
             notify.error(errorText(resp));
         }).finally(function () {
@@ -169,306 +389,392 @@ angular.module('lmn.squid').controller('LMNSquidActivityController', function ($
         });
     }
 
-    function loadDomains() {
-        $scope.busy = true;
-        return $http.post(API + '/query/domains', baseBody()).then(function (resp) {
-            $scope.domains = resp.data.domains || [];
-            $scope.unreachable = resp.data.unreachable || [];
-            $scope.loadedDomains = true;
+    $scope.loadAgg = function (kind) {
+        var a = $scope.agg[kind];
+        var body = groupBody();
+        var url = API + '/query/' + (kind === 'search' ? 'search' : kind);
+        if (kind === 'domains') {
+            body.hide_background = !a.background;
+        }
+        if (kind === 'search') {
+            body.domain = (a.domain || '').trim();
+            if (!body.domain) {
+                return;
+            }
+        }
+        a.loading = true;
+        $http.post(url, body).then(function (resp) {
+            a.rows = (kind === 'search' ? resp.data.users : resp.data.domains) || [];
+            a.loaded = true;
+            noteFailures(resp.data.unreachable);
         }, function (resp) {
             notify.error(errorText(resp));
         }).finally(function () {
-            $scope.busy = false;
+            a.loading = false;
         });
-    }
+    };
+
+    $scope.toggleAgg = function (kind) {
+        var a = $scope.agg[kind];
+        a.open = !a.open;
+        if (a.open && !a.loaded && kind !== 'search') {
+            $scope.loadAgg(kind);
+        }
+    };
 
     $scope.runSearch = function () {
-        var domain = ($scope.search.domain || '').trim();
-        if (!domain) {
-            return;
-        }
-        var body = baseBody();
-        body.domain = domain;
-        $scope.busy = true;
-        $http.post(API + '/query/search', body).then(function (resp) {
-            $scope.search.users = resp.data.users || [];
-            $scope.search.done = true;
-            $scope.unreachable = resp.data.unreachable || [];
-        }, function (resp) {
-            notify.error(errorText(resp));
-        }).finally(function () {
-            $scope.busy = false;
-        });
+        $scope.loadAgg('search');
     };
 
     $scope.searchFor = function (domain) {
-        $scope.search.domain = domain;
-        $scope.tab.index = 2;
-        $scope.tab.name = 'search';
-        $scope.runSearch();
-    };
-
-    $scope.reload = function () {
-        rangeLabel();
-        if ($scope.tab.name === 'overview') {
-            return loadUsers();
+        if (!$scope.groupKey) {
+            return;
         }
-        if ($scope.tab.name === 'domains') {
-            return loadDomains();
+        if ($scope.page !== 'group') {
+            go({group: $scope.groupKey});
         }
-        if ($scope.tab.name === 'search' && $scope.search.done) {
-            return $scope.runSearch();
-        }
-        if ($scope.tab.name === 'settings') {
-            return $scope.loadSettings();
-        }
-        if ($scope.tab.name === 'audit') {
-            return $scope.loadAudit();
-        }
-    };
-
-    $scope.selectTab = function (name) {
-        $scope.tab.name = name;
-        $scope.reload();
+        $scope.agg.search.open = true;
+        $scope.agg.search.domain = domain;
+        $scope.loadAgg('search');
     };
 
     $scope.setRange = function (id) {
         $scope.sel.range = id;
+        $scope.agg.blocked.loaded = false;
+        $scope.agg.domains.loaded = false;
         $scope.reload();
     };
 
-    $scope.changeGroup = function () {
-        $scope.rows = [];
-        $scope.reload();
+    $scope.toggleTeachers = function () {
+        loadMembers().then(loadGroupRows);
     };
+
+    // ------------------------------------------------------------------ student page
+    function dayBody(extra) {
+        var body = {user: $scope.person.user, day: $scope.sel.day, school: $scope.sel.school || null};
+        if ($scope.sel.part === 'lesson') {
+            var l = lesson($scope.sel.day);
+            body.start = l[0];
+            body.end = l[1];
+        } else if ($scope.sel.part === 'hour') {
+            var hr = $scope.hourStart || currentHour($scope.sel.day)[0];
+            body.start = hr;
+            body.end = hr + 3600;
+        }
+        return angular.extend(body, extra || {});
+    }
+
+    function showDay(data) {
+        $scope.dayData = data;
+        $scope.person.display = data.display;
+        $scope.person.classes = data.classes || [];
+        $scope.chosenSession = null;
+        layoutDay(data);
+        $scope.refreshDomains();
+    }
+
+    function loadDay() {
+        $scope.dayLoading = true;
+        return $http.post(API + '/query/day', dayBody()).then(function (resp) {
+            $scope.dayEtags = resp.data.etags;
+            showDay(resp.data);
+            noteFailures(resp.data.unreachable);
+        }, function (resp) {
+            if (resp.status === 403) {
+                $scope.person.denied = true;
+            } else {
+                notify.error(errorText(resp));
+            }
+        }).finally(function () {
+            $scope.dayLoading = false;
+        });
+    }
+
+    function loadHeat() {
+        var start = T.dayStart(T.addDays($scope.today, -(HEAT_DAYS - 1)), $scope.tz);
+        var body = {user: $scope.person.user, since: start, until: now() + 60, resolution: 'hour', school: $scope.sel.school || null};
+        if ($scope.heatEtags && $scope.heatUser === $scope.person.user) {
+            body.etags = $scope.heatEtags;
+        }
+        return $http.post(API + '/query/timeline', body).then(function (resp) {
+            if (resp.data.not_modified) {
+                return;
+            }
+            $scope.heatEtags = resp.data.etags;
+            $scope.heatUser = $scope.person.user;
+            $scope.heat = buildHeat(resp.data.rows || [], $scope.today);
+        }, function (resp) {
+            if (resp.status !== 403) {
+                notify.error(errorText(resp));
+            }
+        });
+    }
+
+    // live: only the minutes from the last one on (the domains and totals come whole)
+    function mergeLive(data) {
+        var since = data.minutes.length ? data.minutes[0][0] : null;
+        var kept = [];
+        angular.forEach($scope.dayData.minutes, function (m) {
+            if (since === null || m[0] < since) {
+                kept.push(m);
+            }
+        });
+        data.minutes = kept.concat(data.minutes);
+        showDay(data);
+    }
+    $scope.mergeLive = mergeLive;
+
+    function liveTick() {
+        if ($scope.page !== 'user' || !$scope.dayData || $scope.dayLoading) {
+            return;
+        }
+        var cursor = $scope.dayData.cursor;
+        var extra = cursor ? {since_minute: cursor} : {};
+        $http.post(API + '/query/day', dayBody(extra)).then(function (resp) {
+            if (cursor && !resp.data.not_modified) {
+                mergeLive(resp.data);
+            } else if (!resp.data.not_modified) {
+                showDay(resp.data);
+            }
+        });
+    }
+
+    $scope.openSession = function (s) {
+        if (!s) {
+            $scope.chosenSession = null;
+            $scope.refreshDomains();
+            return;
+        }
+        $scope.chosenSession = s;
+        if (s.data) {
+            $scope.refreshDomains();
+            return;
+        }
+        $http.post(API + '/query/day', dayBody({start: s.start, end: s.end})).then(function (resp) {
+            s.data = resp.data;
+            if ($scope.chosenSession === s) {
+                $scope.refreshDomains();
+            }
+        }, function (resp) {
+            notify.error(errorText(resp));
+        });
+    };
+
+    $scope.openDomain = function (d) {
+        var start = T.dayStart($scope.sel.day, $scope.tz);
+        var detail = {domain: d.domain, first: d.first, last: d.last, label: (d.category || (d.categories || [])[0]) ? $scope.categoryLabel(d.category || d.categories[0]) : '', rows: [], loading: true};
+        $scope.domainDetail = detail;
+        $http.post(API + '/query/timeline', {user: $scope.person.user, since: start, until: T.dayStart(T.addDays($scope.sel.day, 1), $scope.tz), resolution: 'minute', domain: d.domain, school: $scope.sel.school || null}).then(function (resp) {
+            detail.rows = resp.data.rows || [];
+        }, function (resp) {
+            notify.error(errorText(resp));
+        }).finally(function () {
+            detail.loading = false;
+        });
+    };
+
+    $scope.goDay = function (day) {
+        go({user: $scope.person.user, group: $scope.groupKey || null, day: day});
+    };
+    $scope.shiftDay = function (n) {
+        $scope.goDay(T.addDays($scope.sel.day, n));
+    };
+    $scope.pickDate = function () {
+        var v = $scope.dateInput.value;
+        if (v instanceof Date && !isNaN(v.getTime())) {
+            var two = function (x) { return (x < 10 ? '0' : '') + x; };
+            $scope.goDay(v.getFullYear() + '-' + two(v.getMonth() + 1) + '-' + two(v.getDate()));
+        }
+    };
+    $scope.canGoBack = function () {
+        return !$scope.oldest || $scope.sel.day > $scope.oldest;
+    };
+    $scope.backTitle = function () {
+        return $scope.canGoBack() ? '' : gettext('Older data are deleted (retention).');
+    };
+    $scope.setPart = function (id) {
+        $scope.sel.part = id;
+        $scope.hourStart = null;
+        $scope.domainDetail = {};
+        loadDay();
+    };
+    $scope.openHour = function (row, cell) {
+        $scope.hourStart = cell.t;
+        $scope.sel.part = 'hour';
+        if (row.day !== $scope.sel.day) {
+            $scope.pendingHour = cell.t;
+            $scope.goDay(row.day);
+        } else {
+            loadDay();
+        }
+    };
+
+    // ------------------------------------------------------------------ export
+    $scope.exportCsv = function () {
+        var body;
+        if ($scope.page === 'user') {
+            var r = dayBody();
+            body = {since: r.start || T.dayStart($scope.sel.day, $scope.tz), until: r.end || T.dayStart(T.addDays($scope.sel.day, 1), $scope.tz), school: $scope.sel.school || null, group: $scope.group};
+        } else {
+            body = groupBody();
+        }
+        $scope.busy = true;
+        $http.post(API + '/export', body).then(function (resp) {
+            var blob = new $window.Blob([resp.data.csv], {type: 'text/csv;charset=utf-8'});
+            var link = $window.document.createElement('a');
+            link.href = $window.URL.createObjectURL(blob);
+            link.download = 'internetnutzung.csv';
+            $window.document.body.appendChild(link);
+            link.click();
+            $window.document.body.removeChild(link);
+        }, function (resp) {
+            notify.error(errorText(resp));
+        }).finally(function () {
+            $scope.busy = false;
+        });
+    };
+
+    // ------------------------------------------------------------------ live updates
+    var live = null;
+    var liveSince = 0;
+    function stopLive() {
+        if (live) {
+            $interval.cancel(live);
+            live = null;
+        }
+    }
+    function hidden() {
+        var doc = $document[0];
+        return !!(doc && doc.hidden);
+    }
+    $scope.toggleLive = function () {
+        stopLive();
+        $scope.liveEnded = false;
+        if (!$scope.sel.live) {
+            return;
+        }
+        liveSince = now();
+        var seconds = $scope.page === 'user' ? USER_LIVE : GROUP_LIVE;
+        live = $interval(function () {
+            if (now() - liveSince > LIVE_MAX) {
+                stopLive();
+                $scope.sel.live = false;
+                $scope.liveEnded = true;
+                return;
+            }
+            if (hidden() || $scope.busy) {
+                return;  // paused while the tab is not visible
+            }
+            if ($scope.page === 'user') {
+                liveTick();
+            } else if ($scope.page === 'group') {
+                loadGroupRows();
+            }
+        }, seconds * 1000);
+    };
+    $scope.$on('$destroy', stopLive);
+
+    // ------------------------------------------------------------------ routing
+    $scope.reload = function () {
+        if ($scope.page === 'group') {
+            return loadGroupRows();
+        }
+        if ($scope.page === 'user') {
+            return loadDay();
+        }
+    };
+
+    function findGroup(key) {
+        var i = key.indexOf(':');
+        if (i < 0) {
+            return null;
+        }
+        return {kind: key.substring(0, i), name: key.substring(i + 1)};
+    }
+
+    function applyRoute() {
+        var s = $location.search();
+        var previousPage = $scope.page;
+        var previousUser = $scope.person.user;
+        stopLive();
+        $scope.sel.live = false;
+        $scope.groupKey = s.group || '';
+        $scope.group = s.group ? findGroup(s.group) : null;
+        $scope.today = T.dayOf(now(), $scope.tz);
+        $scope.yesterday = T.addDays($scope.today, -1);
+        if (s.user) {
+            $scope.page = 'user';
+            $scope.person = {user: String(s.user).toLowerCase(), display: s.user, classes: []};
+            $scope.sel.day = /^\d{4}-\d{2}-\d{2}$/.test(s.day || '') ? s.day : $scope.today;
+            $scope.dayStartT = T.dayStart($scope.sel.day, $scope.tz);
+            $scope.dateInput.value = null;
+            $scope.domainDetail = {};
+            if ($scope.pendingHour) {
+                $scope.hourStart = $scope.pendingHour;
+                $scope.pendingHour = null;
+                $scope.sel.part = 'hour';
+            } else if (previousPage !== 'user' || previousUser !== $scope.person.user) {
+                $scope.sel.part = 'day';
+                $scope.hourStart = null;
+            }
+            loadDay();
+            if (previousUser !== $scope.person.user || !$scope.heat.length) {
+                $scope.heat = buildHeat([], $scope.today);
+                loadHeat();
+            }
+        } else if ($scope.group) {
+            $scope.page = 'group';
+            $scope.rows = [];
+            $scope.loadedRows = false;
+            $scope.agg.blocked = {open: false, rows: []};
+            $scope.agg.domains = {open: false, rows: [], background: false};
+            $scope.agg.search = {open: $scope.agg.search.open, rows: [], domain: $scope.agg.search.domain};
+            loadMembers().then(loadGroupRows, function (resp) {
+                notify.error(errorText(resp));
+            });
+        } else {
+            $scope.page = 'start';
+            noteFailures([]);
+        }
+    }
+
+    function oldestDay() {
+        // the oldest stored day of the school's instances (the ◀ limit)
+        $scope.oldest = $scope.info.oldest || null;
+    }
 
     function loadScope() {
         var params = $scope.sel.school ? {school: $scope.sel.school} : {};
         return $http.get(API + '/scope', {params: params}).then(function (resp) {
             $scope.info = resp.data;
+            $scope.tz = resp.data.timezone || 'Europe/Berlin';
+            if (!$scope.sel.school && resp.data.school && !resp.data.is_global) {
+                $scope.sel.school = '';
+            }
+            oldestDay();
             $scope.loaded = true;
             $scope.loadError = '';
+            noteFailures(resp.data.unreachable);
         }, function (resp) {
             $scope.loaded = true;
             $scope.loadError = errorText(resp);
         });
     }
 
-    $scope.changeSchool = function () {
-        $scope.sel.group = '';
-        loadScope().then(function () {
-            $scope.reload();
-        });
-    };
-
-    var live = null;
-    $scope.toggleLive = function () {
-        if (live) {
-            $interval.cancel(live);
-            live = null;
-        }
-        if ($scope.sel.live) {
-            live = $interval(function () {
-                if (!$scope.busy && ($scope.tab.name === 'overview' || $scope.tab.name === 'domains')) {
-                    $scope.reload();
-                }
-            }, LIVE_SECONDS * 1000);
-        }
-    };
-    $scope.$on('$destroy', function () {
-        if (live) {
-            $interval.cancel(live);
+    $scope.$on('$routeUpdate', function () {
+        var school = $location.search().school || '';
+        if (school !== $scope.sel.school) {
+            $scope.sel.school = school;
+            loadScope().then(applyRoute);
+        } else {
+            applyRoute();
         }
     });
 
-    // ------------------------------------------------------------- one user
-    function heatColor(n, max) {
-        if (!n) {
-            return '#f2f2f2';
-        }
-        var level = Math.min(1, Math.log(1 + n) / Math.log(1 + Math.max(max, 1)));
-        var light = Math.round(90 - level * 55);
-        return 'hsl(207, 70%, ' + light + '%)';
-    }
-
-    // days x hours from the hourly rows: the last HEAT_DAYS local days
-    function buildHeat(rows, now) {
-        var byHour = {};
-        var max = 0;
-        angular.forEach(rows, function (r) {
-            byHour[r.t] = r;
-            max = Math.max(max, r.requests);
-        });
-        var days = [];
-        var start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        start.setDate(start.getDate() - (HEAT_DAYS - 1));
-        var names = [gettext('Sun'), gettext('Mon'), gettext('Tue'), gettext('Wed'), gettext('Thu'), gettext('Fri'), gettext('Sat')];
-        var d;
-        for (d = 0; d < HEAT_DAYS; d++) {
-            var day = new Date(start.getTime());
-            day.setDate(start.getDate() + d);
-            var cells = [];
-            var hh;
-            for (hh = 0; hh < 24; hh++) {
-                var at = new Date(day.getTime());
-                at.setHours(hh, 0, 0, 0);
-                var t = Math.floor(at.getTime() / 1000);
-                var row = byHour[t] || {requests: 0, blocked: 0};
-                cells.push({
-                    t: t,
-                    requests: row.requests,
-                    blocked: row.blocked,
-                    color: heatColor(row.requests, max),
-                    title: hh + ':00 – ' + row.requests + ' ' + gettext('requests in this hour') + (row.blocked ? ', ' + row.blocked + ' ' + gettext('of them blocked') : '')
-                });
-            }
-            days.push({label: names[day.getDay()] + ' ' + day.getDate() + '.' + (day.getMonth() + 1) + '.', cells: cells});
-        }
-        return days;
-    }
-    $scope.buildHeat = buildHeat;
-
-    $scope.openUser = function (r) {
-        var now = Date.now();
-        var week = rangeOf('week', now);
-        var school = $scope.sel.school || null;
-        $scope.detail = {user: r.user, display: r.display || r.user, heat: buildHeat([], now), domains: [], minutes: [], hourT: null, unreachable: []};
-        var detail = $scope.detail;
-        $http.post(API + '/query/timeline', {user: r.user, since: week[0], until: week[1], resolution: 'hour', school: school}).then(function (resp) {
-            detail.heat = buildHeat(resp.data.rows || [], now);
-            detail.unreachable = resp.data.unreachable || [];
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-        var body = baseBody();
-        body.user = r.user;
-        body.group = null;
-        $http.post(API + '/query/domains', body).then(function (resp) {
-            detail.domains = resp.data.domains || [];
-            detail.domainsLoaded = true;
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-    };
-
-    $scope.openHour = function (cell) {
-        if (!$scope.detail || !cell.requests) {
-            return;
-        }
-        var detail = $scope.detail;
-        detail.hourT = cell.t;
-        detail.minutes = [];
-        $http.post(API + '/query/timeline', {user: detail.user, since: cell.t, until: cell.t + 3600, resolution: 'minute', school: $scope.sel.school || null}).then(function (resp) {
-            detail.minutes = resp.data.rows || [];
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-    };
-
-    $scope.closeDetail = function () { $scope.detail = null; };
-
-    // ------------------------------------------------------------- export
-    $scope.exportCsv = function () {
-        $scope.busy = true;
-        $http.post(API + '/export', baseBody()).then(function (resp) {
-            var blob = new $window.Blob([resp.data.csv], {type: 'text/csv;charset=utf-8'});
-            var link = $window.document.createElement('a');
-            link.href = $window.URL.createObjectURL(blob);
-            link.download = 'internetprotokoll.csv';
-            $window.document.body.appendChild(link);
-            link.click();
-            $window.document.body.removeChild(link);
-            if ((resp.data.unreachable || []).length) {
-                notify.warning(gettext('Some proxy servers were not reachable; their data are missing.'));
-            }
-        }, function (resp) {
-            notify.error(errorText(resp));
-        }).finally(function () {
-            $scope.busy = false;
-        });
-    };
-
-    // ------------------------------------------------- global administrators
-    $scope.loadSettings = function () {
-        return $http.get(API + '/settings').then(function (resp) {
-            angular.forEach(resp.data.servers, function (srv) {
-                angular.forEach(srv.instances, function (inst) {
-                    inst.newRetention = inst.retention_days;
-                });
-            });
-            $scope.settings = resp.data;
-            $scope.unreachable = resp.data.unreachable || [];
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-    };
-
-    function putSettings(srv, inst, body) {
-        return $http.put(API + '/settings/' + encodeURIComponent(srv.connection) + '/' + encodeURIComponent(inst.name), body);
-    }
-
-    $scope.saveRetention = function (srv, inst) {
-        putSettings(srv, inst, {enabled: inst.enabled, retention_days: inst.newRetention}).then(function () {
-            notify.success(gettext('Retention saved'));
-            $scope.loadSettings();
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-    };
-
-    $scope.askEnable = function (srv, inst) {
-        $scope.enableDialog = {srv: srv, inst: inst, retention: inst.newRetention || inst.retention_days, confirmed: false, busy: false, error: ''};
-    };
-    $scope.closeEnable = function () { $scope.enableDialog = null; };
-    $scope.confirmEnable = function () {
-        var dlg = $scope.enableDialog;
-        dlg.busy = true;
-        dlg.error = '';
-        putSettings(dlg.srv, dlg.inst, {enabled: true, retention_days: dlg.retention, privacy_confirmed: dlg.confirmed === true}).then(function () {
-            $scope.enableDialog = null;
-            notify.success(gettext('Activity log switched on'));
-            $scope.loadSettings();
-        }, function (resp) {
-            dlg.busy = false;
-            dlg.error = errorText(resp);
-        });
-    };
-
-    $scope.askDisable = function (srv, inst) {
-        $scope.disableDialog = {srv: srv, inst: inst, deleteData: false, busy: false, error: ''};
-    };
-    $scope.closeDisable = function () { $scope.disableDialog = null; };
-    $scope.confirmDisable = function () {
-        var dlg = $scope.disableDialog;
-        dlg.busy = true;
-        dlg.error = '';
-        putSettings(dlg.srv, dlg.inst, {enabled: false, delete_data: dlg.deleteData === true}).then(function () {
-            $scope.disableDialog = null;
-            notify.success(gettext('Activity log switched off'));
-            $scope.loadSettings();
-        }, function (resp) {
-            dlg.busy = false;
-            dlg.error = errorText(resp);
-        });
-    };
-
-    $scope.loadAudit = function () {
-        var params = {days: $scope.auditForm.days || 7};
-        if ($scope.auditForm.actor) {
-            params.actor = $scope.auditForm.actor;
-        }
-        return $http.get(API + '/audit', {params: params}).then(function (resp) {
-            $scope.audit = resp.data.entries || [];
-            $scope.unreachable = resp.data.unreachable || [];
-        }, function (resp) {
-            notify.error(errorText(resp));
-        });
-    };
-
+    $scope.sel.school = $location.search().school || '';
     loadScope().then(function () {
         if (!$scope.loadError) {
-            $scope.reload();
+            applyRoute();
         }
     });
 });

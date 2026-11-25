@@ -1389,3 +1389,180 @@ msgstr "Anfragen in dieser Stunde"
 
 msgid "Internet use"
 msgstr "Internetnutzung"
+
+msgid "(click a session for its domains)"
+msgstr "(eine Sitzung anklicken zeigt ihre Domains)"
+
+msgid "-- choose a school --"
+msgstr "-- Schule wählen --"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Active minutes"
+msgstr "Aktive Minuten"
+
+msgid "Blocked attempts of the class"
+msgstr "Gesperrte Versuche der Klasse"
+
+msgid "Choose a school to see its classes and students."
+msgstr "Bitte eine Schule wählen, um ihre Klassen und Schülerinnen und Schüler zu sehen."
+
+msgid "Class"
+msgstr "Klasse"
+
+msgid "Classes and projects"
+msgstr "Klassen und Projekte"
+
+msgid "Click a domain: when exactly it was used."
+msgstr "Eine Domain anklicken: wann genau sie genutzt wurde."
+
+msgid "Details"
+msgstr "Details"
+
+msgid "Domains of the session"
+msgstr "Domains der Sitzung"
+
+msgid "Every 30 seconds while the page is visible, for 15 minutes"
+msgstr "Alle 30 Sekunden, solange die Seite sichtbar ist, für 15 Minuten"
+
+msgid "Every view of the data is recorded."
+msgstr "Jeder Abruf wird protokolliert."
+
+msgid "Export refused: a proxy server cannot deliver its part."
+msgstr "Export abgelehnt: ein Proxy-Server kann seinen Teil nicht liefern."
+
+msgid "Export too large: choose a shorter range or one class."
+msgstr "Export zu groß: einen kürzeren Zeitraum oder eine Klasse wählen."
+
+msgid "Filter classes"
+msgstr "Klassen filtern"
+
+msgid "Find a student (name or login)"
+msgstr "Schülerin oder Schüler suchen (Name oder Anmeldename)"
+
+msgid "Further domains:"
+msgstr "Weitere Domains:"
+
+msgid "Join classes under \"Einschreiben\"."
+msgstr "Klassen treten Sie unter „Einschreiben“ bei."
+
+msgid "Last 7 days"
+msgstr "Letzte 7 Tage"
+
+msgid "Live update ended after 15 minutes."
+msgstr "Live-Aktualisierung nach 15 Minuten beendet."
+
+msgid "Most used domains"
+msgstr "Häufigste Domains"
+
+msgid "Most visited domains of the class"
+msgstr "Häufigste Domains der Klasse"
+
+msgid "My classes and projects"
+msgstr "Meine Klassen und Projekte"
+
+msgid "No blocked attempts in this time range."
+msgstr "Keine gesperrten Versuche in diesem Zeitraum."
+
+msgid "No internet use in this class in this time range yet."
+msgstr "In diesem Zeitraum noch keine Internetnutzung in dieser Klasse."
+
+msgid "No internet use on this day."
+msgstr "An diesem Tag keine Internetnutzung."
+
+msgid "Not in your classes and projects."
+msgstr "Nicht in Ihren Klassen und Projekten."
+
+msgid "Older data are deleted (retention)."
+msgstr "Ältere Daten sind gelöscht (Aufbewahrung)."
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "Project"
+msgstr "Projekt"
+
+msgid "Reload every 60 seconds while the page is visible"
+msgstr "Alle 60 Sekunden neu laden, solange die Seite sichtbar ist"
+
+msgid "Sessions"
+msgstr "Sitzungen"
+
+msgid "Show background services (ads, tracking, telemetry)"
+msgstr "Hintergrunddienste zeigen (Werbung, Tracking, Telemetrie)"
+
+msgid "Show teachers"
+msgstr "Lehrkräfte anzeigen"
+
+msgid "Students"
+msgstr "Schüler"
+
+msgid "Teacher"
+msgstr "Lehrkraft"
+
+msgid "This person does not belong to your classes."
+msgstr "Diese Person gehört nicht zu Ihren Klassen."
+
+msgid "Who else of the class was on this domain?"
+msgstr "Wer aus der Klasse war noch auf dieser Domain?"
+
+msgid "Who was on …?"
+msgstr "Wer war auf …?"
+
+msgid "Whole day"
+msgstr "Ganzer Tag"
+
+msgid "Yesterday"
+msgstr "Gestern"
+
+msgid "You are not in any class or project with students."
+msgstr "Sie sind in keiner Klasse und keinem Projekt mit Schülerinnen und Schülern."
+
+msgid "active minutes"
+msgstr "aktive Minuten"
+
+msgid "answer too large: choose a shorter range or one class"
+msgstr "Antwort zu groß: einen kürzeren Zeitraum oder eine Klasse wählen"
+
+msgid "blocked"
+msgstr "gesperrt"
+
+msgid "certificate does not match the stored fingerprint"
+msgstr "Zertifikat passt nicht zum gespeicherten Fingerabdruck"
+
+msgid "does not answer in time (5 s)"
+msgstr "antwortet nicht rechtzeitig (5 s)"
+
+msgid "error"
+msgstr "Fehler"
+
+msgid "proxy server(s) delivered no data for this view."
+msgstr "Proxy-Server lieferte(n) keine Daten für diese Ansicht."
+
+msgid "query too large: choose a shorter range or fewer people"
+msgstr "Abfrage zu groß: einen kürzeren Zeitraum oder weniger Personen wählen"
+
+msgid "refuses this server (tls_allowed_clients)"
+msgstr "lehnt diesen Server ab (tls_allowed_clients)"
+
+msgid "requests per hour, red border: blocked attempts; click an hour to open it"
+msgstr "Anfragen je Stunde, roter Rand: gesperrte Versuche; eine Stunde anklicken öffnet sie"
+
+msgid "show the whole range"
+msgstr "ganzen Zeitraum zeigen"
+
+msgid "time range too long"
+msgstr "Zeitraum zu lang"
+
+msgid "token refused"
+msgstr "Token abgelehnt"
+
+msgid "too many hits: choose a shorter range or a longer domain name"
+msgstr "zu viele Treffer: einen kürzeren Zeitraum oder einen längeren Domainnamen wählen"
+
+msgid "too many people at once"
+msgstr "zu viele Personen auf einmal"
+
+msgid "version too old for this function (update linuxmuster-squid)"
+msgstr "Version zu alt für diese Funktion (linuxmuster-squid aktualisieren)"

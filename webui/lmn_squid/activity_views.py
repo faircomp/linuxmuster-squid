@@ -353,10 +353,19 @@ class ActivityHandler(HttpPlugin):
                 if isinstance(i, dict) and i.get("school")
             }
         )
+        oldest = sorted(
+            str(i.get("oldest"))
+            for _c, r, _ms in results
+            for i in (r or {}).get("instances") or []
+            if isinstance(i, dict)
+            and i.get("oldest")
+            and (scope.school is None or i.get("school") == scope.school)
+        )
         return {
             "user": scope.user,
             "role": scope.role,
             "school": scope.school,
+            "oldest": oldest[0] if oldest else None,
             "schools": schools if scope.is_global else [],
             "can_export": scope.can_export,
             "is_global": scope.is_global,
