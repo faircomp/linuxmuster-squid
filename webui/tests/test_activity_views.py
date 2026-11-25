@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from conftest import SAME_ORIGIN, WebUI, control_plane, free_port, needs_openssl
 
-from lmn_squid import activity_scope, activity_views
+import json
+
+from lmn_squid import activity_core, activity_scope, activity_views, bridge
 
 pytestmark = needs_openssl
 
@@ -82,12 +84,59 @@ class FakeDirectory:
         return ["7c"] if project == "p_robotik" else []
 
 
+# As in the lab: the WebUI runs administrators' workers as root and teachers' and students'
+# workers with their own UID; the bridge learns the UID from the kernel (here: from this map).
+UIDS = {
+    "dslehr01": 2001,
+    "dslehr02": 2002,
+    "dslehr03": 2003,
+    "dslehr04": 2004,
+    "s5a1": 3001,
+    "s6b1": 3002,
+    "dsstaff01": 4001,
+    "onelehr": 2101,
+}
+NAMES = {uid: name for name, uid in UIDS.items()}
+
+
+def use_bridge(webui: WebUI, fake: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Route the view through a real Bridge (identity from the UID, scope from the fake AD)."""
+    lines: list[str] = []
+    service = activity_core.ActivityService(webui.handler.store, lambda: fake, lines.append)
+    br = bridge.Bridge(service)
+    monkeypatch.setattr(bridge, "account_name", lambda uid: NAMES.get(uid))
+
+    def call(
+        identity: str,
+        method: str,
+        path: str,
+        query: dict,
+        body: dict,
+        timeout: float = 15.0,
+        socket_path: str | None = None,
+    ) -> tuple[int, Any]:
+        raw = json.dumps(
+            {
+                "v": 1,
+                "identity": identity,
+                "method": method,
+                "path": path,
+                "query": query,
+                "body": body,
+            }
+        ).encode()
+        return br.handle(UIDS.get(identity, 0), raw)
+
+    webui.activity.call = call  # type: ignore[method-assign,assignment]
+    return lines
+
+
 @pytest.fixture
-def ad(webui: WebUI) -> Iterator[FakeDirectory]:
+def ad(webui: WebUI, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDirectory]:
     fake = FakeDirectory()
     activity_scope.CACHE.clear()
-    activity_views.forget_instances()
-    webui.activity.directory_factory = lambda: fake  # type: ignore[method-assign]
+    activity_core.forget_instances()
+    fake.audit = use_bridge(webui, fake, monkeypatch)  # type: ignore[attr-defined]
     yield fake
     activity_scope.CACHE.clear()
 
@@ -579,8 +628,7 @@ def test_refusals_and_empty_scopes_are_audited(
     webui: WebUI, ad: FakeDirectory, cp: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Lab A4: refused requests and those without a proxy request were in no log."""
-    lines: list[str] = []
-    monkeypatch.setattr(activity_views, "audit_line", lines.append)
+    lines: list[str] = ad.audit  # type: ignore[attr-defined]
     now = setup_proxy(webui, cp, seed=False)
     login(webui, "dslehr02", "teacher")
     ad.users["dslehr02"]["schoolclasses"] = []
@@ -590,7 +638,7 @@ def test_refusals_and_empty_scopes_are_audited(
         webui.call("POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": "2026-11-25"})[0] == 403
     )
     assert any("dslehr02" in ln and "empty scope" in ln for ln in lines), lines
-    assert any("dslehr02" in ln and "refused" in ln and "/query/day" in ln for ln in lines), lines
+    assert any("dslehr02" in ln and "refused" in ln and "query/day" in ln for ln in lines), lines
     login(webui, "dslehr01", "teacher")
     users_of(webui, now, group={"kind": "class", "name": "5a"})
     assert any("dslehr01" in ln and "class 5a" in ln for ln in lines)
@@ -627,7 +675,7 @@ def test_a_hanging_proxy_costs_at_most_the_deadline(
             "fingerprint": cp["fingerprint"],
         }
         assert webui.call("POST", "/api/lmn/squid/connections", body)[0] == 200
-        monkeypatch.setattr(activity_views, "DEADLINE", 1.0)
+        monkeypatch.setattr(activity_core, "DEADLINE", 1.0)
         login(webui, "dslehr01", "teacher")
         started = time.monotonic()
         status, data = users_of(webui, now)
@@ -642,7 +690,9 @@ def test_a_hanging_proxy_costs_at_most_the_deadline(
     assert set(data["timing"]["proxies"]) == {"proxy1"}
 
 
-def test_scope_of_a_large_school_is_fast_and_small(webui: WebUI) -> None:
+def test_scope_of_a_large_school_is_fast_and_small(
+    webui: WebUI, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Fake AD: 1000 users, 40 classes, 20 projects; /scope without LDAP < 50 ms, < 20 KB."""
     import json as jsonlib
 
@@ -653,7 +703,7 @@ def test_scope_of_a_large_school_is_fast_and_small(webui: WebUI) -> None:
             f"s{i:04d}", "student", classes=[f"k{i % 40:02d}"], projects=[f"p{i % 20:02d}"]
         )
     activity_scope.CACHE.clear()
-    webui.activity.directory_factory = lambda: fake  # type: ignore[method-assign]
+    use_bridge(webui, fake, monkeypatch)
     login(webui, "pgmadmin", "schooladministrator")
     status, info = webui.call("GET", f"{PREFIX}/scope")  # cold: builds the scope
     assert status == 200 and len(info["groups"]) == 60

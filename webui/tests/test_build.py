@@ -26,8 +26,10 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
     files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     assert files == [
         "__init__.py",
+        "activity_core.py",
         "activity_scope.py",
         "activity_views.py",
+        "bridge.py",
         "client.py",
         "connections.py",
         "jobs.py",

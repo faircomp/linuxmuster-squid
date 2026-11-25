@@ -42,6 +42,8 @@ PY_FILES = (
     "setup_runner.py",
     "activity_scope.py",
     "activity_views.py",
+    "activity_core.py",
+    "bridge.py",
 )
 META_FILES = ("plugin.yml", "permissions.yml")
 SKIP_LOCALES = ("en",)  # English is the source language (msgid), as upstream
