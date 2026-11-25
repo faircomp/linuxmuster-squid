@@ -200,7 +200,10 @@ def main():
     status, data = request(
         gm, t, "POST", "/api/lmn/squid-activity/query/day", {"user": "s6b1", "day": day}
     )
-    check(status == 403, f"teacher: another class's student: {status}")
+    check(
+        status == 404,
+        f"teacher: another class's student (404, no Ajenti toast): {status}",
+    )
     status, data = request(
         gm,
         t,
@@ -208,7 +211,7 @@ def main():
         "/api/lmn/squid-activity/export",
         {"since": now - 3600, "until": now + 60},
     )
-    check(status == 403, f"teacher: no export: {status}")
+    check(status == 404, f"teacher: no export (404): {status}")
     # the teacher's worker cannot read the tokens (why the bridge exists)
     status, data = request(gm, t, "GET", "/api/lmn/squid/connections")
     check(status == 403, f"teacher: management refused: {status}")

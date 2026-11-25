@@ -68,7 +68,16 @@ class Probe:
                 f"HTTP {resp.status} {resp.request.method} {resp.url[len(BASE) :]}"
             )
 
-    def step(self, label, url=None, action=None, allowed=(), wait=900, expect=None):
+    def step(
+        self,
+        label,
+        url=None,
+        action=None,
+        allowed=(),
+        wait=900,
+        expect=None,
+        core_refusal=False,
+    ):
         self.errors.clear()
         self.allowed = set(allowed)
         try:
@@ -89,6 +98,12 @@ class Probe:
             self.errors.append(f"page does not answer: {str(exc)[:200]}")
         if expect and expect.lower() not in body:
             self.errors.append(f"expected text missing: {expect!r}")
+        # a 403 of aj's own permission check (a page the role may not use, opened by its URL)
+        # shows the core's "Security error" toast: upstream, not the plugin's (cold check m2)
+        if not core_refusal and (
+            "sicherheitsfehler" in body or "security error" in body
+        ):
+            self.errors.append("Ajenti's 'Security error' toast")
         if "likely a bug" in body:
             self.errors.append("Ajenti's 'Server error occured' dialog")
         if "bootstrap" in body and (
@@ -185,7 +200,7 @@ def management_admin(probe):
 
 
 def management_refused(probe):
-    probe.step("management page refused", MGMT, allowed=(403,))
+    probe.step("management page refused", MGMT, allowed=(403,), core_refusal=True)
 
 
 def activity_views(probe, teacher=False, school=""):
@@ -228,7 +243,7 @@ def activity_views(probe, teacher=False, school=""):
         probe.step(
             "internet use: student of another class refused",
             ACT + "?user=s6b1",
-            allowed=(403,),
+            allowed=(404,),
         )
     else:
         probe.step("internet use: student s6b1", ACT + f"?{q}user=s6b1")
@@ -249,7 +264,9 @@ def main():
             ),
             "dsextra01": lambda p: (
                 management_refused(p),
-                p.step("internet use page refused", ACT, allowed=(403,)),
+                p.step(
+                    "internet use page refused", ACT, allowed=(403,), core_refusal=True
+                ),
             ),
         }
         for user, plan in plans.items():

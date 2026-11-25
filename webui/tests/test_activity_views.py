@@ -27,6 +27,9 @@ from lmn_squid import activity_core, activity_scope, activity_views, bridge
 pytestmark = needs_openssl
 
 TOKEN = "cp-token-0123456789abcdef0123456789"
+# A request outside the caller's classes and projects: 404, so Ajenti adds no "Security
+# error" toast to the page's own message (cold check m1); refusals by aj's permission stay 403.
+SCOPE_REFUSED = 404
 PREFIX = "/api/lmn/squid-activity"
 
 
@@ -256,21 +259,24 @@ def test_teacher_is_refused_outside_the_scope(
         {"group": {"kind": "class", "name": "students"}},
         {"school": "one"},
     ):
-        assert users_of(webui, now, **body)[0] == 403, body
+        assert users_of(webui, now, **body)[0] == SCOPE_REFUSED, body
     for user in ("s6b1", "dslehr03", "o5a1", "pgmadmin"):
         status, _ = webui.call(
             "POST",
             f"{PREFIX}/query/timeline",
             {"user": user, "since": now - 3600, "until": now + 60},
         )
-        assert status == 403, user
+        assert status == SCOPE_REFUSED, user
         status, _ = webui.call(
             "POST",
             f"{PREFIX}/query/domains",
             {"user": user, "since": now - 3600, "until": now + 60},
         )
-        assert status == 403, user
-    assert webui.call("POST", f"{PREFIX}/export", {"since": now - 60, "until": now})[0] == 403
+        assert status == SCOPE_REFUSED, user
+    assert (
+        webui.call("POST", f"{PREFIX}/export", {"since": now - 60, "until": now})[0]
+        == SCOPE_REFUSED
+    )
     assert webui.call("GET", "/api/lmn/squid/proxy1/activity/audit")[0] == 403
     assert webui.call("GET", "/api/lmn/squid/proxy1/activity")[0] == 403
     status, _ = webui.call(
@@ -279,7 +285,7 @@ def test_teacher_is_refused_outside_the_scope(
         {"enabled": False},
     )
     assert status == 403
-    assert webui.call("GET", f"{PREFIX}/group/class/6b/members")[0] == 403
+    assert webui.call("GET", f"{PREFIX}/group/class/6b/members")[0] == SCOPE_REFUSED
     assert len(cp["recorder"].seen) == asked, "nothing reached a proxy"
 
 
@@ -319,7 +325,7 @@ def test_school_admin_sees_the_school_and_nothing_else(
     found = {u["user"] for u in data["users"]}
     assert "dslehr03" in found and "s6b1" in found and "pgmadmin" in found
     assert not found & {"o5a1", "onelehr", "global-admin"}
-    assert users_of(webui, now, school="one")[0] == 403
+    assert users_of(webui, now, school="one")[0] == SCOPE_REFUSED
     status, data = webui.call(
         "POST",
         f"{PREFIX}/export",
@@ -342,13 +348,13 @@ def test_students_and_other_roles_get_nothing(
     for user, role in (("s5a1", "student"), ("dsstaff01", "staff")):
         # also with the permission granted by hand
         login(webui, user, role, granted={activity_views.PERM_ACTIVITY})
-        assert webui.call("GET", f"{PREFIX}/scope")[0] == 403
-        assert users_of(webui, now)[0] == 403
+        assert webui.call("GET", f"{PREFIX}/scope")[0] == SCOPE_REFUSED
+        assert users_of(webui, now)[0] == SCOPE_REFUSED
         assert (
             webui.call(
                 "POST", f"{PREFIX}/query/timeline", {"user": user, "since": now - 60, "until": now}
             )[0]
-            == 403
+            == SCOPE_REFUSED
         )
         # and without it, aj's authorize refuses first
         login(webui, user, role)
@@ -362,13 +368,13 @@ def test_the_role_comes_from_the_ad_not_from_the_session(
     now = setup_proxy(webui, cp, seed=False)
     # a session that claims globaladministrator for a user the AD knows as a student
     login(webui, "s5a1", "globaladministrator")
-    assert users_of(webui, now)[0] == 403
+    assert users_of(webui, now)[0] == SCOPE_REFUSED
     # a teacher removed from a class loses it at once (cache cleared like after its ttl)
     login(webui, "dslehr01", "teacher")
     ad.users["dslehr01"]["schoolclasses"] = []
     ad.users["dslehr01"]["projects"] = []
     activity_scope.CACHE.clear()
-    assert users_of(webui, now, group={"kind": "class", "name": "5a"})[0] == 403
+    assert users_of(webui, now, group={"kind": "class", "name": "5a"})[0] == SCOPE_REFUSED
 
 
 def test_global_admin_all_schools_and_settings(
@@ -569,7 +575,10 @@ def test_student_day_merged_and_revalidated(
     assert [r["domain"] for r in rows["rows"]] == ["bad.example"]
     # out of scope
     for user in ("s6b1", "dslehr03"):
-        assert webui.call("POST", f"{PREFIX}/query/day", {"user": user, "day": day})[0] == 403
+        assert (
+            webui.call("POST", f"{PREFIX}/query/day", {"user": user, "day": day})[0]
+            == SCOPE_REFUSED
+        )
 
 
 def test_blocked_attempts_of_a_class(webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]) -> None:
@@ -635,7 +644,8 @@ def test_refusals_and_empty_scopes_are_audited(
     activity_scope.CACHE.clear()
     assert users_of(webui, now)[1]["users"] == []
     assert (
-        webui.call("POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": "2026-11-25"})[0] == 403
+        webui.call("POST", f"{PREFIX}/query/day", {"user": "s5a1", "day": "2026-11-25"})[0]
+        == SCOPE_REFUSED
     )
     assert any("dslehr02" in ln and "empty scope" in ln for ln in lines), lines
     assert any("dslehr02" in ln and "refused" in ln and "query/day" in ln for ln in lines), lines
