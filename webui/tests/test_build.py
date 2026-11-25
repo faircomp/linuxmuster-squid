@@ -211,3 +211,16 @@ def test_own_category_shows_one_counter() -> None:
     )
     assert 'ng:show="!c.own && variantOf(c).count' in text
     assert 'ng:show="c.own">{{c.own_entries || 0 | number}}' in text
+
+
+def test_long_lists_in_dialogs_scroll_on_their_own() -> None:
+    """The category list of the filter tab and the instance list of the bulk dialog have their
+    own scroll area, so SafeSearch, save and apply stay within reach."""
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    css = (PLUGIN / "resources/css/dialogs.css").read_text()
+    assert "dialog.lmn-squid-dialog .lmn-squid-scroll" in css and "max-height: 55vh" in css
+    scroll = '<div class="lmn-squid-scroll">'
+    first = html.index(scroll)
+    assert 'ng:repeat="g in detail.filter.catalog.grouped"' in html[first : first + 400]
+    second = html.index(scroll, first + 1)
+    assert 'ng:repeat="r in bulk.rows"' in html[second : second + 600]

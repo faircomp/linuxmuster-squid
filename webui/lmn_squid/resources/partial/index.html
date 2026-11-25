@@ -678,6 +678,8 @@ German ("Bundesland").
             <p class="small text-muted"><span translate>Time windows in</span> {{scheduleZone()}}. <span translate>Details of a category (description, examples, sources and licences):</span> <i class="fas fa-info-circle"></i></p>
 
             <!-- categories by group: collapsible, counters, all on/off -->
+            <!-- a panel of its own height: a long category list scrolls, SafeSearch and the buttons stay near -->
+            <div class="lmn-squid-scroll">
             <div class="panel panel-default" style="margin-bottom: 6px;" ng:repeat="g in detail.filter.catalog.grouped" ng:show="groupVisible(g)">
                 <div class="panel-heading" style="cursor: pointer; padding: 6px 10px;" ng:click="toggleGroup(g)">
                     <i class="fas" ng:class="groupOpen(g) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
@@ -724,6 +726,7 @@ German ("Bundesland").
                         </div>
                     </div>
                 </div>
+            </div>
             </div>
 
             <h5><strong translate>SafeSearch</strong></h5>
@@ -836,6 +839,7 @@ German ("Bundesland").
             <input class="form-control input-sm" style="width: 110px;" ng:model="bulk.role"/>
             <button type="button" class="btn btn-default btn-sm" ng:click="bulkSelectRole()"><i class="fas fa-check-double"></i> <span translate>Choose every instance with this role</span></button>
         </div>
+        <div class="lmn-squid-scroll">
         <table class="table table-condensed">
             <tr><th></th><th translate>Instance</th><th translate>Proxy server</th><th translate>Change</th><th translate>Result</th></tr>
             <tr ng:repeat="r in bulk.rows" ng:show="bulkRowVisible(r)">
@@ -846,6 +850,7 @@ German ("Bundesland").
                 <td><span ng:repeat="res in bulk.results" ng:show="res.conn == r.conn.name && res.name == r.inst.name" class="label label-{{res.ok ? (res.applied ? 'success' : 'warning') : 'danger'}}">{{bulkResultText(res)}}</span></td>
             </tr>
         </table>
+        </div>
     </div>
     <div class="modal-footer">
         <i class="fas fa-spinner fa-spin" ng:show="bulk.busy"></i>

@@ -153,7 +153,9 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     blocked?", statistics), tab "Exceptions", "Own lists" per proxy
     server, "apply to other instances" across proxy servers with the
     changes per instance, and an overview "Filter per school" showing the
-    active categories of every instance.
+    active categories of every instance. Its dialogs scroll inside the
+    window like the others; the category list and the instance list of
+    "apply to other instances" scroll on their own.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

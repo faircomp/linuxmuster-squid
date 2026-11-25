@@ -41,3 +41,14 @@ dialog.lmn-squid-dialog .modal-body {
     min-height: 0;
     overflow-y: auto;
 }
+
+/*
+ * A long list inside a dialog (the category groups of the filter tab, the instances of "apply to
+ * further instances"): scrolls on its own, so what follows it stays within reach without
+ * scrolling past the whole list. Short lists keep their natural height.
+ */
+dialog.lmn-squid-dialog .lmn-squid-scroll {
+    max-height: 55vh;
+    overflow-y: auto;
+    margin-bottom: 8px;
+}
