@@ -358,6 +358,10 @@ rows = db.execute("SELECT us.name, ho.name, sum(n), sum(x), max(c) FROM act JOIN
 print("  collected:", rows)
 assert ("teacher1", "origin.example.internal") in {(r[0], r[1]) for r in rows}, rows
 assert any(r[4] == "porn" and r[3] > 0 for r in rows), rows
+# one HTTPS attempt is one request: squid logs the refused CONNECT and the error page inside TLS
+# (NONE_NONE/403) for it, the collector pairs them (squid 6.14)
+by = {(r[0], r[1]): r[2:] for r in rows}
+assert by[("teacher1", "secure.example.internal")] == (1, 1, "porn"), by
 assert not list((base / "activity").glob("act-*")), "spool not emptied"
 PYEOF
 then
