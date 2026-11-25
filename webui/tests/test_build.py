@@ -218,7 +218,12 @@ def test_long_lists_in_dialogs_scroll_on_their_own() -> None:
     own scroll area, so SafeSearch, save and apply stay within reach."""
     html = (PLUGIN / "resources/partial/index.html").read_text()
     css = (PLUGIN / "resources/css/dialogs.css").read_text()
-    assert "dialog.lmn-squid-dialog .lmn-squid-scroll" in css and "max-height: 55vh" in css
+    assert "dialog.lmn-squid-dialog .lmn-squid-scroll {" in css
+    # sized by the window, never a fixed height that can exceed the visible dialog body
+    assert "max-height: max(140px, calc(100vh - 400px))" in css
+    assert "max-height: max(140px, calc(100vh - 330px))" in css
+    assert 'class="lmn-squid-scroll-log"' in html
+    assert not re.search(r'style="[^"]*max-height: *[3-9][0-9]{2}px', html), "fixed tall area"
     scroll = '<div class="lmn-squid-scroll">'
     first = html.index(scroll)
     assert 'ng:repeat="g in detail.filter.catalog.grouped"' in html[first : first + 400]

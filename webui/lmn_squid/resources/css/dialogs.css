@@ -44,11 +44,20 @@ dialog.lmn-squid-dialog .modal-body {
 
 /*
  * A long list inside a dialog (the category groups of the filter tab, the instances of "apply to
- * further instances"): scrolls on its own, so what follows it stays within reach without
- * scrolling past the whole list. Short lists keep their natural height.
+ * further instances") and the container log scroll on their own, so what follows them stays
+ * within reach. Their height follows the window, not a fixed number of pixels: the window minus
+ * the dialog's margins, header, footer and the controls around the area. A fixed height larger
+ * than the visible dialog body (lab, 125 % zoom: 422 px in a body of about 330 px) made two
+ * scroll areas inside each other. Floors keep a usable area in a very small window; short lists
+ * keep their natural height.
  */
 dialog.lmn-squid-dialog .lmn-squid-scroll {
-    max-height: 55vh;
+    max-height: max(140px, calc(100vh - 400px));
     overflow-y: auto;
     margin-bottom: 8px;
+}
+
+dialog.lmn-squid-dialog .lmn-squid-scroll-log {
+    max-height: max(140px, calc(100vh - 330px));
+    overflow: auto;
 }

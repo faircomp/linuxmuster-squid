@@ -154,8 +154,10 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     server, "apply to other instances" across proxy servers with the
     changes per instance, and an overview "Filter per school" showing the
     active categories of every instance. Its dialogs scroll inside the
-    window like the others; the category list and the instance list of
-    "apply to other instances" scroll on their own.
+    window like the others; the category list, the instance list of
+    "apply to other instances" and the container log scroll on their own,
+    sized to the window so they fit into the dialog (no scroll area inside
+    a scrolling one at 125 % zoom).
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
