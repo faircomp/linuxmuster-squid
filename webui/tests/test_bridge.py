@@ -293,3 +293,18 @@ def test_the_worker_never_passes_a_500_on(webui: Any) -> None:
     webui.as_role("teacher", granted={activity_views.PERM_ACTIVITY}, user="dslehr01")
     status, data = webui.call("GET", "/api/lmn/squid-activity/scope")
     assert status == 502 and data["error"] == "bridge"
+
+
+def test_a_proxy_answer_too_large_is_export_too_large(
+    br: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lab round 4: the proxies' size limit read 'a proxy cannot deliver its part'."""
+    br.store.add({"name": "big", "url": "https://127.0.0.1:1", "token": "t" * 32})
+
+    def request(self: ControlPlaneClient, method: str, path: str, *a: Any, **k: Any) -> Any:
+        raise ControlPlaneError("too_large", "answer too large")
+
+    monkeypatch.setattr(ControlPlaneClient, "request", request)
+    body = {"since": int(time.time()) - 3600, "until": int(time.time())}
+    status, data = ask(br, 0, identity="pgmadmin", path="export", method="POST", body=body)
+    assert (status, data["error"]) == (409, "export_too_large")

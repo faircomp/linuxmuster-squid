@@ -702,6 +702,10 @@ class ActivityService:
             text=True,
             deadline=LONG[1],
         )
+        if failed and all(f.get("kind") == "too_large" for f in failed):
+            # the proxies' own size limit: the same answer as the merged CSV being too large
+            self._log(scope, "export", label, "refused: too large")
+            raise ServiceError(409, {"error": "export_too_large", "message": "", "unreachable": []})
         if failed:
             self._log(scope, "export", label, "refused: a proxy failed")
             raise ServiceError(
