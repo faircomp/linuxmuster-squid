@@ -501,7 +501,7 @@ class Query:
 
         def lines() -> Iterator[str]:
             buf = io.StringIO()
-            out = csv.writer(buf)
+            out = csv.writer(buf, lineterminator="\n")
             out.writerow(["time", "user", "domain", "requests", "bytes", "blocked", "category"])
             yield buf.getvalue()
             written = 0
