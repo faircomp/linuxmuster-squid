@@ -21,6 +21,7 @@ import argparse
 import datetime
 import errno
 import fcntl
+import json
 import logging
 import os
 import shutil
@@ -205,6 +206,9 @@ def delete_data(data_root: str, spool_root: str, name: str) -> int:
     files = day_files(data_dir(data_root, name))
     for _day, path in files:
         remove_day_file(path)
+    # what the collector gave up on is activity data too
+    shutil.rmtree(data_dir(data_root, name) / QUARANTINE_DIR, ignore_errors=True)
+    _unlink(data_dir(data_root, name) / ATTEMPTS_FILE)
     spool = spool_dir(spool_root, name)
     try:
         for entry in os.scandir(spool):
@@ -244,6 +248,7 @@ def usage(data_root: str, spool_root: str, name: str) -> dict[str, object]:
         "newest": files[-1][0].isoformat() if files else None,
         "spool_files": waiting,
         "spool_bytes": waiting_bytes,
+        "quarantined": len(quarantined(data_root, name)),
     }
 
 
@@ -328,6 +333,18 @@ Agg = dict[datetime.date, dict[Key, list]]
 
 # A side line belongs to the CONNECT line of the same user and domain within this many seconds.
 SIDE_WINDOW = 2
+
+# Streaming (cold check 2026-11-25, M1): a spool file is read in chunks of this many lines; each
+# chunk goes into the day files in its own transaction (ledger name "<file>#<chunk>"), so memory
+# does not grow with the file and a run cut short continues where it stopped.
+CHUNK_LINES = 20_000
+# squid writes lines in completion order; a side line and its CONNECT line may be this many
+# seconds out of order and still be paired across chunks.
+PAIR_SLACK = 30
+# A spool file whose collection failed (or killed the run) this many times goes to quarantine.
+MAX_ATTEMPTS = 3
+QUARANTINE_DIR = "quarantine"
+ATTEMPTS_FILE = ".attempts.json"
 
 
 def aggregate(
@@ -452,15 +469,27 @@ def _ids(db: sqlite3.Connection, table: str, names: Iterable[str]) -> dict[str, 
     return ids
 
 
-def store_day(db: sqlite3.Connection, source: str, rows: dict[Key, list]) -> bool:
-    """Add one spool file's rows of one day in one transaction; ``False`` if it was already in."""
+def store_day(
+    db: sqlite3.Connection,
+    source: str,
+    rows: dict[Key, list],
+    adjust: dict[Key, list] | None = None,
+    legacy: str | None = None,
+) -> bool:
+    """Add one spool file's (or one chunk's) rows of one day in one transaction; ``False`` if it
+    was already in. ``adjust``: rows stored by an earlier chunk that a side line of this chunk
+    marks blocked (``[blocked to add, category]``). ``legacy``: the file's ledger name of a
+    collector before the chunks (a file it stored whole is not stored again)."""
+    adjust = adjust or {}
     db.execute("BEGIN IMMEDIATE")
     try:
-        if db.execute("SELECT 1 FROM ingested WHERE f = ?", (source,)).fetchone():
+        names = (source,) if legacy is None else (source, legacy)
+        marks = ",".join("?" * len(names))
+        if db.execute(f"SELECT 1 FROM ingested WHERE f IN ({marks})", names).fetchone():
             db.execute("ROLLBACK")
             return False
-        users = _ids(db, "users", (k[0] for k in rows))
-        hosts = _ids(db, "hosts", (k[2] for k in rows))
+        users = _ids(db, "users", [k[0] for k in rows] + [k[0] for k in adjust])
+        hosts = _ids(db, "hosts", [k[2] for k in rows] + [k[2] for k in adjust])
         act = []
         hourly: dict[tuple[int, int], list[int]] = {}
         daily: dict[tuple[int, int], list] = {}
@@ -509,6 +538,17 @@ def store_day(db: sqlite3.Connection, source: str, rows: dict[Key, list]) -> boo
             "first = min(first, excluded.first), last = max(last, excluded.last)",
             [(u, h, *v) for (u, h), v in sorted(daily.items())],
         )
+        for (user, minute, host), (blocked, c) in sorted(adjust.items()):
+            u, h = users[user], hosts[host]
+            db.execute(
+                "UPDATE act SET x = x + ?, c = coalesce(?, c) WHERE u = ? AND m = ? AND h = ?",
+                (blocked, c, u, minute, h),
+            )
+            db.execute("UPDATE uh SET x = x + ? WHERE u = ? AND hr = ?", (blocked, u, minute // 60))
+            db.execute(
+                "UPDATE uhd SET x = x + ?, c = coalesce(?, c) WHERE u = ? AND h = ?",
+                (blocked, c, u, h),
+            )
         db.execute("INSERT INTO ingested(f, at) VALUES (?, ?)", (source, int(time.time())))
         db.execute("COMMIT")
     except BaseException:
@@ -559,6 +599,204 @@ def _source_name(path: Path) -> str:
     return name
 
 
+class _FileCollector:
+    """One spool file, streamed: what :func:`aggregate` computes for the whole file, in chunks of
+    :data:`CHUNK_LINES` lines with memory bound by the chunk and the pairing window, each chunk
+    stored per day in one transaction (ledger ``<file>#<chunk>``)."""
+
+    def __init__(
+        self,
+        target: Path,
+        source: str,
+        days: DayMapper,
+        counters: Counters,
+        keep_from: datetime.date | None,
+        now: float,
+    ) -> None:
+        self.target = target
+        self.source = source
+        self.days = days
+        self.counters = counters
+        self.keep_from = keep_from
+        self.now = now
+        self.chunk = 0
+        self.lines_in_chunk = 0
+        self.rows: Agg = {}
+        self.adjust: dict[datetime.date, dict[Key, list]] = {}
+        # (user, host) -> CONNECT/plain lines of the last seconds: [ts, blocked, day, key, chunk]
+        self.recent: dict[tuple[str, str], list[list]] = {}
+        self.pending: list[Parsed] = []  # side lines waiting for a CONNECT that may follow
+        self.max_ts = 0
+
+    def _add(
+        self, ts: int, user: str, host: str, size: int, blocked: int, cat: str | None
+    ) -> tuple:
+        minute = ts // 60
+        day = self.days.day(minute)
+        key = (user, minute, host)
+        bucket = self.rows.setdefault(day, {})
+        row = bucket.get(key)
+        if row is None:
+            row = bucket[key] = [0, 0, 0, None]
+        row[0] += 1
+        row[1] += size
+        row[2] += blocked
+        if cat is not None:
+            row[3] = cat
+        self.counters.used += 1
+        return day, key
+
+    def _mark_blocked(self, partner: list, cat: str | None) -> None:
+        partner[1] = 1
+        day, key = partner[2], partner[3]
+        row = self.rows.get(day, {}).get(key) if partner[4] == self.chunk else None
+        if row is not None:
+            row[2] += 1
+            if cat is not None:
+                row[3] = cat
+            return
+        # the row went into the day file with an earlier chunk: correct it with this chunk
+        adj = self.adjust.setdefault(day, {}).setdefault(key, [0, None])
+        adj[0] += 1
+        if cat is not None:
+            adj[1] = cat
+
+    def _resolve(self, side: Parsed) -> None:
+        ts, user, host, size, blocked, cat, _side = side
+        partner = next(
+            (p for p in self.recent.get((user, host), ()) if abs(p[0] - ts) <= SIDE_WINDOW), None
+        )
+        if partner is not None:
+            self.counters.side += 1
+            if blocked and not partner[1]:
+                self._mark_blocked(partner, cat)
+            return
+        if not blocked:
+            self.counters.side += 1
+            return
+        self._add(ts, user, host, size, blocked, cat)
+
+    def _settle(self, final: bool = False) -> None:
+        """Resolve the side lines no later CONNECT can pair any more; forget old partners."""
+        horizon = self.max_ts - SIDE_WINDOW - PAIR_SLACK
+        waiting: list[Parsed] = []
+        for side in self.pending:
+            if final or side[0] < horizon:
+                self._resolve(side)
+            else:
+                waiting.append(side)
+        self.pending = waiting
+        if final:
+            return
+        oldest_needed = horizon - SIDE_WINDOW - PAIR_SLACK
+        for k in list(self.recent):
+            kept = [p for p in self.recent[k] if p[0] >= oldest_needed]
+            if kept:
+                self.recent[k] = kept
+            else:
+                del self.recent[k]
+
+    def line(self, raw: bytes) -> None:
+        c = self.counters
+        c.lines += 1
+        self.lines_in_chunk += 1
+        try:
+            parsed = parse_line(raw)
+        except (ValueError, UnicodeDecodeError):
+            c.broken += 1
+            parsed = None
+        else:
+            if parsed is None:
+                c.anonymous += 1
+        if parsed is not None:
+            ts = parsed[0]
+            if ts > self.now + FUTURE_SLACK_SECONDS or ts <= 0:
+                c.broken += 1
+            elif self.keep_from is not None and self.days.day(ts // 60) < self.keep_from:
+                c.dropped_old += 1
+            else:
+                self.max_ts = max(self.max_ts, ts)
+                if parsed[6]:
+                    self.pending.append(parsed)
+                else:
+                    ts, user, host, size, blocked, cat, _side = parsed
+                    day, key = self._add(ts, user, host, size, blocked, cat)
+                    self.recent.setdefault((user, host), []).append(
+                        [ts, blocked, day, key, self.chunk]
+                    )
+        if self.lines_in_chunk >= CHUNK_LINES:
+            self._settle()
+            self.flush()
+
+    def flush(self) -> None:
+        name = f"{self.source}#{self.chunk}"
+        for day in sorted(set(self.rows) | set(self.adjust)):
+            rows = self.rows.get(day, {})
+            db = connect_day(self.target / day_name(day), create=True)
+            try:
+                if store_day(db, name, rows, self.adjust.get(day), legacy=self.source):
+                    self.counters.rows += len(rows)
+                    self.counters.days.add(day.isoformat())
+            finally:
+                db.close()
+        self.rows = {}
+        self.adjust = {}
+        self.chunk += 1
+        self.lines_in_chunk = 0
+
+    def run(self, fh: Iterable[bytes]) -> None:
+        for raw in fh:
+            if not raw.endswith(b"\n"):
+                if raw.strip():
+                    self.counters.broken += 1  # a write cut short
+                continue
+            if raw.strip():
+                self.line(raw)
+        self._settle(final=True)
+        if self.rows or self.adjust or self.chunk == 0:
+            self.flush()
+
+
+def _read_attempts(directory: Path) -> dict[str, int]:
+    try:
+        data = json.loads((directory / ATTEMPTS_FILE).read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+    return {str(k): int(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _write_attempts(directory: Path, attempts: dict[str, int]) -> None:
+    path = directory / ATTEMPTS_FILE
+    if not attempts:
+        _unlink(path)
+        return
+    tmp = directory / (ATTEMPTS_FILE + ".tmp")
+    tmp.write_text(json.dumps(attempts, sort_keys=True))
+    os.replace(tmp, path)
+
+
+def quarantined(data_root: str, name: str) -> list[str]:
+    """Spool files of ``name`` the collector gave up on (oldest first)."""
+    try:
+        return sorted(e.name for e in os.scandir(data_dir(data_root, name) / QUARANTINE_DIR))
+    except FileNotFoundError:
+        return []
+
+
+def _quarantine(path: Path, target: Path, inst: str, attempts: int) -> None:
+    directory = target / QUARANTINE_DIR
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.move(str(path), str(directory / path.name))
+    logger.error(
+        "activity: %s: spool file %s failed %d times, moved to %s (not counted; delete it or "
+        "move it back into the spool to try again)",
+        inst,
+        path.name,
+        attempts,
+        directory,
+    )
+
+
 def collect_instance(
     inst: Instance,
     data_root: str,
@@ -567,29 +805,61 @@ def collect_instance(
     now: float | None = None,
     counters: Counters | None = None,
 ) -> Counters:
-    """Collect the spool of ``inst`` into its day files and apply its retention."""
+    """Collect the spool of ``inst`` into its day files and apply its retention.
+
+    Every file on its own: a file that fails is counted (before it is read, so a run killed by
+    it counts too), the others go on; after :data:`MAX_ATTEMPTS` the file goes to quarantine."""
     counters = counters or Counters()
     now = time.time() if now is None else now
     days = DayMapper(zone)
     keep_from = oldest_kept(today_in(zone, now), inst.activity_retention_days)
     target = data_dir(data_root, inst.name)
-    for path in spool_files(spool_dir(spool_root, inst.name), now):
-        try:
-            data = path.read_bytes()
-        except FileNotFoundError:
-            continue
-        counters.files += 1
-        grouped = aggregate(complete_lines(data, counters), days, counters, keep_from, now)
+    files = spool_files(spool_dir(spool_root, inst.name), now)
+    if files:
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    attempts = _read_attempts(target)
+    for path in files:
         source = _source_name(path)
-        for day, rows in sorted(grouped.items()):
-            db = connect_day(target / day_name(day), create=True)
+        tried = attempts.get(source, 0)
+        if tried >= MAX_ATTEMPTS:
             try:
-                if store_day(db, source, rows):
-                    counters.rows += len(rows)
-                    counters.days.add(day.isoformat())
-            finally:
-                db.close()
+                _quarantine(path, target, inst.name, tried)
+            except OSError as exc:
+                logger.error("activity: %s: quarantine of %s failed: %s", inst.name, path.name, exc)
+            attempts.pop(source, None)
+            _write_attempts(target, attempts)
+            continue
+        attempts[source] = tried + 1
+        _write_attempts(target, attempts)
+        try:
+            with open(path, "rb") as fh:
+                counters.files += 1
+                _FileCollector(target, source, days, counters, keep_from, now).run(fh)
+        except FileNotFoundError:
+            attempts.pop(source, None)
+            _write_attempts(target, attempts)
+            continue
+        except Exception as exc:  # noqa: BLE001 - one file must not stop the others
+            logger.error(
+                "activity: %s: collecting %s failed (attempt %d of %d): %s: %s",
+                inst.name,
+                path.name,
+                tried + 1,
+                MAX_ATTEMPTS,
+                type(exc).__name__,
+                exc,
+            )
+            continue
         _unlink(path)
+        attempts.pop(source, None)
+        _write_attempts(target, attempts)
+    # files that left the spool (collected by an older run, deleted by hand) need no counter
+    waiting = {_source_name(p) for p in spool_files(spool_dir(spool_root, inst.name), now)}
+    stale = [k for k in attempts if k not in waiting]
+    if stale:
+        for k in stale:
+            attempts.pop(k)
+        _write_attempts(target, attempts)
     apply_retention(data_root, inst.name, inst.activity_retention_days, zone, now)
     return counters
 
@@ -617,8 +887,10 @@ def collect_all(
             )
             if not inst.activity_log_enabled and has_spool:
                 remove_spool_if_empty(paths.spool_root, inst.name)
-        except (OSError, sqlite3.Error) as exc:
-            logger.error("activity: collecting %s failed: %s", inst.name, exc)
+        except Exception as exc:  # noqa: BLE001 - one instance must not stop the others
+            logger.error(
+                "activity: collecting %s failed: %s: %s", inst.name, type(exc).__name__, exc
+            )
     return results
 
 
