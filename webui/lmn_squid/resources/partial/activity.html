@@ -1,0 +1,309 @@
+<!--
+SPDX-FileCopyrightText: Kevin Stenzel
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Activity log view "Internetprotokoll" (ADR-023). Markup as in index.html (lmn73 plugins); the
+page scrolls with the WebUI, only long lists scroll in their own box. Dialogs: class
+lmn-squid-dialog with modal-header, modal-body and modal-footer as direct children. What a
+person sees is decided by the server (activity_views.py); the page only shows it.
+-->
+<br/>
+<progress-spinner ng:show="!loaded"></progress-spinner>
+<div class="alert alert-danger" ng:show="loadError">{{loadError}}</div>
+
+<div ng:show="loaded && !loadError">
+    <form class="form-inline clearfix" style="margin-bottom: 10px;">
+        <div class="form-group" ng:show="info.is_global">
+            <label translate>School</label>
+            <select class="form-control" style="width: 160px;" ng:model="sel.school" ng:change="changeSchool()">
+                <option value="" translate>all schools</option>
+                <option ng:repeat="s in info.schools" value="{{s}}">{{s}}</option>
+            </select>
+        </div>
+        <div class="form-group" ng:show="info.groups.length">
+            <label translate>Class or project</label>
+            <select class="form-control" style="width: 200px;" ng:model="sel.group" ng:change="changeGroup()">
+                <option value="" ng:show="info.role != 'teacher'" translate>all users</option>
+                <option value="" ng:show="info.role == 'teacher'" translate>all my students</option>
+                <option ng:repeat="g in info.groups" value="{{g.kind}}:{{g.name}}">{{g.kind == 'project' ? '&#9670; ' : ''}}{{g.name}} ({{g.count}})</option>
+            </select>
+        </div>
+        <div class="btn-group">
+            <button type="button" class="btn btn-default" ng:repeat="r in ranges" ng:class="{active: sel.range == r.id}" ng:click="setRange(r.id)">{{r.label}}</button>
+        </div>
+        <div class="pull-right">
+            <label class="checkbox-inline" title="{{'Reload every 30 seconds' | translate}}">
+                <input type="checkbox" ng:model="sel.live" ng:change="toggleLive()"> <span translate>Live update</span>
+            </label>
+            <button type="button" class="btn btn-default" title="{{'Reload page data' | translate}}" ng:click="reload()"><i class="fas fa-sync" ng:class="{'fa-spin': busy}"></i></button>
+            <button type="button" class="btn btn-default" ng:show="info.can_export" ng:click="exportCsv()"><i class="fas fa-file-csv"></i> <span translate>Export CSV</span></button>
+        </div>
+    </form>
+    <p class="text-muted" style="margin-top: -5px;">{{rangeText}} <span ng:show="info.role == 'teacher'">&middot; <span translate>Only students of your classes and projects are shown.</span></span></p>
+
+    <div class="alert alert-warning" ng:repeat="u in unreachable">
+        <i class="fas fa-exclamation-triangle"></i> <span translate>Proxy server not reachable, its data are missing:</span> {{u.connection}} &ndash; {{u.message}}
+    </div>
+    <div class="alert alert-info" ng:show="info.role == 'teacher' && !info.groups.length" translate>You are not a member of any class or project with students, so there is nothing to show.</div>
+
+    <uib-tabset active="tab.index">
+        <uib-tab index="0" heading="{{'Users overview' | translate}}" select="selectTab('overview')">
+            <br/>
+            <div class="form-inline" style="margin-bottom: 8px;">
+                <input type="text" class="form-control" style="width: 220px;" ng:model="tableFilter.text" placeholder="{{'Filter by name' | translate}}">
+                <label class="checkbox-inline"><input type="checkbox" ng:model="tableFilter.activeOnly"> <span translate>only with activity</span></label>
+                <label class="checkbox-inline"><input type="checkbox" ng:model="tableFilter.blockedOnly"> <span translate>only with blocked attempts</span></label>
+            </div>
+            <table class="table table-condensed table-hover">
+                <thead>
+                    <tr>
+                        <th style="width: 30px;"></th>
+                        <th><a ng:click="sortBy('display')" translate>Name</a></th>
+                        <th><a ng:click="sortBy('user')" translate>Login name</a></th>
+                        <th class="text-right"><a ng:click="sortBy('requests')" translate>Number of requests</a></th>
+                        <th class="text-right"><a ng:click="sortBy('domains')" translate>Distinct domains</a></th>
+                        <th class="text-right"><a ng:click="sortBy('blocked')" translate>Blocked attempts</a></th>
+                        <th class="text-right"><a ng:click="sortBy('last')" translate>Last seen</a></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr ng:repeat="r in rows | filter:rowVisible | orderBy:sort.key:sort.reverse" ng:click="openUser(r)" style="cursor: pointer;">
+                        <td><i class="fas fa-circle" ng:style="{color: r.active_now ? '#2e9e44' : '#cccccc'}" title="{{r.active_now ? ('active in the last 5 minutes' | translate) : ''}}"></i></td>
+                        <td>{{r.display}}</td>
+                        <td class="text-muted">{{r.user}}</td>
+                        <td class="text-right">{{r.requests | number}}</td>
+                        <td class="text-right">{{r.domains == null ? '–' : (r.domains | number)}}</td>
+                        <td class="text-right"><span class="label label-danger" ng:show="r.blocked">{{r.blocked | number}}</span><span ng:show="!r.blocked">0</span></td>
+                        <td class="text-right">{{r.last ? (r.last * 1000 | date:'dd.MM. HH:mm') : '–'}}</td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="text-muted" ng:show="loadedRows && !rows.length" translate>No activity in this time range.</p>
+        </uib-tab>
+
+        <uib-tab index="1" heading="{{'Top domains' | translate}}" select="selectTab('domains')">
+            <br/>
+            <table class="table table-condensed">
+                <thead>
+                    <tr>
+                        <th translate>Domain name</th>
+                        <th translate>Category</th>
+                        <th class="text-right" translate>Number of requests</th>
+                        <th class="text-right" translate>Distinct users</th>
+                        <th class="text-right" translate>Blocked attempts</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr ng:repeat="d in domains">
+                        <td><a ng:click="searchFor(d.domain)" title="{{'Who was on this domain?' | translate}}">{{d.domain}}</a></td>
+                        <td><span class="label label-default" ng:show="d.category">{{d.category}}</span></td>
+                        <td class="text-right">{{d.requests | number}}</td>
+                        <td class="text-right">{{d.users | number}}</td>
+                        <td class="text-right"><span class="label label-danger" ng:show="d.blocked">{{d.blocked | number}}</span></td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="text-muted" ng:show="loadedDomains && !domains.length" translate>No activity in this time range.</p>
+        </uib-tab>
+
+        <uib-tab index="2" heading="{{'Domain search' | translate}}" select="selectTab('search')">
+            <br/>
+            <form class="form-inline" ng:submit="runSearch()" style="margin-bottom: 8px;">
+                <input type="text" class="form-control" style="width: 300px;" ng:model="search.domain" placeholder="{{'e.g. example.org (subdomains included)' | translate}}">
+                <button type="submit" class="btn btn-lmn"><i class="fas fa-search"></i> <span translate>Search domain</span></button>
+            </form>
+            <table class="table table-condensed table-hover" ng:show="search.done">
+                <thead>
+                    <tr>
+                        <th translate>Name</th>
+                        <th translate>Login name</th>
+                        <th class="text-right" translate>Number of requests</th>
+                        <th class="text-right" translate>Blocked attempts</th>
+                        <th translate>First visit</th>
+                        <th translate>Last visit</th>
+                        <th translate>Distinct domains</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr ng:repeat="u in search.users" ng:click="openUser(u)" style="cursor: pointer;">
+                        <td>{{u.display}}</td>
+                        <td class="text-muted">{{u.user}}</td>
+                        <td class="text-right">{{u.requests | number}}</td>
+                        <td class="text-right"><span class="label label-danger" ng:show="u.blocked">{{u.blocked | number}}</span></td>
+                        <td>{{u.first * 1000 | date:'dd.MM. HH:mm'}}</td>
+                        <td>{{u.last * 1000 | date:'dd.MM. HH:mm'}}</td>
+                        <td class="text-muted">{{u.domains.join(', ')}}</td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="text-muted" ng:show="search.done && !search.users.length" translate>Nobody in your scope was on this domain in this time range.</p>
+        </uib-tab>
+
+        <uib-tab index="3" heading="{{'Activity log settings' | translate}}" ng:if="info.is_global" select="selectTab('settings')">
+            <br/>
+            <p class="text-muted" translate>The activity log is off for every instance until it is switched on here. Switching it on or off restarts the instance (a few seconds). The retention applies at once.</p>
+            <div ng:repeat="srv in settings.servers">
+                <h4>{{srv.display_name}} <small>{{srv.timezone}}</small></h4>
+                <table class="table table-condensed">
+                    <thead>
+                        <tr>
+                            <th translate>Instance</th>
+                            <th translate>Activity log</th>
+                            <th translate>Retention (days)</th>
+                            <th translate>Stored data</th>
+                            <th translate>Confirmed by</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr ng:repeat="inst in srv.instances">
+                            <td>{{inst.name}}</td>
+                            <td><span class="label" ng:class="inst.enabled ? 'label-success' : 'label-default'">{{inst.enabled ? ('on' | translate) : ('off' | translate)}}</span></td>
+                            <td><input type="number" min="1" max="365" class="form-control input-sm" style="width: 80px;" ng:model="inst.newRetention"></td>
+                            <td>{{inst.usage.days}} <span translate>days of data</span>, {{inst.usage.bytes / 1048576 | number:1}} MB</td>
+                            <td class="text-muted">{{inst.ack_by}} {{inst.ack_at}}</td>
+                            <td class="text-right">
+                                <button type="button" class="btn btn-default btn-sm" ng:show="inst.newRetention != inst.retention_days" ng:click="saveRetention(srv, inst)" translate>Save retention</button>
+                                <button type="button" class="btn btn-lmn btn-sm" ng:show="!inst.enabled" ng:click="askEnable(srv, inst)" translate>Switch on</button>
+                                <button type="button" class="btn btn-danger btn-sm" ng:show="inst.enabled" ng:click="askDisable(srv, inst)" translate>Switch off</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </uib-tab>
+
+        <uib-tab index="4" heading="{{'Audit log' | translate}}" ng:if="info.is_global" select="selectTab('audit')">
+            <br/>
+            <form class="form-inline" style="margin-bottom: 8px;" ng:submit="loadAudit()">
+                <label translate>Last days</label>
+                <input type="number" min="1" max="3650" class="form-control" style="width: 90px;" ng:model="auditForm.days">
+                <input type="text" class="form-control" style="width: 180px;" ng:model="auditForm.actor" placeholder="{{'only this person' | translate}}">
+                <button type="submit" class="btn btn-default"><i class="fas fa-sync"></i> <span translate>Show entries</span></button>
+            </form>
+            <table class="table table-condensed">
+                <thead>
+                    <tr>
+                        <th translate>Time of access</th>
+                        <th translate>Read by</th>
+                        <th translate>Role</th>
+                        <th translate>Query type</th>
+                        <th translate>Whose data</th>
+                        <th translate>Queried time range</th>
+                        <th translate>Proxy server</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr ng:repeat="e in audit">
+                        <td>{{e.ts * 1000 | date:'dd.MM.yyyy HH:mm:ss'}}</td>
+                        <td>{{e.actor}}</td>
+                        <td class="text-muted">{{e.role}}</td>
+                        <td>{{e.action}} <span class="text-muted">{{e.domain || e.user || e.instance}}</span></td>
+                        <td>{{e.scope}} <span class="text-muted" ng:show="e.users_count != null">({{e.users_count}})</span></td>
+                        <td class="text-muted"><span ng:show="e.since">{{e.since * 1000 | date:'dd.MM. HH:mm'}} – {{e.until * 1000 | date:'dd.MM. HH:mm'}}</span></td>
+                        <td class="text-muted">{{e.connection}}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </uib-tab>
+    </uib-tabset>
+</div>
+
+<!-- one user: heat map days x hours, top domains, minutes of a chosen hour -->
+<dialog ng:show="detail" dialog-class="modal-lg" class="lmn-squid-dialog">
+    <div class="modal-header">
+        <h4>{{detail.display}} <small>{{detail.user}}</small></h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-warning" ng:repeat="u in detail.unreachable">{{u.connection}} &ndash; {{u.message}}</div>
+        <p><strong translate>Last 7 days, requests per hour</strong> <span class="text-muted" translate>(red border: blocked attempts; click an hour for its domains)</span></p>
+        <div style="overflow-x: auto;">
+            <table class="table-condensed" style="border-collapse: separate; border-spacing: 2px; font-size: 11px;">
+                <tr>
+                    <td></td>
+                    <td ng:repeat="h in hours" class="text-center text-muted" style="width: 22px;">{{h}}</td>
+                </tr>
+                <tr ng:repeat="day in detail.heat">
+                    <td class="text-muted" style="padding-right: 6px; white-space: nowrap;">{{day.label}}</td>
+                    <td ng:repeat="c in day.cells" ng:click="openHour(c)" title="{{c.title}}" ng:style="{'background-color': c.color, 'border': c.blocked ? '2px solid #c9302c' : '2px solid transparent', 'outline': c.t == detail.hourT ? '2px solid #333' : 'none', 'cursor': c.requests ? 'pointer' : 'default'}" style="width: 22px; height: 18px;"></td>
+                </tr>
+            </table>
+        </div>
+        <div class="row" style="margin-top: 10px;">
+            <div class="col-md-6">
+                <p><strong translate>Top domains in the chosen time range</strong></p>
+                <div class="lmn-squid-scroll">
+                    <table class="table table-condensed">
+                        <tr ng:repeat="d in detail.domains">
+                            <td>{{d.domain}} <span class="label label-default" ng:show="d.category">{{d.category}}</span></td>
+                            <td class="text-right">{{d.requests | number}}</td>
+                            <td class="text-right"><span class="label label-danger" ng:show="d.blocked">{{d.blocked}}</span></td>
+                        </tr>
+                    </table>
+                    <p class="text-muted" ng:show="detail.domainsLoaded && !detail.domains.length" translate>No activity in this time range.</p>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <p><strong translate>Minutes of the chosen hour</strong> <span class="text-muted" ng:show="detail.hourT">{{detail.hourT * 1000 | date:'dd.MM. HH:00'}}</span></p>
+                <p class="text-muted" ng:show="!detail.hourT" translate>Click an hour in the heat map.</p>
+                <div class="lmn-squid-scroll">
+                    <table class="table table-condensed">
+                        <tr ng:repeat="m in detail.minutes">
+                            <td class="text-muted" style="white-space: nowrap;">{{m.t * 1000 | date:'HH:mm'}}</td>
+                            <td>{{m.domain}} <span class="label label-default" ng:show="m.category">{{m.category}}</span></td>
+                            <td class="text-right">{{m.requests}}</td>
+                            <td class="text-right"><span class="label label-danger" ng:show="m.blocked">{{m.blocked}}</span></td>
+                        </tr>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDetail()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- switching the log on: the privacy notice must be confirmed -->
+<dialog ng:show="enableDialog" class="lmn-squid-dialog">
+    <div class="modal-header">
+        <h4><span translate>Switch the activity log on</span>: {{enableDialog.inst.name}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-warning">
+            <p translate>The activity log stores per user, domain and minute which web sites were visited (no full addresses). These are personal data.</p>
+            <p translate>Before switching it on: clarify the legal basis (school law, terms of use, consent or a service agreement), inform the people concerned (students, parents, staff), and for employees involve the staff council. Keep the retention as short as the purpose allows. Every access to the data is recorded in the audit log.</p>
+            <p translate>This notice is no legal advice.</p>
+        </div>
+        <div class="form-group">
+            <label translate>Retention (days)</label>
+            <input type="number" min="1" max="365" class="form-control" style="width: 100px;" ng:model="enableDialog.retention">
+        </div>
+        <div class="checkbox">
+            <label><input type="checkbox" ng:model="enableDialog.confirmed"> <span translate>I confirm that the points above are settled for this instance.</span></label>
+        </div>
+        <div class="alert alert-danger" ng:show="enableDialog.error">{{enableDialog.error}}</div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-lmn" ng:disabled="!enableDialog.confirmed || enableDialog.busy" ng:click="confirmEnable()"><i class="fas fa-spinner fa-spin" ng:show="enableDialog.busy"></i> <span translate>Switch on</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeEnable()" translate>Cancel</button>
+    </div>
+</dialog>
+
+<!-- switching the log off: optionally delete the data at once -->
+<dialog ng:show="disableDialog" class="lmn-squid-dialog">
+    <div class="modal-header">
+        <h4><span translate>Switch the activity log off</span>: {{disableDialog.inst.name}}</h4>
+    </div>
+    <div class="modal-body">
+        <p translate>No new data is recorded. The stored data expire with the retention, or are deleted now.</p>
+        <div class="checkbox">
+            <label><input type="checkbox" ng:model="disableDialog.deleteData"> <span translate>Delete the stored data now</span></label>
+        </div>
+        <div class="alert alert-danger" ng:show="disableDialog.error">{{disableDialog.error}}</div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-danger" ng:disabled="disableDialog.busy" ng:click="confirmDisable()"><i class="fas fa-spinner fa-spin" ng:show="disableDialog.busy"></i> <span translate>Switch off</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDisable()" translate>Cancel</button>
+    </div>
+</dialog>

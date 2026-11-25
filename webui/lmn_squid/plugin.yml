@@ -17,4 +17,6 @@ resources:
     - 'resources/js/controllers/index.controller.es'
     - 'resources/partial/index.html'
     - 'resources/css/dialogs.css'
+    - 'resources/js/controllers/activity.controller.es'
+    - 'resources/partial/activity.html'
     - 'ng:lmn.squid'

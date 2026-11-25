@@ -1,30 +1,38 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Global administrators only: permissions.yml, the sidebar, and the server-side check."""
+"""The management for global administrators only: permissions.yml, the sidebar, and the
+server-side check. The activity log view (lm:squid:activity) for teachers and administrators:
+test_activity_views.py."""
 
 from __future__ import annotations
 
 import yaml
 from conftest import WEBUI, WebUI
 
-from lmn_squid import main, views
+from lmn_squid import activity_views, main, views
 
-PERMS = {p["id"] for p in main.Permissions().provide()}
+ALL_PERMS = {p["id"] for p in main.Permissions().provide()}
+PERMS = {views.PERM_LIST, views.PERM_CHANGE}
+ACTIVITY = {activity_views.PERM_ACTIVITY, "sidebar:view:" + main.ACTIVITY_URL}
+ACTIVITY_ROLES = ("globaladministrator", "schooladministrator", "teacher")
 
 
 def test_permissions_yml_grants_only_the_global_administrator() -> None:
     data = yaml.safe_load((WEBUI / "lmn_squid" / "permissions.yml").read_text())
     assert set(data) == set(WebUI.ROLES)
-    expected_ids = PERMS | {"sidebar:view:" + main.URL}
+    expected_ids = ALL_PERMS | {"sidebar:view:" + main.URL, "sidebar:view:" + main.ACTIVITY_URL}
     for role, entries in data.items():
         parsed = dict(e.split(": ") for e in entries)  # merge-permissions.py format
         assert set(parsed) == expected_ids, role
+        management = {k: v for k, v in parsed.items() if k not in ACTIVITY}
         want = "true" if role == "globaladministrator" else "false"
-        assert set(parsed.values()) == {want}, role
+        assert set(management.values()) == {want}, role
+        activity = {parsed[k] for k in ACTIVITY}
+        assert activity == {"true" if role in ACTIVITY_ROLES else "false"}, role
 
 
 def test_permission_provider_defaults_deny() -> None:
-    assert PERMS == {views.PERM_LIST, views.PERM_CHANGE}
+    assert ALL_PERMS == PERMS | {activity_views.PERM_ACTIVITY}
     assert all(p["default"] is False for p in main.Permissions().provide())
 
 

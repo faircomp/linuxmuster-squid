@@ -148,7 +148,7 @@ def _install_stubs() -> types.SimpleNamespace:
 AJ = _install_stubs()
 sys.path.insert(0, str(WEBUI))
 
-from lmn_squid import views  # noqa: E402
+from lmn_squid import activity_views, views  # noqa: E402
 from lmn_squid.connections import ConnectionStore  # noqa: E402
 
 
@@ -199,6 +199,9 @@ class WebUI:
         self.context = types.SimpleNamespace(identity=None, profile={})
         self.handler = views.Handler(self.context)
         self.handler.store = ConnectionStore(str(store_path))
+        # the activity log view (ADR-023): its own HttpPlugin, same connections
+        self.activity = activity_views.ActivityHandler(self.context)
+        self.activity.store = self.handler.store
         self.as_role("globaladministrator")
 
     def as_role(self, role: str, granted: set[str] | None = None, user: str = "admin1") -> None:
@@ -227,8 +230,9 @@ class WebUI:
         env: dict | None = None,
     ) -> tuple[int, Any]:
         ctx = HttpContext(method, path, body, query, env)
+        handler = self.activity if path.startswith(activity_views.PREFIX + "/") else self.handler
         try:
-            out = self.handler.handle(ctx)
+            out = handler.handle(ctx)
         except AJ.SecurityError:  # aj.routing: respond_forbidden
             return 403, "Forbidden"
         if out is None:
@@ -321,6 +325,8 @@ def control_plane(tmp_path: Path, token: str) -> Iterator[dict[str, Any]]:
         catalog_custom=str(tmp_path / "catalog-custom.yml"),
         protected_file=str(tmp_path / "protected.domains"),
         filter_timezone="Europe/Berlin",
+        activity_dir=str(tmp_path / "activity"),
+        activity_spool_dir=str(tmp_path / "spool"),
     )
     store = Store(settings.instances_dir)
     docker = cp.FakeDockerService(
@@ -356,6 +362,8 @@ def control_plane(tmp_path: Path, token: str) -> Iterator[dict[str, Any]]:
             "fingerprint": fingerprint(crt),
             "recorder": app,
             "docker": docker,
+            "settings": settings,
+            "store": store,
         }
     finally:
         server.should_exit = True

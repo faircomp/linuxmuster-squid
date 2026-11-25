@@ -179,10 +179,12 @@ class ControlPlaneClient:
         timeouts: tuple[float, float] = SHORT,
         auth: bool = True,
         raw: bytes | None = None,
+        text: bool = False,
     ) -> Any:
         """Send one request; return the decoded JSON body (``None`` for an empty one).
 
         ``raw`` is sent as ``application/octet-stream`` (a keytab for ``PUT /v1/secrets``).
+        ``text``: a successful answer is returned as text (the activity log's CSV export).
         """
         if query:
             path = f"{path}?{urlencode({k: v for k, v in query.items() if v is not None})}"
@@ -212,6 +214,8 @@ class ControlPlaneClient:
         if len(raw) > MAX_BODY:
             raise ControlPlaneError("http", f"{self.conn.url}: answer too large", resp.status)
         data: Any = None
+        if text and resp.status < 400:
+            return raw.decode("utf-8", "replace")
         if raw:
             try:
                 data = json.loads(raw)

@@ -19,7 +19,7 @@ warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
 # Provided by linuxmuster-webui7 (and its venv: paramiko) at run time; tests stub them.
-module = ["aj", "aj.*", "jadi", "paramiko"]
+module = ["aj", "aj.*", "jadi", "paramiko", "linuxmusterTools", "linuxmusterTools.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

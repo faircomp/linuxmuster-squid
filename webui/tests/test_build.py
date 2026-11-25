@@ -26,6 +26,8 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
     files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     assert files == [
         "__init__.py",
+        "activity_scope.py",
+        "activity_views.py",
         "client.py",
         "connections.py",
         "jobs.py",
@@ -41,9 +43,11 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "resources/build/all.vendor.css",
         "resources/build/all.vendor.js",
         "resources/css/dialogs.css",
+        "resources/js/controllers/activity.controller.es",
         "resources/js/controllers/index.controller.es",
         "resources/js/module.es",
         "resources/js/routing.es",
+        "resources/partial/activity.html",
         "resources/partial/index.html",
         "runtime.py",
         "setup_runner.py",
@@ -83,7 +87,7 @@ def test_po_parser() -> None:
 
 
 def msgids() -> set[str]:
-    html = (PLUGIN / "resources/partial/index.html").read_text()
+    html = "".join(p.read_text() for p in sorted((PLUGIN / "resources/partial").glob("*.html")))
     ids = {
         " ".join(m.group(2).split())
         for m in re.finditer(r"<(\w+)[^>]*\stranslate(?:\s[^>]*)?>(.*?)</\1>", html, re.S)
@@ -125,7 +129,7 @@ def test_controller_logic_in_node(tmp_path: Path) -> None:
 def test_no_assignment_in_template_event_handlers() -> None:
     """`ng:click="detail = null"` inside a <dialog> sets a property of the dialog's own scope,
     and the dialog never closed (webui7 7.3.44). Handlers call controller functions instead."""
-    html = (PLUGIN / "resources/partial/index.html").read_text()
+    html = "".join(p.read_text() for p in sorted((PLUGIN / "resources/partial").glob("*.html")))
     handlers = re.findall(r'ng[:-](?:click|submit|change|dblclick)="([^"]*)"', html)
     assert handlers
     bad = [h for h in handlers if re.search(r"(?<![=!<>])=(?!=)", h)]
@@ -163,8 +167,8 @@ def _dialogs(html: str) -> list[tuple[dict[str, str], list[str]]]:
 def test_every_dialog_scrolls_inside_the_window(tmp_path: Path) -> None:
     """A dialog longer than the window could not be scrolled (Ajenti's <dialog> renders a
     Bootstrap .modal with overflow hidden). Every dialog uses the plugin's scrollable layout:
-    class lmn-squid-dialog and exactly header, body, footer as children."""
-    html = (PLUGIN / "resources/partial/index.html").read_text()
+    class lmn-squid-dialog and exactly header, body, footer as children (every page)."""
+    html = "".join(p.read_text() for p in sorted((PLUGIN / "resources/partial").glob("*.html")))
     dialogs = _dialogs(html)
     assert len(dialogs) == html.count("<dialog") >= 8
     for attrs, children in dialogs:
@@ -229,3 +233,17 @@ def test_long_lists_in_dialogs_scroll_on_their_own() -> None:
     assert 'ng:repeat="g in detail.filter.catalog.grouped"' in html[first : first + 400]
     second = html.index(scroll, first + 1)
     assert 'ng:repeat="r in bulk.rows"' in html[second : second + 600]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node missing (controller checks)")
+def test_activity_controller_logic_in_node(tmp_path: Path) -> None:
+    """The activity view (ADR-023): ranges, class members, heat map: tests/js/activity_check.js."""
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    check = WEBUI / "tests" / "js" / "activity_check.js"
+    out = subprocess.run(
+        ["node", str(check), str(dest / "resources/build/all.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr + out.stdout

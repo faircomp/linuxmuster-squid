@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Kevin Stenzel
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sidebar entry and permissions of the plugin (global administrators only, permissions.yml)."""
+"""Sidebar entries and permissions of the plugin (permissions.yml): the management for global
+administrators, the activity log view "Internetprotokoll" for teachers and administrators."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from aj.plugins.core.api.sidebar import SidebarItemProvider
 from jadi import component
 
 URL = "/view/lmn/squid"
+ACTIVITY_URL = "/view/lmn/squid-activity"
 
 
 @component(SidebarItemProvider)
@@ -26,7 +28,14 @@ class ItemProvider(SidebarItemProvider):
                 "icon": "fas fa-shield-alt",
                 "url": URL,
                 "children": [],
-            }
+            },
+            {
+                "attach": "category:software",
+                "name": "Internetprotokoll",
+                "icon": "fas fa-history",
+                "url": ACTIVITY_URL,
+                "children": [],
+            },
         ]
 
 
@@ -42,6 +51,12 @@ class Permissions(PermissionProvider):
             {
                 "id": "lm:squid:change",
                 "name": "linuxmuster-squid: change connections, instances and lists",
+                "default": False,
+            },
+            {
+                "id": "lm:squid:activity",
+                "name": "linuxmuster-squid: activity log (what each role sees is decided by the "
+                "server: teachers their classes' students, school administrators their school)",
                 "default": False,
             },
         ]
