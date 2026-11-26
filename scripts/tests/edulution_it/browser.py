@@ -234,8 +234,24 @@ class Run:
         self.ctx.close()
 
 
+def source_offer(r):
+    """The AGPL section 13 offer (cold check ui-kit m1): a visible link to the public source and
+    one to the licence texts, which must answer."""
+    src, lic = r.t("link-source"), r.t("link-licenses")
+    src.wait_for(state="visible", timeout=10000)
+    lic.wait_for(state="visible", timeout=10000)
+    if src.get_attribute("href") != "https://github.com/faircomp/linuxmuster-squid":
+        raise AssertionError(f"source link {src.get_attribute('href')}")
+    res = r.page.request.get(
+        r.page.url.split("/plugin/lmn-squid/")[0] + lic.get_attribute("href")
+    )
+    if res.status != 200 or "@edulution-io/ui-kit 2.3.117" not in res.text():
+        raise AssertionError(f"licence file: HTTP {res.status}")
+
+
 def global_admin(r):
     r.step("manage page", lambda: r.goto("/manage/", "section-servers"))
+    r.step("source and licence links", lambda: source_offer(r))
     r.step(
         "by school view",
         lambda: (
@@ -368,6 +384,7 @@ def global_admin(r):
 
 def activity(r, class_tile):
     r.step("activity page", lambda: r.goto("/activity/", "page-start"))
+    r.step("source and licence links", lambda: source_offer(r))
     r.step("class page", lambda: r.click(f"tile-{class_tile}", "page-group"))
     for agg in ("blocked", "domains", "search"):
         r.step(f"class panel {agg}", lambda agg=agg: r.click(f"agg-toggle-{agg}"))

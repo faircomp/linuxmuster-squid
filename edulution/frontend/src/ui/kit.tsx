@@ -5,6 +5,7 @@
 // patterns: header with icon/title/description, glass section cards, its table, tabs, dialog
 // layout (title, scrolling body, footer buttons, never taller than the window), buttons,
 // inputs, checkboxes, drop-down menus. `test` is the data-test attribute of the browser test.
+import { BASE } from '../lib/api';
 import React, { useCallback } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
@@ -760,6 +761,38 @@ export function PageHeader({
   );
 }
 
+// The offer of the corresponding source (AGPL-3.0 section 13 for the bundled ui-kit, GPL-3.0
+// for the rest; cold check ui-kit m1): on every page, small, as edulution's own footer line.
+export const SOURCE_URL = 'https://github.com/faircomp/linuxmuster-squid';
+
+export function PageFooter() {
+  return (
+    <footer
+      data-test="page-footer"
+      className="mt-6 flex flex-wrap gap-x-4 gap-y-1 border-t border-muted-light/40 pt-3 text-xs text-muted-foreground"
+    >
+      <span>linuxmuster-squid · Oberfläche mit @edulution-io/ui-kit (AGPL-3.0) · GPL-3.0-or-later</span>
+      <a data-test="link-source" className="text-link hover:underline" href={SOURCE_URL} target="_blank" rel="noopener noreferrer">
+        Quellcode
+      </a>
+      <a
+        data-test="link-licenses"
+        className="text-link hover:underline"
+        href={BASE + '/static/THIRD-PARTY-LICENSES.txt'}
+        target="_blank"
+        rel="noopener"
+      >
+        Lizenzen der enthaltenen Bibliotheken
+      </a>
+    </footer>
+  );
+}
+
 export function Page({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-3 pb-10 md:px-6">{children}</div>;
+  return (
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-3 pb-10 md:px-6">
+      {children}
+      <PageFooter />
+    </div>
+  );
 }
