@@ -200,7 +200,24 @@ for tok in ("tok-dstest01", "tok-dsextra01"):
     check(f"{tok}: activity 403", status == 403, (status, data))
 status, data = call(EDU, "GET", ACT + "/scope", token="tok-dslehr01")
 groups = sorted(g["name"] for g in data.get("groups", [])) if status == 200 else data
-check("teacher's scope: 5a and p_robotik", groups == ["5a", "p_robotik"], groups)
+check(
+    "teacher's scope: class 5a only, not their project p_robotik",
+    groups == ["5a"],
+    groups,
+)
+status, data = call(
+    EDU, "GET", ACT + "/group/project/p_robotik/members", token="tok-dslehr01"
+)
+check(
+    "teacher: own project is 404 scope",
+    status == 404 and data.get("error") == "scope",
+    (status, data),
+)
+status, data = call(EDU, "GET", ACT + "/scope", token="tok-pgmadmin")
+pgm = sorted(g["name"] for g in data.get("groups", [])) if status == 200 else data
+check(
+    "school admin keeps the projects", isinstance(pgm, list) and "p_robotik" in pgm, pgm
+)
 status, data = call(EDU, "GET", ACT + "/group/class/6b/members", token="tok-dslehr01")
 check("teacher: other class is 404", status == 404, (status, data))
 import time
@@ -216,7 +233,7 @@ status, data = call(
 users = sorted(r["user"] for r in data.get("users", [])) if status == 200 else data
 check(
     "teacher sees only own students' activity",
-    users == ["dstest01", "s5a2", "s7c1"],
+    users == ["dstest01", "s5a2"],
     users,
 )
 status, data = call(EDU, "GET", API + "/lab/activity/audit", token="tok-global-admin")

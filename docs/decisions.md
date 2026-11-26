@@ -1000,7 +1000,9 @@ the WebUI (m1). **Scope source: LDAPS to the AD, not `/edu-api/lmn-api`.** The s
 `activity_scope.scope_for` unchanged, fed by `LdapsDirectory`, which reads the attributes
 linuxmusterTools reads (person by `sAMAccountName`; users below `OU=<school>,OU=SCHOOLS`;
 classes and projects from `memberOf` by linuxmusterTools' `extract_schoolclasses`/
-`extract_projects` rules; a project's `sophomorixMemberGroups`/`sophomorixAdminGroups`).
+`extract_projects` rules; a project's `sophomorixMemberGroups`/`sophomorixAdminGroups`). Teachers see
+no projects (ADR-023 addendum 7); the rule lives in the shared `scope_for`, so edulution has it
+too (tested on both sides).
 Why not lmn-api with the user's token: it works only while edulution holds the person's
 linuxmuster password (409 `LmnApiCredentialMissing` otherwise), `school-classes` lists the whole
 school, there is no endpoint for "all users of a school with their classes" for a school

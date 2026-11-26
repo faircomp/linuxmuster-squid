@@ -207,7 +207,7 @@ session group), CSRF (text/plain 415, foreign Origin/Referer 403, none 403, also
 activity queries), the settings password write-only and the file 0600, a confirmed DC host key
 per action, the management routes end to end against the control plane (connections,
 instances, lists, filter, bulk, lifecycle, logs, activity switch with the checked identity as
-`ack_by`), the activity scope for every role (teacher: own classes and projects only, another
+`ack_by`), the activity scope for every role (teacher: own classes only, never a project, also their own: 404 scope; another
 class 404; school admin: the school; students 403), every answer searched for the proxy token;
 LDAPS: a certificate that does not match the pin gets neither bind DN nor password, the right
 one gets the bind; the DC agent with stubbed samba-tool (foreign account refused, root only);
@@ -234,7 +234,7 @@ OpenLDAP stand-in of the AD over LDAPS and a real control plane with activity da
 `api_checks.py`: no published port; 401 without a session, a forged `X-Auth-User` overwritten by
 Traefik, the route only under `/plugin/lmn-squid/`; past Traefik (another container) the header
 alone is 401; CSRF; the settings over the API with the pinned LDAPS certificate; the connection;
-roles and scope with LDAP (teacher: class 5a and project p_robotik, another class 404, only own
+roles and scope with LDAP (teacher: class 5a, not their project p_robotik (404 scope), another class 404, only own
 students' activity; students 403); the proxy's audit names the checked identity. `browser.py`:
 headless Chromium (1366×768) through Traefik over every page, tab and dialog for global admin,
 school admin, teacher, a teacher without classes and a student (dialogs must fit the window);
