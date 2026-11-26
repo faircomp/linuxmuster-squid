@@ -31,6 +31,7 @@ PY_FILES = (
     "__init__.py",
     "main.py",
     "views.py",
+    "manage_core.py",
     "client.py",
     "connections.py",
     "sitefacts.py",
