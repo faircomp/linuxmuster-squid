@@ -745,8 +745,10 @@ hidden and end after 15 minutes.
 **Who sees what in the WebUI** (decided on the school server from the AD on every request, never
 in the browser): global administrators everything (one school at a time); school administrators
 every user of their school (teachers of a class only with "Lehrkräfte anzeigen"); teachers only
-users with the role student of their own school who are in a class or project the teacher is a
-member or admin of (also through a project's member groups), never other teachers; students and
+users with the role student of their own school who are in a class the teacher is a member or
+admin of; no projects, also not when the teacher is in one (a project's page answers like any
+group outside the scope, a student reached only through a project is outside it); never other
+teachers; students and
 every other role nothing. Export only for school and global administrators; it is refused as a
 whole when a proxy cannot deliver its part. Only the proxies whose instances belong to the school
 are asked, all at once with a deadline of 5 s; one that does not answer in time, refuses or

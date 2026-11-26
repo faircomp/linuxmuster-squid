@@ -58,8 +58,8 @@ the same AD/Kerberos infrastructure the school already operates.
   linuxmuster.net 7.3 WebUI for global administrators; it manages one or more proxy hosts over
   their opt-in TLS listener with a pinned certificate.
   A second page *Internetnutzung* (under Klassenzimmer) shows the optional activity log (ADR-023, off by default per
-  instance, domain and minute, no URLs): teachers see the students of their own classes and
-  projects, school administrators their school, global administrators everything; every access
+  instance, domain and minute, no URLs): teachers see the students of their own classes (no
+  projects), school administrators their school, global administrators everything; every access
   is audited.
 
 | Package | Install on | What |

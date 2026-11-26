@@ -927,6 +927,15 @@ reads the scope and a class. Red against 7045c2a with the lab's EROFS, green at 
 - **m5:** the action column of "Filter per school" stays in view (sticky) when the table
   scrolls sideways.
 
+**Addendum 7 (2026-11-26, Kevin: scope "own classes" = a + b):** a teacher sees only the
+classes they are a member or admin of, **no projects** any more, also when they are in one: no
+project tile, a project's members answer like any group outside the scope (404 `scope` in the
+WebUI), and a student reached only through a project is outside the scope (day, timeline,
+search, users). School and global administrators keep their view, projects included. Every
+access stays audited as before; no further allowlist (decision a). Why: a project is often
+school-wide or voluntary and joined by any teacher; its members are not "the teacher's
+students" the way a class is. Supersedes the project rule of the scope paragraph above.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

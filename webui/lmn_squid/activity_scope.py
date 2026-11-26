@@ -5,10 +5,11 @@
 - ``globaladministrator`` (and the WebUI's ``root``): everyone; optionally one school.
 - ``schooladministrator``: every user of their own school (``sophomorixSchoolname``).
 - ``teacher``: only **students** (``sophomorixRole`` student) of their own school who are in a
-  class or project the teacher is a member or admin of (sophomorix writes members and admins
-  of a class or project into the group's ``member``, so both are in the teacher's
-  ``memberOf``; groups that are members of a project count with their students). Never other
-  teachers, also when they are in the same class.
+  **class** the teacher is a member or admin of (sophomorix writes members and admins of a
+  class into the group's ``member``, so both are in the teacher's ``memberOf``). No projects,
+  also when the teacher is in one (Kevin 2026-11-26, scope "own classes" = a + b): a project
+  is neither in the overview nor reachable, and a student reached only through a project is
+  outside the scope. Never other teachers, also when they are in the same class.
 - every other role: nothing (403).
 
 The role, school and groups are read from the AD on every request (cached for a few seconds),
@@ -246,9 +247,8 @@ def scope_for(identity: str | None, directory: Directory, school: str | None = N
 
     users = _school_users(directory, target)
     if role == "teacher":
-        mine = [("class", c) for c in _names(person.get("schoolclasses"))] + [
-            ("project", p) for p in _names(person.get("projects"))
-        ]
+        # own classes only, no projects (Kevin 2026-11-26)
+        mine = [("class", c) for c in _names(person.get("schoolclasses"))]
     else:
         classes = sorted({c for u in users for c in _names(u.get("schoolclasses"))})
         projects = sorted({p for u in users for p in _names(u.get("projects"))})

@@ -181,7 +181,7 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     blocked minutes, the domains with their minutes and category, a 7-day
     heat map and date navigation; live updates pause while the tab is
     hidden. CSV export for administrators. Teachers see only students of
-    their own classes and projects, school administrators their school
+    their own classes (no projects), school administrators their school
     (teachers of a class on request); the server decides this from the AD
     on every request, and logs every request of the page to the system log
     (journalctl -t lmn-squid-activity). Log out and in again after the

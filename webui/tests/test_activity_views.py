@@ -3,7 +3,8 @@
 """The activity log view (ADR-023) against a real control plane and a fake AD shaped like
 linuxmusterTools' LMNLdapReader answers (/users/<name>, /rawusers, /projects/<cn>).
 
-Scope: a teacher sees only students of their own classes and projects (also through a project's
+Scope: a teacher sees only students of their own classes (no projects, Kevin 2026-11-26); school
+and global administrators also projects (also through a project's
 member group), never teachers of the same class, never another school; a school administrator
 their school; students and other roles nothing, also with the permission granted by hand; the
 role is read from the AD, not from the session. The proxy gets exactly the allowed users list
@@ -216,24 +217,35 @@ def proxy_bodies(cp: dict[str, Any], path: str) -> list[str]:
 # ------------------------------------------------------------------------- scope
 
 
-def test_teacher_sees_only_students_of_own_classes_and_projects(
+def test_teacher_sees_only_students_of_own_classes(
     webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
 ) -> None:
+    """Kevin 2026-11-26 (scope "own classes" = a + b): a teacher sees the classes they are a
+    member or admin of, no projects, also when they are in one (dslehr01 is in p_robotik)."""
     now = setup_proxy(webui, cp)
     login(webui, "dslehr01", "teacher")
     status, info = webui.call("GET", f"{PREFIX}/scope")
     assert status == 200 and info["role"] == "teacher" and info["school"] == "default-school"
     groups = {(g["kind"], g["name"]): g["count"] for g in info["groups"]}
-    assert groups == {("class", "5a"): 2, ("project", "p_robotik"): 2}
+    assert groups == {("class", "5a"): 2}, "no project in the overview"
     assert "members" not in info["groups"][0], "the start page loads no member lists"
     assert members(webui, "class", "5a") == ["s5a1", "s5a2"]
-    assert members(webui, "project", "p_robotik") == ["s7c1", "sp1"]
+    # the teacher's own project: the same answer as any group outside the scope
+    status, data = webui.call("GET", f"{PREFIX}/group/project/p_robotik/members")
+    assert status == SCOPE_REFUSED and data["error"] == "scope", data
     assert members(webui, "class", "5a", teachers="1") == ["s5a1", "s5a2"], "never teachers"
     assert info["can_export"] is False and info["is_global"] is False
 
     status, data = users_of(webui, now)
     assert status == 200, data
-    assert sorted(u["user"] for u in data["users"]) == ["s5a1", "s5a2", "s7c1", "sp1"]
+    assert sorted(u["user"] for u in data["users"]) == ["s5a1", "s5a2"], "no project students"
+    status, data = users_of(webui, now, group={"kind": "project", "name": "p_robotik"})
+    assert status == SCOPE_REFUSED
+    # a student reached only through the project (sp1, s7c1) is outside the scope
+    day = time.strftime("%Y-%m-%d")
+    for student in ("sp1", "s7c1"):
+        status, data = webui.call("POST", f"{PREFIX}/query/day", {"user": student, "day": day})
+        assert status == SCOPE_REFUSED, (student, data)
     status, data = users_of(webui, now, group={"kind": "class", "name": "5a"})
     assert sorted(u["user"] for u in data["users"]) == ["s5a1", "s5a2"]
     s5a1 = next(u for u in data["users"] if u["user"] == "s5a1")
@@ -300,7 +312,7 @@ def test_teacher_search_and_domains_stay_in_scope(
         {"domain": "example", "since": now - 3600, "until": now + 60},
     )
     assert status == 200
-    assert sorted(u["user"] for u in data["users"]) == ["s5a1", "s5a2", "s7c1", "sp1"]
+    assert sorted(u["user"] for u in data["users"]) == ["s5a1", "s5a2"]  # own class, no project
     status, data = webui.call(
         "POST", f"{PREFIX}/query/domains", {"since": now - 3600, "until": now + 60}
     )
@@ -310,9 +322,16 @@ def test_teacher_search_and_domains_stay_in_scope(
     status, data = webui.call(
         "POST",
         f"{PREFIX}/query/timeline",
+        {"user": "s5a2", "since": now - 3600, "until": now + 60, "resolution": "minute"},
+    )
+    assert status == 200 and data["rows"][0]["domain"] == "site-s5a2.example"
+    # s7c1 is reached only through the teacher's project: outside the scope now
+    status, data = webui.call(
+        "POST",
+        f"{PREFIX}/query/timeline",
         {"user": "s7c1", "since": now - 3600, "until": now + 60, "resolution": "minute"},
     )
-    assert status == 200 and data["rows"][0]["domain"] == "site-s7c1.example"
+    assert status == SCOPE_REFUSED and data["error"] == "scope"
 
 
 def test_school_admin_sees_the_school_and_nothing_else(
@@ -425,7 +444,7 @@ def test_a_proxy_that_does_not_answer_does_not_block(
     started = time.monotonic()
     status, data = users_of(webui, now)
     assert time.monotonic() - started < 8
-    assert status == 200 and len(data["users"]) == 4
+    assert status == 200 and len(data["users"]) == 2  # 5a (no project)
     assert [(u["connection"], u["kind"]) for u in data["unreachable"]] == [("down", "unreachable")]
 
 
@@ -693,7 +712,7 @@ def test_a_hanging_proxy_costs_at_most_the_deadline(
     finally:
         stop.set()
         hang.close()
-    assert status == 200 and len(data["users"]) == 4
+    assert status == 200 and len(data["users"]) == 2  # 5a (no project)
     assert took < 2.5, took
     assert data["unreachable"][0]["connection"] == "hang"
     assert data["unreachable"][0]["kind"] in ("timeout", "unreachable")

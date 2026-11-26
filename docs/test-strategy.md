@@ -319,8 +319,9 @@ other files nor the other instance and goes to quarantine, peak RSS of a 24-MiB 
   names the cause, switching on again applies a missing log, the empty spool goes on switching
   off, the light overview, day query audited and 304 after the audit, blocked and drill-down,
   limit codes), webui `test_activity_views.py` (real control plane, fake AD shaped like
-  linuxmusterTools: teacher sees only students of own classes and projects incl. a project's
-  member group, never a teacher of the same class, never another school, role groups ignored;
+  linuxmusterTools: teacher sees only students of own classes, never a project (not in the
+  overview, its members and a student reached only through it 404 scope, also for a teacher in
+  the project), never a teacher of the same class, never another school, role groups ignored;
   out-of-scope group/user/school 403 before any proxy is asked; school administrator the whole
   school, export allowed, audit not; students/staff 403 also with the permission granted by hand;
   role from the AD not the session; global settings with the confirmation; a proxy that does not
