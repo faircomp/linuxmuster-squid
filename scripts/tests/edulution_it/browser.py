@@ -249,8 +249,25 @@ def source_offer(r):
         raise AssertionError(f"licence file: HTTP {res.status}")
 
 
+def theme_follows_the_browser(r):
+    """Outside the frame the page takes the browser's prefers-color-scheme, and follows a
+    change live (cold re-check of dc2491a, n1; before 82e3568 it was always dark)."""
+    cls = lambda: r.page.evaluate("document.documentElement.className")
+    first = r.scheme
+    if first not in cls().split():
+        raise AssertionError(f"context {first}, page {cls()!r}")
+    other = "light" if first == "dark" else "dark"
+    r.page.emulate_media(color_scheme=other)
+    r.page.wait_for_timeout(300)
+    if other not in cls().split() or first in cls().split():
+        raise AssertionError(f"after switching to {other}: page {cls()!r}")
+    r.page.emulate_media(color_scheme=first)
+    r.page.wait_for_timeout(300)
+
+
 def global_admin(r):
     r.step("manage page", lambda: r.goto("/manage/", "section-servers"))
+    r.step("theme follows prefers-color-scheme", lambda: theme_follows_the_browser(r))
     r.step("source and licence links", lambda: source_offer(r))
     r.step(
         "by school view",
