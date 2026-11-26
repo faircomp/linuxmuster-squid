@@ -3,14 +3,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -e
 
+STATE=/var/lib/linuxmuster-squid-edulution
+
 # Removing the package removes the container and the Traefik route (the data volume stays
 # until purge). An upgrade keeps both: the new postinst moves the container to its image.
+# The app tiles need a global administrator's login to go: a copy of the command stays in the
+# state directory until purge, so `unregister` still works after the remove (cold check G1).
 if [ "$1" = remove ]; then
     linuxmuster-squid-edulution down || true
-    if [ -e /var/lib/linuxmuster-squid-edulution/registered ]; then
+    mkdir -p "$STATE"
+    install -m 0755 /usr/sbin/linuxmuster-squid-edulution "$STATE/linuxmuster-squid-edulution"
+    if [ -e "$STATE/registered" ]; then
         echo "linuxmuster-squid-edulution: the app tiles stay in edulution; remove them with"
-        echo "  linuxmuster-squid-edulution unregister --user <global admin>  (before removing)"
-        echo "  or in edulution: Einstellungen -> Apps"
+        echo "  $STATE/linuxmuster-squid-edulution unregister --user <global admin>"
+        echo "  (or in edulution: Einstellungen -> Apps)"
     fi
 fi
 

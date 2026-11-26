@@ -4,19 +4,33 @@
 set -e
 
 # purge: the plugin's data (connections with the proxies' tokens, the directory account) in
-# the Docker volume, the compose project and the command's own configuration and state.
+# the Docker volume, its images, the compose project and the command's own configuration and
+# state (with the copy of the command kept for `unregister` after a remove).
 if [ "$1" = purge ]; then
     project=/srv/docker/edulution-plugin-lmn-squid
+    image=""
     conf=/etc/linuxmuster-squid-edulution/plugin.conf
     if [ -f "$conf" ]; then
         found=$(sed -n 's/^PROJECT_DIR=//p' "$conf" | tail -n 1)
-        case "$found" in
-            /srv/*|/opt/*) project=$found ;;
-        esac
+        image=$(sed -n 's/^IMAGE=//p' "$conf" | tail -n 1)
+        if [ -n "$found" ]; then
+            # exactly a directory edulution-plugin-* below /srv/docker or /opt, no '..', no
+            # symlink (realpath must not change it): anything else is not deleted
+            canon=$(realpath -m -- "$found" 2>/dev/null || true)
+            if [ "$canon" = "$found" ] && printf '%s\n' "$found" \
+                | grep -Eqx '/(srv/docker|opt)/edulution-plugin-[a-z0-9-]{1,40}'; then
+                project=$found
+            else
+                echo "linuxmuster-squid-edulution: PROJECT_DIR '$found' refused, $project used" >&2
+            fi
+        fi
     fi
     if command -v docker >/dev/null 2>&1; then
         docker rm -f edulution-plugin-lmn-squid >/dev/null 2>&1 || true
         docker volume rm edulution-plugin-lmn-squid-data >/dev/null 2>&1 || true
+        for ref in $(docker image ls --format '{{.Repository}}:{{.Tag}}' linuxmuster-squid-edulution 2>/dev/null) $image; do
+            docker image rm "$ref" >/dev/null 2>&1 || true
+        done
     fi
     rm -rf "$project" /etc/linuxmuster-squid-edulution /var/lib/linuxmuster-squid-edulution
 fi

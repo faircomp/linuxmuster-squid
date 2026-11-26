@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import base64
+import re
 import importlib.util
 import json
 import os
 import ssl
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +49,7 @@ class FakeEdu:
         }
         self.calls: list[tuple[str, str]] = []
         crt, key = make_cert(tmp / "edu", cn="edu.example")
+        self.crt = crt
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(str(crt), str(key))
         fake = self
@@ -144,6 +147,7 @@ def test_register_is_idempotent_and_keeps_admin_changes(
         "edu.example",
         "--url",
         edu.url,
+        "--insecure",
     ]
     assert run(cli, monkeypatch, "register", *args) == 0
     assert [c for c in edu.calls if c[1] == "/edu-api/appconfig" and c[0] == "POST"] == [
@@ -211,7 +215,8 @@ def edulution_dir(tmp: Path) -> Path:
 def test_up_and_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cli = load_cli(tmp_path)
     edudir = edulution_dir(tmp_path)
-    project = tmp_path / "project"
+    project = tmp_path / "edulution-plugin-lmn-squid"
+    monkeypatch.setattr(cli, "PROJECT_RE", re.compile(re.escape(str(project))))
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc" / "plugin.conf").write_text(
         f"EDULUTION_DIR={edudir}\nPROJECT_DIR={project}\n"
@@ -250,7 +255,7 @@ def test_doctor_names_every_problem(
     edudir = edulution_dir(tmp_path)
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc" / "plugin.conf").write_text(f"EDULUTION_DIR={edudir}\n")
-    base = ["--base-domain", "edu.example", "--url", edu.url]
+    base = ["--base-domain", "edu.example", "--url", edu.url, "--insecure"]
     healthy = {
         "State": {"Running": True, "Status": "running", "Health": {"Status": "healthy"}},
         "Config": {"Image": "lmn-squid-edu:test"},
@@ -283,3 +288,47 @@ def test_doctor_names_every_problem(
     assert run(cli, monkeypatch, "doctor", *base, "--user", "global-admin", "--password-stdin") == 1
     out = capsys.readouterr().out
     assert "Route mit Anmeldung (global-admin): HTTP 200" in out and "fehlt (register)" in out
+
+
+@needs_openssl
+def test_a_remote_url_needs_a_verified_certificate(
+    tmp_path: Path, edu: FakeEdu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G3: with --url the certificate is checked; no password goes to an unverified host."""
+    cli = load_cli(tmp_path)
+    args = ["--user", "global-admin", "--password-stdin", "--base-domain", "edu.example",
+            "--url", edu.url]  # fmt: skip
+    assert run(cli, monkeypatch, "register", *args) == 1
+    assert ("POST", "/edu-api/auth") not in edu.calls
+    # the stand-in's own certificate as CA: the TLS check passes, the host name does not match
+    # (CN edu.example, URL 127.0.0.1): still refused
+    assert run(cli, monkeypatch, "register", *args, "--cafile", str(edu.crt)) == 1
+    assert ("POST", "/edu-api/auth") not in edu.calls
+
+
+def test_purge_never_deletes_outside_its_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G2: PROJECT_DIR must be exactly /srv/docker|/opt + edulution-plugin-*, no '..', no
+    symlink; the command refuses and the postrm falls back to the default."""
+    cli = load_cli(tmp_path)
+    for bad in ("/srv/docker/..", "/srv/docker/edulution-plugin-x/..", "/srv", "/opt/other",
+                "/srv/docker/edulution-plugin-x/../../etc", "relative/edulution-plugin-x"):  # fmt: skip
+        with pytest.raises(cli.Fail):
+            cli.project_dir({"PROJECT_DIR": bad})
+    assert str(cli.project_dir({"PROJECT_DIR": "/srv/docker/edulution-plugin-lmn-squid"})) == (
+        "/srv/docker/edulution-plugin-lmn-squid"
+    )
+    postrm = (EDU.parent / "debian" / "linuxmuster-squid-edulution.postrm").read_text()
+    script = postrm.split('if [ "$1" = purge ]; then', 1)[1].split("    if command -v docker", 1)[0]
+    for value, expected in (("/srv/docker/..", "/srv/docker/edulution-plugin-lmn-squid"),
+                            ("/opt/edulution-plugin-x", "/opt/edulution-plugin-x"),
+                            ("/srv/docker/edulution-plugin-x/..", "/srv/docker/edulution-plugin-lmn-squid")):  # fmt: skip
+        conf = tmp_path / "plugin.conf"
+        conf.write_text(f"PROJECT_DIR={value}\n")
+        out = subprocess.run(
+            ["/bin/sh", "-c", script.replace("/etc/linuxmuster-squid-edulution/plugin.conf",
+                                              str(conf)) + 'echo "project=$project"'],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        assert out.stdout.strip().splitlines()[-1] == f"project={expected}", (value, out)

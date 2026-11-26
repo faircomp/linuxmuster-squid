@@ -146,6 +146,22 @@ def atomic_write(path: Path, text: str, mode: int) -> None:
         raise
 
 
+PROJECT_RE = re.compile(r"^/(?:srv/docker|opt)/edulution-plugin-[a-z0-9-]{1,40}$")
+
+
+def project_dir(conf: dict[str, str]) -> Path:
+    """PROJECT_DIR, refused unless it is exactly a directory named edulution-plugin-* below
+    /srv/docker or /opt, without '..' and without a symlink anywhere (cold check G2: purge
+    deletes it)."""
+    value = conf["PROJECT_DIR"]
+    if not PROJECT_RE.match(value) or os.path.realpath(value) != value:
+        raise Fail(
+            f"PROJECT_DIR {value!r} abgelehnt: erwartet /srv/docker/edulution-plugin-<name> "
+            "oder /opt/edulution-plugin-<name>, ohne symbolische Links"
+        )
+    return Path(value)
+
+
 def traefik_dir(conf: dict[str, str]) -> Path:
     return Path(conf["EDULUTION_DIR"]) / "data" / "traefik" / "config"
 
@@ -195,7 +211,7 @@ def cmd_up(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    project = Path(conf["PROJECT_DIR"])
+    project = project_dir(conf)
     project.mkdir(mode=0o755, parents=True, exist_ok=True)
     shutil.copy2(SHARE / "docker-compose.yml", project / "docker-compose.yml")
     atomic_write(
@@ -225,7 +241,7 @@ def cmd_down(args: argparse.Namespace) -> int:
     route = traefik_dir(conf) / TRAEFIK_FILE
     if route.exists():
         route.unlink()
-    project = Path(conf["PROJECT_DIR"])
+    project = project_dir(conf)
     if (project / "docker-compose.yml").is_file():
         down = ["down", "--remove-orphans"] + (["--volumes"] if args.purge else [])
         compose(conf, *down)
@@ -240,10 +256,14 @@ def cmd_down(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------------- edu-api
 class Edu:
-    """edu-api through Traefik on this host (loopback: the certificate is not checked; the
-    connection never leaves the machine)."""
+    """edu-api through Traefik. Without ``--url`` on this host's loopback, where the
+    certificate is not checked (the connection never leaves the machine). With ``--url`` the
+    certificate is verified against the system CAs or ``--cafile`` (cold check G3);
+    ``--insecure`` turns that off explicitly."""
 
-    def __init__(self, base_domain: str, url: str = "") -> None:
+    def __init__(
+        self, base_domain: str, url: str = "", cafile: str = "", insecure: bool = False
+    ) -> None:
         self.host = base_domain
         target = url or "https://127.0.0.1"
         m = re.match(r"^https://([^/:]+)(?::(\d+))?/?$", target)
@@ -251,13 +271,18 @@ class Edu:
             raise Fail("--url https://<host> erwartet")
         self.addr, self.port = m.group(1), int(m.group(2) or 443)
         self.token = ""
+        self.verify = bool(url) and not insecure
+        self.cafile = cafile or None
 
     def request(
         self, method: str, path: str, body: Any = None, auth: bool = True
     ) -> tuple[int, Any]:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        if self.verify:
+            ctx = ssl.create_default_context(cafile=self.cafile)
+        else:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
         conn = http.client.HTTPSConnection(self.addr, self.port, context=ctx, timeout=30)
         headers = {"Host": self.host or self.addr, "Accept": "application/json"}
         data = None
@@ -328,7 +353,7 @@ def edu_for(args: argparse.Namespace, conf: dict[str, str]) -> Edu:
     domain = args.base_domain or conf["BASE_DOMAIN"]
     if not domain:
         raise Fail("edulution-Domain unbekannt: --base-domain angeben")
-    return Edu(domain, args.url or "")
+    return Edu(domain, args.url or "", args.cafile, args.insecure)
 
 
 def icon(name: str) -> str:
@@ -507,6 +532,12 @@ def main(argv: list[str]) -> int:
         p.add_argument("--password-stdin", action="store_true")
         p.add_argument("--base-domain", default="")
         p.add_argument("--url", default="", help="edulution von hier (Standard https://127.0.0.1)")
+        p.add_argument("--cafile", default="", help="CA-Datei für das Zertifikat von --url")
+        p.add_argument(
+            "--insecure",
+            action="store_true",
+            help="Zertifikat von --url nicht prüfen (nur für Tests)",
+        )
         p.set_defaults(fn=fn)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     args = parser.parse_args(argv)
