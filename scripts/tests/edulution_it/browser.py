@@ -60,16 +60,44 @@ class Run:
             self.login()
 
     def login(self):
-        """edulution's login form; afterwards its frontend sets the authToken cookie."""
-        self.page.goto(EDU_URL + "/")
-        self.page.locator("input[name=username]").fill(self.user, timeout=30000)
-        self.page.locator("input[name=password]").fill(os.environ["EDU_PASSWORD"])
-        self.page.locator("button[type=submit]").click()
-        for _ in range(60):
-            if any(c["name"] == "authToken" for c in self.ctx.cookies()):
-                return
-            self.page.wait_for_timeout(500)
-        raise RuntimeError(f"login of {self.user}: no authToken cookie")
+        """edulution's login form; afterwards its frontend sets the authToken cookie.
+
+        Retried up to three times: two lab runs of the cold recheck hit a blank page / 401 /
+        a timeout at edulution's own login that could not be reproduced. Every failed try
+        prints what the browser saw (URL, title, last answers, cookies) and keeps a
+        screenshot, so a recurrence can be told apart from a plugin error."""
+        answers: list[str] = []
+        self.page.on("response", lambda r: answers.append(f"{r.status} {r.url[:100]}"))
+        for attempt in range(1, 4):
+            try:
+                self.page.goto(EDU_URL + "/")
+                self.page.locator("input[name=username]").fill(self.user, timeout=30000)
+                self.page.locator("input[name=password]").fill(
+                    os.environ["EDU_PASSWORD"]
+                )
+                self.page.locator("button[type=submit]").click()
+                for _ in range(60):
+                    if any(c["name"] == "authToken" for c in self.ctx.cookies()):
+                        if attempt > 1:
+                            print(f"note {self.user}: login succeeded on try {attempt}")
+                        return
+                    self.page.wait_for_timeout(500)
+                raise RuntimeError("no authToken cookie after 30 s")
+            except Exception as exc:  # noqa: BLE001 - diagnosed and retried
+                print(
+                    f"note {self.user}: login try {attempt} failed: {str(exc).splitlines()[0][:160]}"
+                    f" | url={self.page.url} title={self.page.title()!r}"
+                    f" | cookies={sorted(c['name'] for c in self.ctx.cookies())}"
+                    f" | last answers={answers[-5:]}"
+                )
+                if SHOTS:
+                    os.makedirs(SHOTS, exist_ok=True)
+                    self.page.screenshot(
+                        path=f"{SHOTS}/login-{self.user}-{attempt}.png"
+                    )
+                self.ctx.clear_cookies()
+                self.page.wait_for_timeout(3000 * attempt)
+        raise RuntimeError(f"login of {self.user} failed three times (see notes above)")
 
     def _console(self, msg):
         if msg.type == "error" and not msg.text.startswith("Failed to load resource"):
@@ -248,10 +276,8 @@ def global_admin(r):
     r.step("back", lambda: r.click("btn-detail-back", "section-servers"))
     r.step("internet use settings", lambda: r.click("tab-activity", "section-activity"))
     r.step(
-        "dialog switch off",
-        lambda: r.dialog(
-            f"btn-activity-off-{K}", "dlg-activity-disable", "btn-disable-cancel"
-        ),
+        "dialog switch on or off (whichever the instance offers)",
+        lambda: switch_dialog(r),
     )
     r.step(
         "access log",
@@ -280,6 +306,18 @@ def activity(r, class_tile):
         lambda: r.goto("/activity/?user=fremd99", "app-activity"),
         allowed=(404,),
     )
+
+
+def switch_dialog(r):
+    """The internet use of the instance is on (switch-off dialog) or off (switch-on dialog
+    with the privacy confirmation): open the one the page offers and cancel it (cold
+    recheck finding 4: the lab instance had logging off)."""
+    off, on = r.t(f"btn-activity-off-{K}"), r.t(f"btn-activity-on-{K}")
+    off.or_(on).wait_for(state="visible", timeout=15000)
+    if off.is_visible():
+        r.dialog(f"btn-activity-off-{K}", "dlg-activity-disable", "btn-disable-cancel")
+    else:
+        r.dialog(f"btn-activity-on-{K}", "dlg-activity-enable", "btn-enable-cancel")
 
 
 def previous_day(r):
