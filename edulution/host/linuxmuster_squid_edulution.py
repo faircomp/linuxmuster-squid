@@ -8,6 +8,7 @@
   register    create or update the two app tiles in edulution (global admin login)
   unregister  delete the two app tiles (global admin login)
   doctor      check edulution version, Traefik files, container, network, route, tiles
+              (exit 1: a problem, 2: only warnings such as an untested version, 0: all fine)
   status      the configuration this command uses
 
 Relies only on what docs/ANLEITUNG §8 of the edulution plugin work names as stable: the
@@ -433,7 +434,7 @@ def cmd_unregister(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------- doctor
 def cmd_doctor(args: argparse.Namespace) -> int:
     conf = load_conf()
-    problems = 0
+    problems = warnings = 0
 
     def report(ok: bool | None, text: str) -> None:
         nonlocal problems
@@ -442,15 +443,24 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             problems += 1
         print(f"[{mark}] {text}")
 
+    def warn(text: str) -> None:
+        nonlocal warnings
+        warnings += 1
+        print(f"[WARN] {text}")
+
+    # what this package was tested with (tested-versions): edulution versions and the ui-kit
+    # version its pages are built with (cold check ui-kit m3: both are checked, a mismatch WARN)
+    pinned = read_env(SHARE / "tested-versions")
+    tested, uikit_tested = pinned.get("TESTED", ""), pinned.get("UIKIT", "")
+
     edu = edu_for(args, conf)
     status, data = edu.request("GET", "/edu-api/health/version", auth=False)
     version = data.get("version") if isinstance(data, dict) else None
     report(
         status == 200 and bool(version), f"edulution-API Version {version or '?'} (HTTP {status})"
     )
-    tested = read_env(SHARE / "tested-versions").get("TESTED", "")
     if version and tested and version not in tested.split():
-        report(None, f"Version {version} nicht mit diesem Plugin getestet (getestet: {tested})")
+        warn(f"edulution {version} ist nicht mit diesem Plugin getestet (getestet: {tested})")
     mw = traefik_dir(conf) / MIDDLEWARE_FILE
     try:
         head = mw.read_text(encoding="utf-8").splitlines()[0].strip()
@@ -488,11 +498,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         status, info = edu.request("GET", f"{ROUTE}/static/build-info.json")
         uikit = info.get("ui-kit") if isinstance(info, dict) else None
         report(bool(uikit), f"Oberfläche: @edulution-io/ui-kit {uikit or '?'} (HTTP {status})")
+        if uikit and uikit_tested and uikit != uikit_tested:
+            warn(
+                f"Das Image hat Seiten mit ui-kit {uikit}, dieses Paket erwartet {uikit_tested}: "
+                "Image und Paket aus verschiedenen Ständen? (docker load des passenden Images)"
+            )
         if uikit and version and uikit != version:
-            report(
-                None,
-                f"edulution {version}, Oberfläche mit ui-kit {uikit} gebaut: Aussehen kann "
-                "abweichen, Plugin-Update prüfen",
+            warn(
+                f"edulution {version}, die Seiten sind mit ui-kit {uikit} gebaut: Aussehen und "
+                "Bedienung können abweichen; ein Plugin-Update für diese edulution-Version prüfen"
             )
         apps = edu.apps()
         for app in APPS:
@@ -504,8 +518,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
     else:
         report(None, "Mit --user <global-admin> prüft doctor auch Anmeldung und App-Kacheln")
-    print(f"{problems} Problem(e)")
-    return 1 if problems else 0
+    print(f"{problems} Problem(e), {warnings} Warnung(en)")
+    return 1 if problems else 2 if warnings else 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:

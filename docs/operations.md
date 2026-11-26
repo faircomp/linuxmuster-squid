@@ -613,7 +613,9 @@ file are not touched (tested in the lab, see test-strategy.md). Afterwards run
 warns when the edulution version
 is not in `/usr/share/linuxmuster-squid-edulution/tested-versions`. `doctor` also names the version of
 `@edulution-io/ui-kit` the pages are built with (2.3.117) and says when edulution runs another
-one (the pages may then look slightly different until the plugin is updated).
+one (the pages may then look slightly different until the plugin is updated). Both come from
+`tested-versions` (`TESTED`, `UIKIT`) and are reported as `[WARN]`; `doctor` exits 1 for a
+problem, 2 when there are only warnings, 0 when everything matches.
 
 **Remove.** `linuxmuster-squid-edulution unregister --user <global admin>` (the tiles need a
 login), then `apt remove linuxmuster-squid-edulution` (container and route gone, data kept) or

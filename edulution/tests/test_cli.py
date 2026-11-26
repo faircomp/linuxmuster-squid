@@ -48,6 +48,8 @@ class FakeEdu:
             "dashboard": {"name": "dashboard", "appType": "native", "accessGroups": []}
         }
         self.calls: list[tuple[str, str]] = []
+        self.version = "2.3.117"
+        self.uikit = "2.3.117"
         crt, key = make_cert(tmp / "edu", cn="edu.example")
         self.crt = crt
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -78,7 +80,7 @@ class FakeEdu:
                 fake.calls.append((self.command, path.split("?")[0]))
                 authed = self.headers.get("Authorization") == "Bearer admin-token"
                 if path == "/edu-api/health/version":
-                    return self._send(200, {"version": "2.3.117"})
+                    return self._send(200, {"version": fake.version})
                 if self.command == "POST" and path == "/edu-api/auth":
                     b = self._body()
                     ok = (
@@ -91,7 +93,7 @@ class FakeEdu:
                         else self._send(401, {"message": "Unauthorized"})
                     )
                 if path == "/plugin/lmn-squid/static/build-info.json" and authed:
-                    return self._send(200, {"ui-kit": "2.3.117", "react": "19.3.1"})
+                    return self._send(200, {"ui-kit": fake.uikit, "react": "19.3.1"})
                 if path.startswith("/plugin/lmn-squid/"):
                     return self._send(200 if authed else 401, {"user": "global-admin"})
                 if not authed:
@@ -356,3 +358,44 @@ def test_down_refuses_a_wrong_project_dir_before_removing_anything(
     assert run(cli, monkeypatch, "down", "--purge") == 1
     assert route.exists()
     assert not log.exists() or not any(w in log.read_text() for w in ("compose", "rm", "volume"))
+
+
+@needs_openssl
+def test_doctor_warns_about_untested_versions(
+    tmp_path: Path,
+    edu: FakeEdu,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Cold check ui-kit m3: tested-versions (TESTED, UIKIT) decide; a mismatch is [WARN] and
+    exit 2 (exit 0 only when everything matches, 1 for a problem)."""
+    cli = load_cli(tmp_path)
+    edudir = edulution_dir(tmp_path)
+    (edudir / "data" / "traefik" / "config" / "plugin-lmn-squid.yml").write_text("x")
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc" / "plugin.conf").write_text(f"EDULUTION_DIR={edudir}\n")
+    healthy = {
+        "State": {"Running": True, "Status": "running", "Health": {"Status": "healthy"}},
+        "Config": {"Image": "lmn-squid-edu:test"},
+        "NetworkSettings": {"Networks": {"edulution-ui_default": {}}},
+        "HostConfig": {"PortBindings": {}},
+    }
+    docker_stub(tmp_path, True, healthy)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    for app in cli.APPS:  # registered tiles
+        edu.apps[app[0]] = {
+            "name": app[0],
+            "options": {"url": f"https://edu.example/plugin/lmn-squid/{app[4]}/"},
+        }
+    args = ["doctor", "--base-domain", "edu.example", "--url", edu.url, "--insecure",
+            "--user", "global-admin", "--password-stdin"]  # fmt: skip
+    assert run(cli, monkeypatch, *args) == 0
+    assert "0 Problem(e), 0 Warnung(en)" in capsys.readouterr().out
+    edu.version = "2.3.120"  # edulution updated, the plugin not yet
+    assert run(cli, monkeypatch, *args) == 2
+    out = capsys.readouterr().out
+    assert "[WARN] edulution 2.3.120 ist nicht mit diesem Plugin getestet" in out
+    assert "[WARN] edulution 2.3.120, die Seiten sind mit ui-kit 2.3.117 gebaut" in out
+    edu.version, edu.uikit = "2.3.117", "2.3.110"  # an image of another build
+    assert run(cli, monkeypatch, *args) == 2
+    assert "erwartet 2.3.117" in capsys.readouterr().out
