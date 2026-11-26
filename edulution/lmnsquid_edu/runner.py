@@ -37,6 +37,7 @@ def main(argv: list[str]) -> int:
     login = dc.DcLogin.from_payload(payload.pop("dc"))
     rep.scrub += [login.password, login.sudo_password]
     store = ConnectionStore(os.path.join(DATA_DIR, "connections.yml"))
+    session: dc.DcSession | None = None
 
     def stop(signum: int, _frame: object) -> None:
         if signum == signal.SIGALRM:
@@ -51,14 +52,16 @@ def main(argv: list[str]) -> int:
         locks = payload.get("locks") or [str(payload.get("target"))]
         with jobs.hold_targets(locks, job_dir, job_id):
             rep.attach()
-            maker = dc.keytab_maker(login)
+            # one SSH session to the DC for the whole job (target check and key, G5)
+            session = dc.DcSession(login)
+            maker = dc.keytab_maker(session)
             if payload.get("kind") == "setup":
                 sshsetup.run_setup(
                     payload, rep, store=store, package_dir=PACKAGE_DIR, make_keytab=maker
                 )
             elif payload.get("kind") == "keytab":
                 sshsetup.run_keytab(
-                    payload, rep, store=store, check=dc.keytab_check(login), make_keytab=maker
+                    payload, rep, store=store, check=dc.keytab_check(session), make_keytab=maker
                 )
             else:
                 rep.finish("unbekannter Auftrag")
@@ -70,6 +73,8 @@ def main(argv: list[str]) -> int:
         return 1
     finally:
         signal.alarm(0)
+        if session is not None:
+            session.close()
         payload.clear()
         login.password = login.sudo_password = ""
     return 0

@@ -116,7 +116,7 @@ function errorText(err) {
     case 'bridge':
     case 'internal': return 'Interner Fehler des Plugin-Dienstes der Internetnutzung; Einzelheiten im Log des Plugin-Containers.';
     case 'rate': return 'Zu viele Anfragen in kurzer Zeit; bitte einen Moment warten.';
-    case 'directory': return 'Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Log des Plugin-Containers.';
+    case 'directory': return 'Das Benutzerverzeichnis (AD) konnte nicht gelesen werden. Beheben können es Global-Administratoren in der App Squid-Proxy unter „Schulserver und Verzeichnis“.';
     case 'settings': return 'Die Internetnutzung ist noch nicht eingerichtet (Verzeichnis fehlt in den Einstellungen des Squid-Proxy-Plugins).';
     default:
         if (data.message) {

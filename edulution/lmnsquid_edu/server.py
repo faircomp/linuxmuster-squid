@@ -55,6 +55,18 @@ CSP = (
     "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 )
 PAGES = {"manage": "manage.html", "activity": "activity.html"}
+# the routes that repair the directory settings: reachable while the AD cannot be read
+SETTINGS_ROUTES = frozenset({"settings_get", "settings_put", "settings_cert", "settings_test"})
+DIRECTORY_REPAIR = (
+    "Das Benutzerverzeichnis (AD) ist nicht lesbar: Zertifikat des Schulservers erneuert, "
+    "Passwort des Lesekontos geändert oder Schulserver nicht erreichbar. Bis das behoben ist, "
+    "geht nur der Bereich „Schulserver und Verzeichnis“: dort das LDAPS-Zertifikat neu holen "
+    "und vergleichen, das Passwort neu eintragen und „Verbindung testen“."
+)
+DIRECTORY_DOWN = (
+    "Das Benutzerverzeichnis (AD) ist nicht lesbar. Ein Global-Administrator kann das in der "
+    "App Squid-Proxy unter „Schulserver und Verzeichnis“ beheben."
+)
 EDU_ROUTES = [
     ("GET", r"/whoami", "whoami"),
     ("GET", r"/settings", "settings_get"),
@@ -183,11 +195,12 @@ class App:
     ) -> Any:
         if method == "GET" and path == "/whoami":
             return self.whoami(caller)
-        self._require_global_admin(caller)
         for m, pattern, name in self.edu_routes:
             match = pattern.match(path)
             if match and m == method:
+                self._require_global_admin(caller, name)
                 return getattr(self, name)(caller, query, body, **match.groupdict())
+        self._require_global_admin(caller)
         found = self.manage.route(method, path)
         if found is None:
             raise _deny(404, "not_found", path[:100])
@@ -210,18 +223,37 @@ class App:
             return None
         return _first(self._person(user).get("sophomorixRole"))
 
-    def _require_global_admin(self, caller: auth.Caller) -> None:
+    def _require_global_admin(self, caller: auth.Caller, route: str = "") -> None:
         """Global administrators only: the session's role group, and the AD's role as well
-        once the directory is set up (a role changed in the AD applies at once)."""
+        once the directory is set up (a role changed in the AD applies at once).
+
+        Break-glass (cold check M1): while the AD cannot be read (a renewed DC certificate, a
+        changed bind password, the DC down), the settings routes alone accept the role group
+        of the session, which edu-api's ``auth/verify`` confirmed for this token (never a
+        header): otherwise the settings that repair the directory would be locked out too.
+        Every other route stays refused (503) until the directory answers again.
+        """
         if not caller.global_admin:
             raise _deny(403, "role", "Nur für Global-Administratoren")
-        role = self._ldap_role(caller.user)
+        try:
+            role = self._ldap_role(caller.user)
+        except DirectoryError:
+            if route in SETTINGS_ROUTES:
+                logger.warning(
+                    "user=%s break-glass: directory unreadable, %s allowed by the session's "
+                    "role group",
+                    caller.user,
+                    route,
+                )
+                return
+            raise
         if role is not None and role != "globaladministrator":
             raise _deny(403, "role", "Nur für Global-Administratoren (laut AD)")
 
     def whoami(self, caller: auth.Caller) -> dict[str, Any]:
         manage = caller.global_admin
         role, school, activity = None, None, False
+        directory_error = ""
         try:
             if self.settings.load().configured:
                 person = self._person(caller.user)
@@ -234,13 +266,14 @@ class App:
                     "teacher",
                 )
         except DirectoryError:
-            pass
+            directory_error = DIRECTORY_REPAIR if caller.global_admin else DIRECTORY_DOWN
         return {
             "user": caller.user,
             "role": role or ("globaladministrator" if caller.global_admin else ""),
             "school": school,
             "manage": manage,
             "activity": activity,
+            "directory_error": directory_error,
         }
 
     # ------------------------------------------------------------------ settings
@@ -266,10 +299,13 @@ class App:
             raise _deny(502, "ldap", f"{url}: {type(exc).__name__}: {exc}") from None
 
     def settings_test(self, caller: auth.Caller, query: Any, body: Any) -> Any:
-        directory = self.directory_factory()
-        schools = directory.schools()
-        users = sum(directory.count_users(s) for s in schools)
-        me = directory.person(caller.user)
+        try:
+            directory = self.directory_factory()
+            schools = directory.schools()
+            users = sum(directory.count_users(s) for s in schools)
+            me = directory.person(caller.user)
+        except DirectoryError as exc:
+            return {"ok": False, "message": str(exc), "schools": [], "users": 0}
         role = _first((me or {}).get("sophomorixRole"))
         return {
             "ok": bool(schools) and role == "globaladministrator",
@@ -456,7 +492,8 @@ class App:
         return state
 
     def keytab(self, caller: auth.Caller, query: Any, body: dict[str, Any], conn: str = "") -> Any:
-        """D2 with the keytab made on the DC over SSH; the job checks the target there first."""
+        """D2 with the keytab made on the DC over SSH: one job, one SSH session, which checks the
+        target there first (precheck.keytab_target) and only then changes the key."""
         cfg = self._settings()
         try:
             found = self.manage.connection(conn)
@@ -466,9 +503,8 @@ class App:
             drop_old = bool(body.get("drop_old_key", False))
             host = urlsplit(found.url).hostname or conn
             login = dc.login_from_body(cfg.dc_host, body.get("dc"), consume=True)
-            checked = dc.keytab_check(login)(fqdn, host, found.fqdn, keytab_mod.account_name(fqdn))
-            if not checked.ok:
-                raise ServiceError(409, {"error": "precheck", "precheck": checked.as_dict()})
+            # the target is checked on the DC by the job, in the same SSH session as the key
+            # (one session per action, G5); a refusal ends the job before AD changes
             payload = {
                 "connection": conn,
                 "fqdn": fqdn,

@@ -87,7 +87,12 @@ def test_ldaps_pin_mismatch_sends_no_bind(tmp_path: Path) -> None:
     time.sleep(0.3)
     # nothing but an unbind (LDAP tag 0x42): neither the bind DN nor the password
     assert b"the-bind-password" not in srv.received and b"binduser" not in srv.received
-    assert srv.received in (b"", b"0\x05\x02\x01\x01B\x00")
+    # an unbind request carries only its message id (ldap3 counts them per process)
+    assert srv.received == b"" or (
+        len(srv.received) == 7
+        and srv.received[:4] == b"0\x05\x02\x01"
+        and srv.received[5:] == b"B\x00"
+    )
     # with the right pin the bind (with the password) is sent; the stub never answers it
     store.update({"ldap_fingerprint": srv.fingerprint})
     with pytest.raises(DirectoryError):
@@ -198,3 +203,47 @@ def test_bundle_holds_what_the_agent_imports() -> None:
     for module in ("keytab", "precheck", "sitefacts", "runtime", "client", "connections"):
         assert f"lmn_squid/{module}.py" in names
     assert {"dc_agent.py", "provision-keytab.sh"} <= names
+
+
+def test_a_keytab_job_uses_one_ssh_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """G5: the target check and the key of one keytab job share one SSH session to the DC;
+    it is closed (upload removed, sudo dropped) once, at the end."""
+    connects: list[str] = []
+    runs: list[str] = []
+
+    class Client:
+        def close(self) -> None:
+            runs.append("close")
+
+    class Remote:
+        def __init__(self, client: Any, user: str, sudo: str) -> None:
+            pass
+
+        def run(self, script: str, **kw: Any) -> tuple[int, str]:
+            runs.append(script)
+            return 0, ""
+
+    def agent(remote: Any, action: str, args: dict[str, Any], made: list[str]) -> dict[str, Any]:
+        made[:] = ["/tmp/lmn-squid-dc.AbCdEf12"]
+        runs.append(action)
+        if action == "keytab_target":
+            return {"precheck": {"checks": [{"id": "dns_a", "status": "ok", "message": "ok"}]}}
+        return {"keytab": base64.b64encode(b"\x05\x02").decode(), "state": "vorhanden",
+                "rotate": "keep", "was_disabled": False}  # fmt: skip
+
+    monkeypatch.setattr(dc.sshsetup, "Remote", Remote)
+    monkeypatch.setattr(dc, "_agent", agent)
+    login = dc.DcLogin("10.0.0.1", "root", "pw", "pw", "ssh-ed25519", "AAAA")
+    session = dc.DcSession(login, lambda *a: connects.append(a[0]) or Client())
+    assert dc.keytab_check(session)("p.x.de", "10.0.0.5", "", "squid-p").ok
+    assert dc.keytab_maker(session)("p.x.de", "squid-p", False)[1] == "vorhanden"
+    session.close()
+    session.close()
+    assert connects == ["10.0.0.1"]
+    assert runs == [
+        "keytab_target",
+        "keytab",
+        "rm -rf /tmp/lmn-squid-dc.AbCdEf12",
+        "sudo -K",
+        "close",
+    ]

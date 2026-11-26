@@ -1140,6 +1140,11 @@ function page() {
     if (S.loaded && S.detail) {
         out.push(D.detailPage());
     } else if (S.loaded) {
+        if (S.who && S.who.directory_error) {
+            // the AD cannot be read: only the directory settings work until it is repaired
+            out.push(alert('danger', S.who.directory_error, ' Danach die Seite neu laden. ',
+                button('btn-directory-reload', 'Neu laden', () => window.location.reload(), {small: true})));
+        }
         if (S.settings && !S.settings.configured && S.section !== 'settings') {
             out.push(alert('warning', 'Schulserver und Verzeichnis sind noch nicht eingerichtet: ohne sie gibt es keine Internetnutzung, keinen Assistenten und keine Keytab. ',
                 button('btn-goto-settings', 'Jetzt einrichten', () => setSection('settings'), {small: true, kind: 'primary'})));
@@ -1201,6 +1206,13 @@ async function start() {
     }
     const r = route();
     S.section = SECTIONS.indexOf(r.section) >= 0 ? r.section : 'servers';
+    if (S.who.directory_error) {
+        S.section = 'settings';
+        await SETUP.loadSettings();
+        S.loaded = true;
+        render();
+        return;
+    }
     await SETUP.loadSettings();
     if (S.settings && !S.settings.configured && !r.section && !r.conn) {
         S.section = 'settings';

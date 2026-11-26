@@ -1045,6 +1045,32 @@ removing a connection with disabling the service account; package reinstall, rem
 without new images) left the plugin's container, network, route file and tiles intact; Keycloak
 needed a second `up -d` on the 4-GB VM, as during the update of 2026-11-23. The official update
 script itself was not run.
+**Amendment (2026-11-26, cold check `kalte-pruefung-edulution-2026-11-26.md`):**
+- **M1, break-glass for the directory settings only.** The management checked the AD role on
+  every request; with the AD unreadable (a renewed DC certificate against the old pin, a changed
+  bind password, the DC down) every route answered 503, also the settings that repair it.
+  Now, only while the AD cannot be read, the four settings routes (read, save, fetch the LDAPS
+  certificate, test) accept the role group `role-globaladministrator` of the session, as
+  edu-api's `auth/verify` confirms it for this person's token (never a header; CSRF, token and
+  header comparison unchanged). Every other route stays 503 with a German hint where to repair
+  it; the activity view stays closed (no role without the AD). `whoami` reports
+  `directory_error` and the page opens the settings with that hint; `settings/test` answers
+  `ok: false` with the reason instead of 503. Why not a fallback to the group for all routes:
+  the AD role is the authority (the session group can be stale), and only the repair needs to
+  work without it. Why no host command for the repair: the page can do it, and a command that
+  writes the bind password into a container from the host adds a second path for a secret.
+  Every use of the break-glass is logged (`break-glass`). Docker access to the volume stays the
+  last resort (operations.md).
+- **G1:** the prerm of a remove keeps a copy of the command in
+  `/var/lib/linuxmuster-squid-edulution/` (removed at purge), so `unregister` still works after
+  `apt remove`. **G2:** `PROJECT_DIR` must be exactly `/srv/docker/edulution-plugin-*` or
+  `/opt/edulution-plugin-*`, without `..` or a symlink, in the command and in the postrm (which
+  falls back to the default otherwise). **G3:** with `--url` the command verifies the
+  certificate (system CAs or `--cafile`; `--insecure` only explicitly); without `--url` it
+  talks to Traefik on loopback as before. **G4:** purge also removes the plugin's images.
+  **G5:** a keytab job uses one SSH session to the DC for the target check and the key; the
+  route no longer checks the target itself (the job does, before anything changes in AD). A
+  setup opens one session for the precheck when started and one in the job for the keytab.
 
 ---
 

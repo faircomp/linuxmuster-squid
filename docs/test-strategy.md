@@ -214,7 +214,7 @@ one gets the bind; the DC agent with stubbed samba-tool (foreign account refused
 the host command against an edu-api stand-in over HTTPS (`register` twice = POST then PUT,
 keeps the position an admin set; `unregister`; `up`/`down`/`--purge` with a docker stub; `doctor`
 names a missing route, a published port, a foreign network, a missing middleware version).
-Counter-checks (2026-11-26): removing the token/header comparison, the CSRF check, the activity
+Cold check M1 (`test_breakglass.py`, the real `LdapsDirectory`): a pin mismatch, a refused bind (LDAP 49) and an unreachable DC each leave the four settings routes working for a global admin (repair saved), every other route 503 with the hint, the activity view 503, school admin, teacher and student 403, a header without or with another person's token 401, a foreign Origin 403; red against 7012201 (503 on the settings). Also: `register` with `--url` refuses an unverified certificate before sending the password, `PROJECT_DIR` validation in the command and the postrm, one SSH session per keytab job. Counter-checks (2026-11-26): removing the token/header comparison, the CSRF check, the activity
 role gate or the management role check, leaking the token in the connection answer, or letting a
 teacher see teachers turns the suite red (one to three failing tests each).
 

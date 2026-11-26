@@ -124,46 +124,80 @@ def _bundle() -> list[tuple[Path, str]]:
 Connector = Callable[..., Any]
 
 
+class DcSession:
+    """One SSH session to the DC for one action of the administrator (cold check G5): it is
+    opened at the first agent call, the agent's files are uploaded once, and every further
+    call of the same action (a keytab job: the target check, then the key) uses it again.
+    :meth:`close` removes the upload, drops the sudo credential and closes the session."""
+
+    def __init__(self, login: DcLogin, connect_fn: Connector = sshsetup.connect) -> None:
+        self.login = login
+        self.connect_fn = connect_fn
+        self.client: Any = None
+        self.remote: Any = None
+        self.made: list[str] = []  # the upload directory, once it exists
+
+    def agent(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run ``action`` as root on the DC; its JSON answer."""
+        if self.client is None:
+            login = self.login
+            try:
+                self.client = self.connect_fn(
+                    login.host, login.user, login.password, login.keytype, login.key
+                )
+            except Exception as exc:  # noqa: BLE001 - paramiko raises many types; name it
+                raise DcError(
+                    "dc_auth", f"SSH-Anmeldung am Schulserver: {type(exc).__name__}: {exc}"
+                ) from None
+            self.remote = sshsetup.Remote(self.client, login.user, login.sudo_password)
+        try:
+            return _agent(self.remote, action, args, self.made)
+        except sshsetup.StepFailed as exc:
+            raise DcError("dc", f"Schulserver: {exc.detail}") from None
+        except DcError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a dropped session and the like: named
+            raise DcError("dc", f"Schulserver: {type(exc).__name__}: {exc}") from None
+
+    def close(self) -> None:
+        if self.client is None:
+            return
+        try:
+            for tmp in self.made:
+                self.remote.run(f"rm -rf {shlex.quote(tmp)}", root=False, timeout=30.0)
+            self.remote.run("sudo -K", root=False, timeout=30.0)
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+        self.client.close()
+        self.client = None
+
+
 def run_agent(
     login: DcLogin,
     action: str,
     args: dict[str, Any],
     connect_fn: Connector = sshsetup.connect,
 ) -> dict[str, Any]:
-    """Upload the agent, run ``action`` as root, remove everything again; its JSON answer."""
+    """One action in a session of its own (precheck, disabling an account)."""
+    session = DcSession(login, connect_fn)
     try:
-        client = connect_fn(login.host, login.user, login.password, login.keytype, login.key)
-    except Exception as exc:  # noqa: BLE001 - paramiko raises many types; name it
-        raise DcError("dc_auth", f"SSH-Anmeldung am Schulserver: {type(exc).__name__}: {exc}")
-    remote = sshsetup.Remote(client, login.user, login.sudo_password)
-    made: list[str] = []  # the upload directory, once it exists
-    try:
-        return _agent(remote, action, args, made)
-    except sshsetup.StepFailed as exc:
-        raise DcError("dc", f"Schulserver: {exc.detail}") from None
-    except DcError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - a dropped session and the like: named
-        raise DcError("dc", f"Schulserver: {type(exc).__name__}: {exc}") from None
+        return session.agent(action, args)
     finally:
-        try:
-            for tmp in made:
-                remote.run(f"rm -rf {shlex.quote(tmp)}", root=False, timeout=30.0)
-            remote.run("sudo -K", root=False, timeout=30.0)
-        except Exception:  # noqa: BLE001 - best effort
-            pass
-        client.close()
+        session.close()
 
 
 def _agent(remote: Any, action: str, args: dict[str, Any], made: list[str]) -> dict[str, Any]:
-    tmp = remote.must("dc", "mktemp -d /tmp/lmn-squid-dc.XXXXXXXX", root=False).strip()
-    if not re.match(r"^/tmp/lmn-squid-dc\.[A-Za-z0-9]{8}$", tmp):
-        raise DcError("dc", f"unerwartetes Temp-Verzeichnis {tmp!r}")
-    made.append(tmp)
-    remote.must("dc", f"mkdir -p {shlex.quote(tmp)}/lmn_squid && : > "
-                f"{shlex.quote(tmp)}/lmn_squid/__init__.py", root=False)  # fmt: skip
-    for local, name in _bundle():
-        remote.put(str(local), f"{tmp}/{name}")
+    if made:
+        tmp = made[0]
+    else:
+        tmp = remote.must("dc", "mktemp -d /tmp/lmn-squid-dc.XXXXXXXX", root=False).strip()
+        if not re.match(r"^/tmp/lmn-squid-dc\.[A-Za-z0-9]{8}$", tmp):
+            raise DcError("dc", f"unerwartetes Temp-Verzeichnis {tmp!r}")
+        made.append(tmp)
+        remote.must("dc", f"mkdir -p {shlex.quote(tmp)}/lmn_squid && : > "
+                    f"{shlex.quote(tmp)}/lmn_squid/__init__.py", root=False)  # fmt: skip
+        for local, name in _bundle():
+            remote.put(str(local), f"{tmp}/{name}")
     encoded = base64.b64encode(json.dumps(args).encode("utf-8")).decode("ascii")
     # a root-only copy: the SSH user cannot swap a file between the copy and the start
     script = (
@@ -194,16 +228,13 @@ def result_of(data: dict[str, Any]) -> precheck.Result:
     return res
 
 
-def keytab_maker(login: DcLogin, connect_fn: Connector = sshsetup.connect) -> sshsetup.KeytabMaker:
+def keytab_maker(session: DcSession) -> sshsetup.KeytabMaker:
     """The keytab made on the DC (the same steps as ``sshsetup.local_keytab`` there)."""
 
     def make(fqdn: str, account: str, drop_old: bool) -> tuple[bytes, str, str, bool]:
         try:
-            answer = run_agent(
-                login,
-                "keytab",
-                {"fqdn": fqdn, "account": account, "drop_old": drop_old},
-                connect_fn,
+            answer = session.agent(
+                "keytab", {"fqdn": fqdn, "account": account, "drop_old": drop_old}
             )
         except DcError as exc:
             raise keytab_mod.KeytabError(exc.message) from None
@@ -220,16 +251,13 @@ def keytab_maker(login: DcLogin, connect_fn: Connector = sshsetup.connect) -> ss
     return make
 
 
-def keytab_check(login: DcLogin, connect_fn: Connector = sshsetup.connect) -> Callable[..., Any]:
+def keytab_check(session: DcSession) -> Callable[..., Any]:
     """precheck.keytab_target, run on the DC (its DNS, its sam.ldb)."""
 
     def check(fqdn: str, conn_host: str, conn_fqdn: str, account: str) -> precheck.Result:
         try:
-            answer = run_agent(
-                login,
-                "keytab_target",
-                {"fqdn": fqdn, "conn_host": conn_host, "conn_fqdn": conn_fqdn},
-                connect_fn,
+            answer = session.agent(
+                "keytab_target", {"fqdn": fqdn, "conn_host": conn_host, "conn_fqdn": conn_fqdn}
             )
         except DcError as exc:
             res = precheck.Result()

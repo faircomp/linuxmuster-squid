@@ -49,8 +49,9 @@ ATTRS = [
     "memberOf",
 ]
 MESSAGE = (
-    "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Log des "
-    "Plugin-Containers (docker logs edulution-plugin-lmn-squid)."
+    "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden (Einzelheiten: docker logs "
+    "edulution-plugin-lmn-squid). Beheben können es Global-Administratoren in der App "
+    "Squid-Proxy unter „Schulserver und Verzeichnis“."
 )
 
 

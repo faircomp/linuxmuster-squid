@@ -615,9 +615,23 @@ is not in `/usr/share/linuxmuster-squid-edulution/tested-versions`.
 
 **Remove.** `linuxmuster-squid-edulution unregister --user <global admin>` (the tiles need a
 login), then `apt remove linuxmuster-squid-edulution` (container and route gone, data kept) or
-`apt purge` (also the volume with the connections and settings, the compose project and
-`/etc/linuxmuster-squid-edulution`). The proxies keep running; remove the edulution host from
+`apt purge` (also the volume with the connections and settings, the plugin's images, the
+compose project and `/etc/linuxmuster-squid-edulution`). Forgot `unregister`? After a remove the
+command is still there until purge:
+`/var/lib/linuxmuster-squid-edulution/linuxmuster-squid-edulution unregister --user <global admin>`.
+`register`/`unregister`/`doctor` talk to Traefik on this host (loopback, certificate not
+checked); with `--url https://<host>` the certificate is verified (`--cafile`, or `--insecure`
+only for tests). The proxies keep running; remove the edulution host from
 their TLS allowlist if it should not come back.
+
+**When the directory cannot be read** (the DC's certificate was renewed, the bind password
+changed, the DC is down): the page *Squid-Proxy* shows a red hint and opens *Schulserver und
+Verzeichnis*; only these settings work then (ADR-024 amendment, for members of
+`role-globaladministrator`). Fetch the LDAPS certificate again and compare its fingerprint on the
+DC, enter the password again (`/etc/linuxmuster/.secret/<account>` on the DC), save, *Verbindung
+testen*, reload the page. *Internetnutzung* stays closed meanwhile. Last resort, as root on the
+edulution host: `docker exec -it edulution-plugin-lmn-squid sh` and edit
+`/var/lib/lmn-squid-edu/settings.json` (or purge and set up again).
 
 **Logs:** `docker logs edulution-plugin-lmn-squid` (requests without query strings or bodies,
 management actions with user and target, every request of the activity view with user, role
