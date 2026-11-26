@@ -331,7 +331,7 @@ function ActivityTab() {
           href={BASE + '/activity/'}
           data-test="link-activity-view"
           target="_top"
-          className="text-primary hover:underline"
+          className="text-link hover:underline"
         >
           Ansicht „Internetnutzung“ öffnen
         </a>
@@ -356,7 +356,7 @@ function StatusTab() {
         <Tr>
           <RowHead>Problem</RowHead>
           <Td>
-            <span className="text-colorDangerLight">{problemText(s.problem)}</span>
+            <span className="text-bad">{problemText(s.problem)}</span>
             <br />
             <small className="text-muted-foreground">{s.problem_detail || ''}</small>
           </Td>

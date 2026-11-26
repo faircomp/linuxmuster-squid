@@ -1040,7 +1040,11 @@ page answer, for the `<style>` elements Radix' scroll lock inserts (`get-nonce`)
 script, no external resource. Licence: the built pages combine GPL-3.0-or-later code with the
 AGPL-3.0-or-later ui-kit (GPLv3 §13); users of the pages over the network are offered the
 source (this public repository; README, debian/copyright). First version (until c3b1347):
-plain ES2020 modules without a build, replaced.
+plain ES2020 modules without a build, replaced. **Contrast (cold check ui-kit MA1):** every text reaches WCAG AA in both
+themes. edulution's status colours are made for its dark theme (green on light 1.2:1) and white on
+its primary blue is 4.24:1, so the pages use theme-specific status and link shades
+(`--lmn-ok/warn/bad/link`), a primary one step darker (`0 112 173`, white 5.4:1) and dark text on
+the green button; the walk checks it.
 **Stability over edulution updates (ANLEITUNG §8):** the plugin relies on the middleware file
 (`# version: v1.0`), the headers, the cookie and the endpoints `auth/verify`, `auth`,
 `appconfig`, `groups`, `health/version`; nothing in MongoDB, no edulution container is changed.

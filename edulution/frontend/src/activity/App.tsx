@@ -293,7 +293,7 @@ function RouteLink({
   );
 }
 
-const LINK = 'text-primary hover:underline';
+const LINK = 'text-link hover:underline';
 const BACK = cn(buttonVariants({ variant: 'btn-outline', size: 'sm' }), 'gap-1.5');
 
 window.addEventListener('popstate', onRoute);
@@ -989,7 +989,7 @@ function FailuresLine() {
       {S.failures.length + ' Proxy-Server lieferte(n) keine Daten für diese Ansicht. '}
       <LinkBtn
         test="btn-failures-toggle"
-        className="text-colorWarningLight underline"
+        className="text-warn underline"
         onClick={() => {
           S.showFailures = !S.showFailures;
           render();
@@ -1133,7 +1133,7 @@ function SortHead({ k, text, right }: { k: string; text: string; right?: boolean
       <button
         type="button"
         data-test={'sort-' + k}
-        className="font-bold uppercase tracking-wide hover:text-primary"
+        className="font-bold uppercase tracking-wide hover:text-link"
         onClick={() => sortBy(k)}
       >
         {text + arrow}
@@ -1396,7 +1396,7 @@ function Stat({ title, value, danger }: { title: string; value: string; danger?:
   return (
     <div className="liquid-glass flex flex-col items-center gap-2 rounded-lg px-3 py-3">
       <span className="text-xs text-muted-foreground">{title}</span>
-      <StatValue value={<span className={danger ? 'text-colorDangerLight' : ''}>{value}</span>} size="sm" />
+      <StatValue value={<span className={danger ? 'text-bad' : ''}>{value}</span>} size="sm" />
     </div>
   );
 }

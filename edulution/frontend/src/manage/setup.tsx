@@ -659,10 +659,10 @@ function wizardCreateInstance() {
 
 function CheckIcon({ status }: { status: string }) {
   if (status === 'ok') {
-    return <Icon name="check" className="text-colorSuccess" />;
+    return <Icon name="check" className="text-ok" />;
   }
   if (status === 'error') {
-    return <Icon name="x" className="text-colorDangerLight" />;
+    return <Icon name="x" className="text-bad" />;
   }
   return <Icon name="info" className="text-ciDarkBlue" />;
 }
@@ -766,7 +766,7 @@ function WizardDialog() {
                   <Td className="w-8">
                     <CheckIcon status={c.status} />
                   </Td>
-                  <Td className={c.status === 'error' ? 'text-colorDangerLight' : ''}>{c.message}</Td>
+                  <Td className={c.status === 'error' ? 'text-bad' : ''}>{c.message}</Td>
                 </Tr>
               ))}
             </Tbl>

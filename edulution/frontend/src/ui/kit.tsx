@@ -147,6 +147,8 @@ export const Btn = React.forwardRef<HTMLButtonElement, BtnProps & React.ButtonHT
       onClick={onClick}
       className={cn(
         'gap-1.5',
+        // edulution's green button carries white text at 2.1:1; dark text reaches 8.6:1 (MA1)
+        kind === 'success' && 'text-gray-950',
         !children && (small ? 'w-8 px-0' : 'w-9 px-0'),
         active && 'bg-primary text-primary-foreground hover:bg-primary',
         className,
@@ -181,7 +183,7 @@ export function LinkBtn({
       href={href || '#'}
       data-test={test}
       title={title || undefined}
-      className={cn('cursor-pointer text-primary hover:underline', className)}
+      className={cn('cursor-pointer text-link hover:underline', className)}
       onClick={(e) => {
         if (!href) {
           e.preventDefault();
@@ -197,9 +199,9 @@ export function LinkBtn({
 // ------------------------------------------------------------------ labels, alerts, spinner
 export type TagKind = 'success' | 'warning' | 'danger' | 'info' | 'default';
 const TAG: Record<TagKind, string> = {
-  success: 'border-colorSuccess/40 bg-colorSuccess/10 text-colorSuccess',
-  warning: 'border-colorWarningLight/50 bg-colorWarningLight/10 text-colorWarningLight',
-  danger: 'border-colorDanger/60 bg-colorDanger/15 text-colorDangerLight',
+  success: 'border-colorSuccess/40 bg-colorSuccess/10 text-ok',
+  warning: 'border-colorWarningLight/50 bg-colorWarningLight/10 text-warn',
+  danger: 'border-colorDanger/60 bg-colorDanger/15 text-bad',
   info: 'border-primary/60 bg-primary/20 text-foreground',
   default: 'border-transparent bg-accent text-foreground',
 };
@@ -255,12 +257,12 @@ export type AlertKind = 'info' | 'warning' | 'danger' | 'success';
 const ALERT: Record<AlertKind, { box: string; icon: IconName; iconClass: string }> = {
   info: { box: 'border-ciDarkBlue bg-ciDarkBlue/10 text-foreground', icon: 'info', iconClass: 'text-ciDarkBlue' },
   warning: {
-    box: 'border-colorWarningLight bg-colorWarningLight/10 text-colorWarningLight',
+    box: 'border-colorWarningLight bg-colorWarningLight/10 text-warn',
     icon: 'warn',
     iconClass: '',
   },
-  danger: { box: 'border-colorDanger bg-colorDanger/10 text-colorDangerLight', icon: 'error', iconClass: '' },
-  success: { box: 'border-colorSuccess bg-colorSuccess/10 text-colorSuccess', icon: 'ok', iconClass: '' },
+  danger: { box: 'border-colorDanger bg-colorDanger/10 text-bad', icon: 'error', iconClass: '' },
+  success: { box: 'border-colorSuccess bg-colorSuccess/10 text-ok', icon: 'ok', iconClass: '' },
 };
 
 export function Alert({
@@ -343,7 +345,7 @@ export function Field({
       {label ? <span className="text-sm font-bold leading-tight">{label}</span> : null}
       {children}
       {error ? (
-        <span className="text-xs text-colorDangerLight">{error}</span>
+        <span className="text-xs text-bad">{error}</span>
       ) : help ? (
         <span className="text-xs text-muted-foreground">{help}</span>
       ) : null}
@@ -538,7 +540,7 @@ export function Menu({
               key={itemTest}
               data-test={itemTest}
               title={(extra && extra.title) || undefined}
-              className={cn('py-2', extra && extra.danger && 'text-colorDangerLight')}
+              className={cn('py-2', extra && extra.danger && 'text-bad')}
               onSelect={() => {
                 fn();
                 render();
@@ -748,7 +750,7 @@ export function PageHeader({
     <div className="flex min-h-[4.5rem] flex-wrap items-start gap-x-4 gap-y-2 pb-3 pt-4">
       <div className="flex min-w-0 flex-col">
         <div className="flex h-10 items-center gap-3">
-          <Icon name={icon} className="h-7 w-7 text-primary" />
+          <Icon name={icon} className="h-7 w-7 text-link" />
           <h1 className="truncate text-lg font-semibold leading-none">{title}</h1>
         </div>
         {description ? <div className="mt-1 text-sm text-muted-foreground">{description}</div> : null}

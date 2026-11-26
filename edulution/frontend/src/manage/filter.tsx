@@ -488,7 +488,7 @@ export function FilterTab() {
         <CatalogLabel catalog={cat} />
         {cat.building ? <Tag kind="info">Aktualisierung läuft</Tag> : null}
         {cat.last_run && cat.last_run.state === 'failed' ? (
-          <span className="text-sm text-colorDangerLight">
+          <span className="text-sm text-bad">
             {'Letzte Aktualisierung fehlgeschlagen: ' + (cat.last_run.error || '')}
           </span>
         ) : null}
@@ -515,7 +515,7 @@ export function FilterTab() {
           {cat.problems.map((p: Json) => (
             <div
               key={p.name}
-              className={cn('flex items-center gap-1.5', p.old ? 'text-colorDangerLight' : 'text-colorWarningLight')}
+              className={cn('flex items-center gap-1.5', p.old ? 'text-bad' : 'text-warn')}
             >
               <Icon name="warn" />
               {p.name +
@@ -871,12 +871,12 @@ function CategoryRow({ f, c, zone }: { f: Json; c: Json; zone: string }) {
         />
         <Tag kind={CAT_STATE[st][1]}>{CAT_STATE[st][0]}</Tag>
         {c.fail_closed ? (
-          <span className="text-colorDangerLight" title="Jugendschutz: Anfragen werden abgelehnt, solange der Katalog fehlt">
+          <span className="text-bad" title="Jugendschutz: Anfragen werden abgelehnt, solange der Katalog fehlt">
             <Icon name="child" />
           </span>
         ) : null}
         {c.warning || v.warning ? (
-          <span className="text-colorWarningLight" title={(c.warning || '') + ' ' + (v.warning || '')}>
+          <span className="text-warn" title={(c.warning || '') + ' ' + (v.warning || '')}>
             <Icon name="warn" />
           </span>
         ) : null}
@@ -932,12 +932,12 @@ function CategoryRow({ f, c, zone }: { f: Json; c: Json; zone: string }) {
             </div>
           ) : null}
           {c.warning ? (
-            <div className="flex items-center gap-1 text-colorWarningLight">
+            <div className="flex items-center gap-1 text-warn">
               <Icon name="warn" /> {c.warning}
             </div>
           ) : null}
           {v.warning ? (
-            <div className="flex items-center gap-1 text-colorWarningLight">
+            <div className="flex items-center gap-1 text-warn">
               <Icon name="warn" /> {v.warning}
             </div>
           ) : null}
@@ -950,7 +950,7 @@ function CategoryRow({ f, c, zone }: { f: Json; c: Json; zone: string }) {
                 (src.last_modified || src.fetched
                   ? ', Stand ' + (src.last_modified || F.timeText(src.fetched, f.catalog.timezone))
                   : '')}
-              {!src.in_catalog ? <span className="text-colorWarningLight">, noch nicht geladen</span> : null}
+              {!src.in_catalog ? <span className="text-warn">, noch nicht geladen</span> : null}
             </div>
           ))}
         </div>
@@ -1201,7 +1201,7 @@ function BulkDialog() {
               <Td>{r.conn.display_name}</Td>
               <Td>
                 <small>
-                  <span className="text-colorSuccess">{'+' + r.diff.on}</span>
+                  <span className="text-ok">{'+' + r.diff.on}</span>
                   {' / '}
                   <Muted>{'−' + r.diff.off}</Muted>
                   <Muted>{' (jetzt ' + r.diff.now + ')'}</Muted>
@@ -1337,7 +1337,7 @@ function OverviewDialog() {
                   </Tag>
                 ) : null}
               </Td>
-              <Td className="sticky right-0 bg-[rgb(18,20,24)] text-right">
+              <Td className="sticky right-0 bg-background text-right">
                 <Btn
                   test={'btn-overview-filter-' + row.conn.name + '-' + row.inst.name}
                   small

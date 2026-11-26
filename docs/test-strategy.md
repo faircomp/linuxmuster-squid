@@ -237,7 +237,12 @@ students' activity; students 403); the proxy's audit names the checked identity.
 headless Chromium (1366×768) through Traefik over every page, tab and dialog for global admin,
 school admin, teacher, a teacher without classes and a student (dialogs must fit the window);
 a console error, a page error, a 5xx or an unexpected 4xx fails the step. The plugin's log is
-searched for tokens and passwords. `edulution_it.sh broken` appends a throwing line to the page
+searched for tokens and passwords. After every step and with every dialog open, the walk measures the WCAG AA contrast of every
+visible text (text colour against the composited background it sits on; 4.5:1, large text 3:1,
+disabled controls exempt); the management walk runs in the dark and in the light theme
+(`prefers-color-scheme`), the activity walks in one each. Against the colours of 29350a8 it
+reported 69 failing steps (status tags 1.5:1 and danger tags 2.2:1 in light, white on edulution's
+primary 4.24:1). `edulution_it.sh broken` appends a throwing line to the page
 script: it must fail (it does: every role's first page). Lab mode of `browser.py`: `EDU_URL`,
 `EDU_PASSWORD` log in through edulution's real login form.
 

@@ -26,14 +26,77 @@ CONN = os.environ.get("IT_CONN", K.split("-", 1)[0])
 CLASS_TILE = os.environ.get("IT_CLASS", "class-5a")
 STUDENT = os.environ.get("IT_STUDENT", "dstest01")
 FAILS: list[str] = []
+# WCAG 2.x AA contrast of every visible text after every step (cold check ui-kit MA1): the text
+# colour against the background it really sits on (the element's and its ancestors'
+# background colours composited, translucent layers included). Normal text 4.5:1, large text
+# (24 px, or 18.66 px bold) 3:1; disabled controls are exempt, as WCAG says. CONTRAST=0
+# switches it off (the lab's frame walk cannot see through to edulution's background).
+CONTRAST = os.environ.get("CONTRAST", "1") == "1"
+CONTRAST_JS = r"""
+() => {
+  const parse = (c) => {
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    if (!m) return [0, 0, 0, 0];
+    const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  };
+  const over = (top, under) => {
+    const a = top[3] + under[3] * (1 - top[3]);
+    if (a === 0) return [0, 0, 0, 0];
+    return [0, 1, 2].map((i) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a).concat([a]);
+  };
+  const lum = (c) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const background = (el) => {
+    const layers = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const bg = parse(getComputedStyle(e).backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] >= 1) break;
+    }
+    let c = [255, 255, 255, 1];  // no opaque layer at all: the canvas
+    if (layers.length && layers[layers.length - 1][3] >= 1) c = layers.pop();
+    for (let i = layers.length - 1; i >= 0; i--) c = over(layers[i], c);
+    return c;
+  };
+  const out = [];
+  for (const el of document.querySelectorAll('body *')) {
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(' ');
+    if (!own || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'OPTION', 'TITLE'].includes(el.tagName)) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility !== 'visible' || !el.getClientRects().length) continue;
+    if (el.closest('[disabled],[aria-disabled="true"],[data-disabled]')) continue;
+    let opacity = 1;
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    if (opacity < 0.95) continue;  // faded = inactive in this UI (disabled look)
+    const bg = background(el);
+    const fg = over(parse(st.color), bg);
+    const [a, b] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    const ratio = (a + 0.05) / (b + 0.05);
+    const size = parseFloat(st.fontSize), bold = Number(st.fontWeight) >= 700;
+    const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
+    if (ratio + 0.005 < need) {
+      const t = el.closest('[data-test]');
+      out.push(`${ratio.toFixed(2)}<${need} "${own.slice(0, 40)}" in ${t ? t.getAttribute('data-test') : el.tagName}`
+        + ` fg=${fg.slice(0, 3).map(Math.round)} bg=${bg.slice(0, 3).map(Math.round)}`);
+    }
+  }
+  return [...new Set(out)];
+}
+"""
 SHOTS = os.environ.get("SHOTS", "")
 
 
 class Run:
-    def __init__(self, browser, user):
+    def __init__(self, browser, user, scheme="dark"):
         self.user = user
+        self.scheme = scheme
         self.ctx = browser.new_context(
-            ignore_https_errors=True, viewport={"width": 1366, "height": 768}
+            ignore_https_errors=True,
+            viewport={"width": 1366, "height": 768},
+            color_scheme=scheme,
         )
         if "EDU_PASSWORD" not in os.environ:
             self.ctx.add_cookies(
@@ -120,6 +183,7 @@ class Run:
         try:
             fn()
             self.page.wait_for_timeout(500)
+            self.check_contrast()
         except Exception as exc:  # noqa: BLE001 - every failure is one failed step
             self.errors.append(
                 f"{type(exc).__name__}: {str(exc).splitlines()[0][:300]}"
@@ -134,6 +198,13 @@ class Run:
                 )
         else:
             print(f"ok   {self.user}: {label}")
+
+    def check_contrast(self):
+        """Every visible text of the current state against WCAG AA (see CONTRAST_JS)."""
+        if not CONTRAST:
+            return
+        for line in self.page.evaluate(CONTRAST_JS):
+            self.errors.append(f"contrast ({self.scheme}): {line}")
 
     def goto(self, path, expect):
         self.page.goto(BASE + path)
@@ -154,6 +225,8 @@ class Run:
             raise AssertionError(
                 f"{dlg} is {box['height']:.0f}px high, taller than the window"
             )
+        self.page.wait_for_timeout(400)  # the opening animation (fade-in) is over
+        self.check_contrast()
         self.click(closer)
         self.t(dlg).wait_for(state="hidden", timeout=10000)
 
@@ -351,15 +424,17 @@ def denied_manage(r):
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        r = Run(browser, "global-admin")
-        global_admin(r)
-        r.close()
+        # the whole management walk in both themes (cold check ui-kit MA1)
+        for scheme in ("dark", "light"):
+            r = Run(browser, "global-admin", scheme)
+            global_admin(r)
+            r.close()
         # the lab's AD has no teacher in a class (AD changes need Kevin's OK): IT_TEACHER=0
         walkers = [("pgmadmin", CLASS_TILE)]
         if os.environ.get("IT_TEACHER", "1") == "1":
             walkers.append(("dslehr01", CLASS_TILE))
-        for user, tile in walkers:
-            r = Run(browser, user)
+        for n, (user, tile) in enumerate(walkers):
+            r = Run(browser, user, ("light", "dark")[n % 2])
             denied_manage(r)
             activity(r, tile)
             r.close()

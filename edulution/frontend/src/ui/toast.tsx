@@ -46,9 +46,9 @@ export function toast(text: string, kind?: ToastKind): void {
 
 const ICON = { success: faCircleCheck, info: faCircleInfo, warning: faTriangleExclamation, error: faCircleXmark };
 const ICON_CLASS = {
-  success: 'text-colorSuccess',
+  success: 'text-ok',
   info: 'text-ciDarkBlue',
-  warning: 'text-colorWarning',
+  warning: 'text-warn',
   error: 'text-destructive',
 };
 

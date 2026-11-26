@@ -10,5 +10,16 @@ export default {
   presets: [uiKit],
   darkMode: ['class'],
   content: ['./*.html', './src/**/*.{ts,tsx}', './node_modules/@edulution-io/ui-kit/**/*.js'],
+  theme: {
+    extend: {
+      // text colours with WCAG AA contrast in both themes (src/styles.css, cold check MA1)
+      colors: {
+        ok: 'rgb(var(--lmn-ok) / <alpha-value>)',
+        warn: 'rgb(var(--lmn-warn) / <alpha-value>)',
+        bad: 'rgb(var(--lmn-bad) / <alpha-value>)',
+        link: 'rgb(var(--lmn-link) / <alpha-value>)',
+      },
+    },
+  },
   plugins: [animate],
 };
