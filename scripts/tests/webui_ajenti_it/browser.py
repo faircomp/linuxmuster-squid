@@ -16,7 +16,20 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-BASE = "http://127.0.0.1:8000"
+# Lab mode (the real WebUI on the school server): WEBUI_BASE=https://10.250.0.10, WEBUI_PASSWORD,
+# and the lab's names for the connection, a class with data, a student and a domain of theirs,
+# a student of another class; IT_TEACHER=0 when no test teacher is in a class (the lab's AD).
+BASE = os.environ.get("WEBUI_BASE", "http://127.0.0.1:8000")
+PASSWORD = os.environ.get("WEBUI_PASSWORD", "x")
+CONN = os.environ.get("IT_CONN", "lab")
+CLASS = os.environ.get("IT_CLASS", "5a")
+STUDENT = os.environ.get("IT_STUDENT", "s5a1")
+DOMAIN = os.environ.get("IT_DOMAIN", "lotto.example")
+OTHER = os.environ.get("IT_OTHER_STUDENT", "s6b1")
+TEACHER_IN_CLASS = os.environ.get("IT_TEACHER", "1") == "1"
+# The lab keeps two connections to proxies with an older control plane (lmnt-sqa/sqb): their
+# activity endpoint answers 409 too_old, which the page shows as such. IT_ALLOW_409=1 accepts it.
+EXTRA_ALLOWED = {409} if os.environ.get("IT_ALLOW_409") == "1" else set()
 FAILS: list[str] = []
 COVERED: list[str] = []
 MGMT = "/view/lmn/squid"
@@ -83,7 +96,7 @@ class Probe:
         forbid=(),
     ):
         self.errors.clear()
-        self.allowed = set(allowed)
+        self.allowed = set(allowed) | EXTRA_ALLOWED
         try:
             if url is not None:
                 self.page.goto(BASE + url, wait_until="networkidle")
@@ -138,7 +151,7 @@ def login(page, user):
     page.goto(BASE + "/view/login/normal", wait_until="networkidle")
     r = page.request.post(
         BASE + "/api/core/auth",
-        data={"username": user, "password": "x", "mode": "normal"},
+        data={"username": user, "password": PASSWORD, "mode": "normal"},
     )
     if r.status != 200 or not r.json().get("success"):
         raise RuntimeError(f"login {user}: {r.status} {r.text()[:200]}")
@@ -191,10 +204,11 @@ def management_admin(probe):
         "management: section access log of the internet use", MGMT + "?section=audit"
     )
     inst = probe.page.evaluate(
-        """() => { let n = null; document.querySelectorAll('.ng-scope').forEach((e) => {
+        """(CONN) => { let n = null; document.querySelectorAll('.ng-scope').forEach((e) => {
             const s = angular.element(e).scope();
-            if (!n && s && s.servers && s.servers.lab && (s.servers.lab.instances || []).length) {
-                n = s.servers.lab.instances[0].name; } }); return n; }"""
+            if (!n && s && s.servers && s.servers[CONN] && (s.servers[CONN].instances || []).length) {
+                n = s.servers[CONN].instances[0].name; } }); return n; }""",
+        CONN,
     )
     if not inst:
         FAILS.append(f"{probe.role}: management: no instance listed")
@@ -211,18 +225,18 @@ def management_admin(probe):
         "activity",
     ):
         probe.step(
-            f"instance page, tab {tab}", f"{MGMT}?conn=lab&name={inst}&tab={tab}"
+            f"instance page, tab {tab}", f"{MGMT}?conn={CONN}&name={inst}&tab={tab}"
         )
     # the bulk dialog lives on the filter tab (it starts from the open instance's filter)
     probe.step(
-        "instance page, tab filter again", f"{MGMT}?conn=lab&name={inst}&tab=filter"
+        "instance page, tab filter again", f"{MGMT}?conn={CONN}&name={inst}&tab=filter"
     )
     dialog(
         probe, "apply the filter to several instances (bulk)", "s.openBulk();", "bulk"
     )
     probe.step("management: servers again", MGMT)
-    c = "s.connections[0]"
-    i = "s.servers[s.connections[0].name].instances[0]"
+    c = f"s.connections.find((x) => x.name === '{CONN}')"
+    i = f"s.servers['{CONN}'].instances[0]"
     a = f"({i}.activity || {{name: {i}.name, retention_days: 7}})"
     for entry in [
         ("add connection", "s.addConnection();", "connForm"),
@@ -254,48 +268,50 @@ def activity_views(probe, teacher=False, school=""):
     # a global administrator chooses the school first (the page's links then carry it)
     q = f"school={school}&" if school else ""
     probe.step("internet use: start", ACT + (f"?school={school}" if school else ""))
-    probe.step("internet use: class 5a", ACT + f"?{q}group=class:5a", expect="s5a1")
+    probe.step(
+        f"internet use: class {CLASS}", ACT + f"?{q}group=class:{CLASS}", expect=STUDENT
+    )
     for kind in ("blocked", "domains"):
         probe.step(
-            f"internet use: class 5a, {kind}",
+            f"internet use: class {CLASS}, {kind}",
             action=lambda p, k=kind: scope_call(p, f"s.toggleAgg('{k}');"),
         )
     probe.step(
-        "internet use: class 5a, who was on",
-        action=lambda p: scope_call(p, "s.searchFor('lotto.example');"),
+        f"internet use: class {CLASS}, who was on",
+        action=lambda p: scope_call(p, f"s.searchFor('{DOMAIN}');"),
     )
     if not teacher:
         probe.step(
-            "internet use: class 5a with teachers",
+            f"internet use: class {CLASS} with teachers",
             action=lambda p: scope_call(p, "s.toggleTeachers();"),
         )
     probe.step(
-        "internet use: student s5a1, day",
-        ACT + f"?{q}user=s5a1",
-        expect="lotto.example",
+        f"internet use: student {STUDENT}, day",
+        ACT + f"?{q}user={STUDENT}",
+        expect=DOMAIN,
     )
     probe.step(
-        "internet use: student s5a1, school hours",
+        f"internet use: student {STUDENT}, school hours",
         action=lambda p: scope_call(p, "s.setPart('school');"),
     )
     probe.step(
-        "internet use: student s5a1, a domain",
-        action=lambda p: scope_call(p, "s.openDomain({domain: 'lotto.example'});"),
+        f"internet use: student {STUDENT}, a domain",
+        action=lambda p: scope_call(p, f"s.openDomain({{domain: '{DOMAIN}'}});"),
     )
     probe.step(
-        "internet use: student s5a1, previous day",
+        f"internet use: student {STUDENT}, previous day",
         action=lambda p: scope_call(p, "s.shiftDay(-1);"),
     )
     if teacher:
         probe.step(
             "internet use: student of another class refused",
-            ACT + "?user=s6b1",
+            ACT + f"?user={OTHER}",
             allowed=(404,),
             expect=NOT_YOURS,
             forbid=(NO_TOAST,),
         )
     else:
-        probe.step("internet use: student s6b1", ACT + f"?{q}user=s6b1")
+        probe.step(f"internet use: student {OTHER}", ACT + f"?{q}user={OTHER}")
         # a person outside the scope: the page's own message, no toast (cold recheck m1)
         probe.step(
             "internet use: person outside the scope refused",
@@ -317,7 +333,9 @@ def main():
             "pgmadmin": lambda p: (management_refused(p), activity_views(p)),
             "dslehr01": lambda p: (
                 management_refused(p),
-                activity_views(p, teacher=True),
+                activity_views(p, teacher=True)
+                if TEACHER_IN_CLASS
+                else p.step("internet use: start (teacher without a class)", ACT),
             ),
             "dsextra01": lambda p: (
                 management_refused(p),
@@ -328,7 +346,9 @@ def main():
         }
         for user, plan in plans.items():
             ctx = browser.new_context(
-                locale="de-DE", viewport={"width": 1366, "height": 768}
+                locale="de-DE",
+                viewport={"width": 1366, "height": 768},
+                ignore_https_errors=True,
             )
             page = ctx.new_page()
             login(page, user)
