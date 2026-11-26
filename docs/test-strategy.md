@@ -221,7 +221,9 @@ teacher see teachers turns the suite red (one to three failing tests each).
 The pages (`edulution/frontend`, React + ui-kit): `scripts/tests/edulution_frontend.sh` (CI fast
 tier and `run.sh e2e`) runs `npm ci --ignore-scripts`, `tsc` and two builds from fresh copies in
 the pinned Node image of the Dockerfile and requires byte-identical output, no inline script or
-style element, no external URL, the third-party licence file with the ui-kit's AGPL entry and
+style element, no external URL (in the pages and the CSS; in the JS bundles every URL must be on an
+explicit allowlist: XML namespaces, React's error-decoder text, the source link, the form's
+placeholder; an injected `fetch('https://evil.example/…')` turns it red), the third-party licence file with the ui-kit's AGPL entry and
 `build-info.json`.
 
 Heavy tier, `scripts/tests/edulution_it.sh` (in `run.sh e2e`; Docker, `traefik:v3.7.19` and the
