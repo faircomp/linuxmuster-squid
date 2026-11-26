@@ -41,6 +41,11 @@ override_dh_auto_install-arch:
 override_dh_auto_install-indep:
 	/usr/bin/python3 -I webui/build_plugin.py webui/lmn_squid "$(WEBUI_PLUGIN)"
 
+# The edulution plugin's host command (ADR-024): stdlib Python, as a command without suffix.
+execute_after_dh_install-indep:
+	install -D -m 0755 edulution/host/linuxmuster_squid_edulution.py \
+		"$(CURDIR)/debian/$(PKG)-edulution/usr/sbin/$(PKG)-edulution"
+
 override_dh_auto_clean:
 	rm -rf controlplane/build controlplane/*.egg-info
 	find webui -name __pycache__ -prune -exec rm -rf {} +

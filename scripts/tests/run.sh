@@ -109,6 +109,10 @@ unit(){
     run_step "pytest" pytest pytest -q controlplane/tests
     run_step "mypy (webui)"   mypy   mypy --config-file webui/pyproject.toml webui/lmn_squid webui/build_plugin.py
     run_step "pytest (webui)" pytest pytest -q webui/tests
+    # the edulution plugin: apart from webui/tests (both import a package named lmn_squid)
+    run_step "mypy (edulution)" mypy mypy --config-file edulution/pyproject.toml \
+      edulution/lmnsquid_edu edulution/host/linuxmuster_squid_edulution.py edulution/build_app.py
+    run_step "pytest (edulution)" pytest pytest -q edulution/tests
   else
     skip "unit" "no control-plane code yet"
   fi

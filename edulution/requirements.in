@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What the edulution plugin's container needs besides Python's standard library (ADR-024):
+# paramiko (SSH to a new proxy VM and to the DC, as the WebUI plugin), ldap3 (the scope from
+# the AD over LDAPS), PyYAML (the shared connection file). Compiled with hashes into
+# edulution/requirements.lock by packaging/lock-deps.sh; the image installs only that lock.
+paramiko>=3.2
+ldap3
+pyyaml

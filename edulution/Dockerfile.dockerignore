@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build context of edulution/Dockerfile (the repository root): only what the image needs.
+*
+!edulution/requirements.lock
+!edulution/build_app.py
+!edulution/lmnsquid_edu/*.py
+!edulution/static
+!edulution/build/packages
+!webui/lmn_squid/*.py
+!scripts/provision-keytab.sh

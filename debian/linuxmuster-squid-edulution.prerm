@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# Removing the package removes the container and the Traefik route (the data volume stays
+# until purge). An upgrade keeps both: the new postinst moves the container to its image.
+if [ "$1" = remove ]; then
+    linuxmuster-squid-edulution down || true
+    if [ -e /var/lib/linuxmuster-squid-edulution/registered ]; then
+        echo "linuxmuster-squid-edulution: the app tiles stay in edulution; remove them with"
+        echo "  linuxmuster-squid-edulution unregister --user <global admin>  (before removing)"
+        echo "  or in edulution: Einstellungen -> Apps"
+    fi
+fi
+
+#DEBHELPER#
+exit 0

@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# purge: the plugin's data (connections with the proxies' tokens, the directory account) in
+# the Docker volume, the compose project and the command's own configuration and state.
+if [ "$1" = purge ]; then
+    project=/srv/docker/edulution-plugin-lmn-squid
+    conf=/etc/linuxmuster-squid-edulution/plugin.conf
+    if [ -f "$conf" ]; then
+        found=$(sed -n 's/^PROJECT_DIR=//p' "$conf" | tail -n 1)
+        case "$found" in
+            /srv/*|/opt/*) project=$found ;;
+        esac
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        docker rm -f edulution-plugin-lmn-squid >/dev/null 2>&1 || true
+        docker volume rm edulution-plugin-lmn-squid-data >/dev/null 2>&1 || true
+    fi
+    rm -rf "$project" /etc/linuxmuster-squid-edulution /var/lib/linuxmuster-squid-edulution
+fi
+
+#DEBHELPER#
+exit 0

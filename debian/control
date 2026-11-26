@@ -39,3 +39,20 @@ Description: linuxmuster.net WebUI plugin for linuxmuster-squid proxy servers
  logs, blocklist and noauth list, updates) over their TLS listener with a
  pinned certificate. Global administrators only. Install linuxmuster-squid
  on the proxy host itself.
+
+Package: linuxmuster-squid-edulution
+Architecture: all
+Depends: ${misc:Depends},
+         python3,
+         iproute2
+Recommends: docker-ce | docker.io,
+            docker-compose-plugin | docker-compose-v2
+Description: edulution plugin for linuxmuster-squid proxy servers
+ Two edulution apps on the edulution host: "Squid-Proxy" (global
+ administrators: proxy servers, instances, filter, lists, updates, logs,
+ setup of new proxy hosts, keytab) and "Internetnutzung" (teachers and
+ administrators, scope from the AD like the WebUI's view). A container
+ behind edulution's Traefik (forwardAuth edulution-keycloak-auth) with its
+ own pinned connections to the control planes. The container image is not
+ part of this package; load it with docker load, then run
+ linuxmuster-squid-edulution up and register.

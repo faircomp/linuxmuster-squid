@@ -233,6 +233,16 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
   * Setting up a proxy host again from the WebUI keeps the clients its TLS
     listener already allows (tls_allowed_clients) and adds the school
     server, instead of replacing the list.
+  * New package linuxmuster-squid-edulution (same version, from this
+    source) for the edulution host (2.3.117 or newer): the apps
+    "Squid-Proxy" (global administrators: everything the WebUI plugin's
+    management page does) and "Internetnutzung" (teachers, school and
+    global administrators, scope from the AD as in the WebUI) in a
+    container behind edulution's Traefik, with its own pinned connections
+    to the proxies and nothing new on the school server. Actions that need
+    the school server (precheck, keytab) ask for its SSH login each time.
+    The container image is loaded separately; then
+    "linuxmuster-squid-edulution up" and "register" (docs/operations.md).
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

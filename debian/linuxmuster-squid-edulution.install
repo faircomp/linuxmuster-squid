@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The edulution host's side of the plugin (ADR-024); the command itself is installed by
+# debian/rules (execute_after_dh_install-indep) as /usr/sbin/linuxmuster-squid-edulution.
+edulution/host/docker-compose.yml	usr/share/linuxmuster-squid-edulution/
+edulution/host/tested-versions	usr/share/linuxmuster-squid-edulution/
+edulution/host/traefik/plugin-lmn-squid.yml	usr/share/linuxmuster-squid-edulution/traefik/
+edulution/host/icons/squidproxy.svg	usr/share/linuxmuster-squid-edulution/icons/
+edulution/host/icons/internetnutzung.svg	usr/share/linuxmuster-squid-edulution/icons/

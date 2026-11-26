@@ -85,6 +85,8 @@ jobs:
             pytest==9.1.1 \
             pytest-asyncio types-PyYAML
           pip install --require-hashes --no-deps --only-binary :all: -r controlplane/requirements.lock
+          # the edulution plugin's image dependencies (paramiko, ldap3; PyYAML is the same pin)
+          pip install --require-hashes --no-deps --only-binary :all: -r edulution/requirements.lock
           pip install --no-deps ./controlplane
           pip check
       - name: ruff check
@@ -110,6 +112,12 @@ jobs:
       # planes (lmnsquid app, fake Docker) on a TLS listener with a self-signed certificate.
       - name: pytest (WebUI plugin)
         run: pytest -q webui/tests
+      - name: mypy (edulution plugin)
+        run: mypy --config-file edulution/pyproject.toml edulution/lmnsquid_edu edulution/host/linuxmuster_squid_edulution.py edulution/build_app.py
+      # The edulution plugin's real HTTP server (identity, CSRF, roles, scope) against real
+      # control planes; apart from webui/tests, both import a package named lmn_squid.
+      - name: pytest (edulution plugin)
+        run: pytest -q edulution/tests
       - name: shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck && shellcheck --severity=warning $(git ls-files '*.sh') debian/*.preinst debian/*.postinst debian/*.prerm debian/*.postrm
       - name: reuse (license compliance)
