@@ -176,5 +176,8 @@ network must offer those users the corresponding source. That source is this pub
 <https://github.com/edulution-io/ui-kit> / the `@edulution-io/ui-kit` package on npm. The
 licence texts of every bundled npm package are served with the pages as
 `/plugin/lmn-squid/static/THIRD-PARTY-LICENSES.txt` and are in the image under
-`/opt/lmn-squid-edu/static/`. See ADR-015 (addendum) and ADR-024.
+`/opt/lmn-squid-edu/static/`. The ui-kit also carries branding conditions of Digitale Schule
+Innovationsberatung GmbH for the name and logos of edulution (`LICENSE_EXCEPTIONS.md`, bundled
+unmodified); how they meet this plugin is described, not decided, in ADR-024. See ADR-015
+(addendum) and ADR-024. Both apps link the source and the licence texts in their footer.
 

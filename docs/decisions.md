@@ -1044,7 +1044,22 @@ plain ES2020 modules without a build, replaced. **Contrast (cold check ui-kit MA
 themes. edulution's status colours are made for its dark theme (green on light 1.2:1) and white on
 its primary blue is 4.24:1, so the pages use theme-specific status and link shades
 (`--lmn-ok/warn/bad/link`), a primary one step darker (`0 112 173`, white 5.4:1) and dark text on
-the green button; the walk checks it.
+the green button; the walk checks it. **The ui-kit's `LICENSE_EXCEPTIONS.md` (cold check ui-kit m2; described here,
+Kevin decides):** besides the AGPL text, the ui-kit 2.3.117 ships branding conditions of Digitale
+Schule Innovationsberatung GmbH: the name *edulution*, its logos and trademarks are DSI's; whoever
+redistributes, modifies or derives from *this software* must keep its original branding, logo and
+name and must not change or remove them in a way that misrepresents its origin; the name or
+branding must not be used in *unrelated* projects, products or services without DSI's
+authorisation; a modified version with other branding needs DSI's prior written approval
+(info@edulution.io). How it meets this plugin: the ui-kit is bundled unmodified (its package name,
+licence files and these conditions travel with it in THIRD-PARTY-LICENSES.txt); the plugin uses no
+edulution logo (its tile icons and page icons are its own); it names *edulution* only to say what
+it is for (the package `linuxmuster-squid-edulution`, "edulution plugin" in texts, the footer line
+naming the ui-kit) and is itself a plugin for edulution, i.e. not an unrelated product. Open
+questions for Kevin: whether the package name and descriptions count as an authorised or
+descriptive use or need DSI's consent; and how these conditions relate to AGPL-3.0 section 7, under
+which a recipient may remove "further restrictions" (whether they are such, or permitted
+trademark terms under section 7(e), is a legal question, not answered here).
 **Stability over edulution updates (ANLEITUNG §8):** the plugin relies on the middleware file
 (`# version: v1.0`), the headers, the cookie and the endpoints `auth/verify`, `auth`,
 `appconfig`, `groups`, `health/version`; nothing in MongoDB, no edulution container is changed.

@@ -26,6 +26,11 @@ Comment: The source of the edulution plugin's pages. They are not part of any bi
  (https://github.com/faircomp/linuxmuster-squid, edulution/frontend/) and
  https://github.com/edulution-io/ui-kit. The image serves the licence texts of every
  bundled npm package as static/THIRD-PARTY-LICENSES.txt.
+ The ui-kit also ships LICENSE_EXCEPTIONS.md, branding conditions of
+ Digitale Schule Innovationsberatung GmbH for the name and logos of edulution
+ (keep the branding when redistributing it, no use of the name in unrelated
+ products without authorisation); it is bundled unmodified and its text is in
+ THIRD-PARTY-LICENSES.txt. Assessment in docs/decisions.md, ADR-024.
 
 License: GPL-3.0+
  This program is free software: you can redistribute it and/or modify
