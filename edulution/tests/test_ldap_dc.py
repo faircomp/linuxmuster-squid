@@ -247,3 +247,41 @@ def test_a_keytab_job_uses_one_ssh_session(monkeypatch: pytest.MonkeyPatch) -> N
         "sudo -K",
         "close",
     ]
+
+
+def test_login_check_uses_the_session_of_the_action(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recheck finding 3: the login check (SSH + sudo) runs in the session the keytab then
+    uses; a refused sudo or SSH login is dc_auth."""
+    connects: list[str] = []
+    status = {"true": 1}
+
+    class Remote:
+        def __init__(self, *a: Any) -> None:
+            pass
+
+        def run(self, script: str, **kw: Any) -> tuple[int, str]:
+            return status.get(script, 0), ""
+
+    monkeypatch.setattr(dc.sshsetup, "Remote", Remote)
+    monkeypatch.setattr(dc, "_agent", lambda *a: {"precheck": {"checks": []}})
+    login = dc.DcLogin("10.0.0.1", "admin", "pw", "pw", "ssh-ed25519", "AAAA")
+
+    class Client:
+        def close(self) -> None:
+            pass
+
+    session = dc.DcSession(login, lambda *a: connects.append(a[0]) or Client())
+    with pytest.raises(dc.DcError) as err:
+        session.login_check()
+    assert err.value.code == "dc_auth" and "sudo" in err.value.message
+    status["true"] = 0
+    session.login_check()
+    session.agent("keytab_target", {})
+    assert connects == ["10.0.0.1"]
+
+    def refuse(*a: Any) -> Any:
+        raise RuntimeError("Authentication failed.")
+
+    with pytest.raises(dc.DcError) as err:
+        dc.DcSession(login, refuse).login_check()
+    assert err.value.code == "dc_auth"

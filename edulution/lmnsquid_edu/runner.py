@@ -60,6 +60,16 @@ def main(argv: list[str]) -> int:
                     payload, rep, store=store, package_dir=PACKAGE_DIR, make_keytab=maker
                 )
             elif payload.get("kind") == "keytab":
+                # the login first, in the session the job then uses: the route waits for
+                # this result and answers a wrong DC password at once (recheck finding 3)
+                try:
+                    session.login_check()
+                except dc.DcError as exc:
+                    rep.result(dc_login="failed", dc_message=exc.message)
+                    rep.set("keytab", "failed", exc.message + " Im AD wurde nichts geändert.")
+                    rep.finish("Anmeldung am Schulserver fehlgeschlagen")
+                    return 0
+                rep.result(dc_login="ok")
                 sshsetup.run_keytab(
                     payload, rep, store=store, check=dc.keytab_check(session), make_keytab=maker
                 )

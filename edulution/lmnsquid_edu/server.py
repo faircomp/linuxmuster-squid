@@ -24,6 +24,7 @@ import mimetypes
 import os
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -50,6 +51,7 @@ EDU_HOST_IP = os.environ.get("LMNSQUID_EDU_HOST_IP", "")
 MANAGE = "/api/lmn/squid"
 ACTIVITY = "/api/lmn/squid-activity"
 MAX_BODY = 1024 * 1024
+DC_LOGIN_WAIT = 30.0  # the keytab route waits this long for the job's DC login
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
@@ -553,9 +555,32 @@ class App:
                 "user=%s keytab conn=%s fqdn=%s drop_old_key=%s dc_user=%s job=%s",
                 caller.user, conn, fqdn, drop_old, login.user, job,
             )  # fmt: skip
+            # the job logs in to the DC first; a wrong login is answered here at once (409),
+            # in the job's own session, so no second login for the check (finding 3)
+            login_state = self._wait_dc_login(job)
+            if login_state.get("dc_login") == "failed":
+                raise ServiceError(
+                    409,
+                    {
+                        "error": "dc_auth",
+                        "message": str(login_state.get("dc_message") or "Anmeldung fehlgeschlagen"),
+                        "job": job,
+                    },
+                )
             return {"job": job}
         finally:
             _scrub(body)
+
+    def _wait_dc_login(self, job: str) -> dict[str, Any]:
+        """The job's result once its DC login was tried (or {} after DC_LOGIN_WAIT)."""
+        deadline = _now() + DC_LOGIN_WAIT
+        while _now() < deadline:
+            state = jobs.load(job, self.job_dir) or {}
+            result = state.get("result") or {}
+            if result.get("dc_login") or state.get("status") not in (None, "running"):
+                return dict(result)
+            time.sleep(0.2)
+        return {}
 
     def connection_remove(
         self, caller: auth.Caller, query: Any, body: dict[str, Any], conn: str = ""

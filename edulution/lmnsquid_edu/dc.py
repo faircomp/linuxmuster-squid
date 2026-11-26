@@ -137,8 +137,23 @@ class DcSession:
         self.remote: Any = None
         self.made: list[str] = []  # the upload directory, once it exists
 
-    def agent(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Run ``action`` as root on the DC; its JSON answer."""
+    def login_check(self) -> None:
+        """Log in and prove root through sudo, before anything else (the keytab route waits
+        for this to answer a wrong password at once with 409, recheck finding 3); the
+        session stays open for the action."""
+        self._connect()
+        try:
+            status, out = self.remote.run("true", timeout=30.0)
+        except Exception as exc:  # noqa: BLE001 - a dropped session and the like: named
+            raise DcError("dc", f"Schulserver: {type(exc).__name__}: {exc}") from None
+        if status != 0:
+            raise DcError(
+                "dc_auth",
+                "Anmeldung am Schulserver gelungen, aber sudo verweigert (sudo-Passwort falsch "
+                "oder der Benutzer darf kein sudo)",
+            )
+
+    def _connect(self) -> None:
         if self.client is None:
             login = self.login
             try:
@@ -150,6 +165,10 @@ class DcSession:
                     "dc_auth", f"SSH-Anmeldung am Schulserver: {type(exc).__name__}: {exc}"
                 ) from None
             self.remote = sshsetup.Remote(self.client, login.user, login.sudo_password)
+
+    def agent(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run ``action`` as root on the DC; its JSON answer."""
+        self._connect()
         try:
             return _agent(self.remote, action, args, self.made)
         except sshsetup.StepFailed as exc:

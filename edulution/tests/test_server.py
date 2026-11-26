@@ -366,3 +366,44 @@ def test_pages_and_static_files(app: dict[str, Any]) -> None:
     if status == 200:  # the pages exist once edulution/static is there
         assert "script-src 'self'" in headers["Content-Security-Policy"]
         assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "ok"])
+def test_keytab_answers_a_wrong_dc_login_at_once(app: dict[str, Any], outcome: str) -> None:
+    """Recheck finding 3: the job logs in to the DC first; the route waits for that and
+    answers a refused login with 409 dc_auth (German), in the job's own session."""
+    import time as _time
+
+    from lmn_squid import jobs
+    from lmnsquid_edu import dc
+
+    configure(app["settings"])
+    app["store"].add({"name": "lab", "url": "https://10.0.0.5:8443", "token": "t" * 32,
+                      "fingerprint": "ab" * 32, "fqdn": "proxy.dev.lmschule.de"})  # fmt: skip
+    job_dir = app["app"].job_dir
+
+    def spawn(kind: str, target: str, steps: Any, payload: dict[str, Any], **kw: Any) -> str:
+        assert payload["dc"]["password"] == "pw"  # the login goes to the job, on stdin
+        job = jobs.create(kind, target, steps, job_dir, locks=kw.get("locks"))
+        _time.sleep(0.3)  # the runner logs in
+        state = jobs.load(job, job_dir)
+        assert state is not None
+        state["result"] = {
+            "dc_login": outcome,
+            "dc_message": "SSH-Anmeldung am Schulserver: falsch",
+        }
+        jobs._write(Path(job_dir) / f"{job}.json", state)
+        return job
+
+    app["app"].spawn = spawn
+    dc._HOSTKEYS["10.0.0.1"] = (_time.monotonic(), {"keytype": "ssh-ed25519", "key": "AAAA",
+                                                    "fingerprint": "SHA256:x"})  # fmt: skip
+    status, data = app["client"].call(
+        "POST", API + "/lab/keytab",
+        {"fqdn": "proxy.dev.lmschule.de", "dc": {"user": "root", "password": "pw", "fingerprint": "SHA256:x"}},
+    )  # fmt: skip
+    if outcome == "failed":
+        assert status == 409 and data["error"] == "dc_auth" and "Schulserver" in data["message"]
+        assert data["job"]
+    else:
+        assert status == 200 and data["job"]

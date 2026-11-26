@@ -1078,6 +1078,10 @@ script itself was not run.
   **G5:** a keytab job uses one SSH session to the DC for the target check and the key; the
   route no longer checks the target itself (the job does, before anything changes in AD). A
   setup opens one session for the precheck when started and one in the job for the keytab.
+  **Recheck, finding 3:** the keytab job logs in to the DC (SSH and `sudo true`) before
+  anything else, in that same session, and records the result; the route waits for it (up to
+  30 s) and answers a refused login at once with 409 `dc_auth` in German, as before G5, without
+  a second login.
 
 ---
 
