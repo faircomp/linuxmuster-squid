@@ -42,7 +42,7 @@ ENV LMNSQUID_EDU_DATA=/var/lib/lmn-squid-edu \
     LMNSQUID_EDU_JOBS=/run/lmn_squid/jobs \
     PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=30s --start-interval=2s \
   CMD ["/opt/lmn-squid-edu/venv/bin/python", "-I", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
 LABEL org.opencontainers.image.title="linuxmuster-squid-edulution" \
       org.opencontainers.image.source="https://github.com/faircomp/linuxmuster-squid" \

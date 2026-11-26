@@ -438,11 +438,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     info = json.loads(res.stdout)[0] if res.returncode == 0 and res.stdout.strip() else {}
     state = info.get("State") or {}
     health = (state.get("Health") or {}).get("Status")
-    report(
-        bool(state.get("Running")) and health in ("healthy", None),
-        f"Container {CONTAINER}: {state.get('Status', 'fehlt')}, Health {health or '–'}, "
-        f"Image {(info.get('Config') or {}).get('Image', '–')}",
-    )
+    if state.get("Running") and health == "starting":
+        report(None, f"Container {CONTAINER}: startet noch (Health starting); gleich erneut prüfen")
+    else:
+        report(
+            bool(state.get("Running")) and health in ("healthy", None),
+            f"Container {CONTAINER}: {state.get('Status', 'fehlt')}, Health {health or '–'}, "
+            f"Image {(info.get('Config') or {}).get('Image', '–')}",
+        )
     nets = sorted(((info.get("NetworkSettings") or {}).get("Networks") or {}).keys())
     report(NETWORK in nets, f"Netz {NETWORK}: verbunden" if NETWORK in nets else f"Netze: {nets}")
     ports = (info.get("HostConfig") or {}).get("PortBindings") or {}
