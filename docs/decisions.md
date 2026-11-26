@@ -1089,6 +1089,16 @@ removing a connection with disabling the service account; package reinstall, rem
 without new images) left the plugin's container, network, route file and tiles intact; Keycloak
 needed a second `up -d` on the 4-GB VM, as during the update of 2026-11-23. The official update
 script itself was not run.
+**The official update script, read (2026-11-26; not run: the agent's permission system refused
+it twice, so the behaviour below comes from its source, sha256 de279777…2aee76, installer 2.2.4):**
+it runs the installer image `ghcr.io/edulution-io/edulution-installer` (by digest) with only
+`/srv/docker/edulution-ui/` mounted, which rewrites edulution's `docker-compose.yml` and
+`edulution.env` (backups in `docker-compose-backups/`; local changes belong in
+`docker-compose.override.yml`), and then runs `docker compose --project-directory
+/srv/docker/edulution-ui pull` and `up -d` — no `down`, no network removal. The plugin's compose
+project, volume and container are outside that directory; the route file
+`data/traefik/config/plugin-lmn-squid.yml` is inside the mounted directory, so whether the installer
+leaves it alone, and whether the tiles in MongoDB survive, is still to be tested with a snapshot.
 **Amendment (2026-11-26, cold check `kalte-pruefung-edulution-2026-11-26.md`):**
 - **M1, break-glass for the directory settings only.** The management checked the AD role on
   every request; with the AD unreadable (a renewed DC certificate against the old pin, a changed

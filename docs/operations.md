@@ -605,9 +605,12 @@ package version). The settings live in `/etc/linuxmuster-squid-edulution/plugin.
 
 **Updates.** A new package version: load its image, then `apt install` (postinst runs `up`,
 which moves the container to the new image; without the image loaded nothing changes and the
-postinst says so). An **edulution update** (`get.edulution.io/update`) replaces edulution's
-compose file and restarts its stack; the plugin's container, compose project, volume and route
-file are not touched (tested in the lab, see test-strategy.md). Afterwards run
+postinst says so). An **edulution update** (`get.edulution.io/update`; read, not yet run in the lab, ADR-024)
+replaces edulution's compose file and `edulution.env` (with backups) and runs `pull` and `up -d`
+without `down`. A recreation of edulution's stack (`up -d --force-recreate`, tested in the lab)
+leaves the plugin's container, compose project, volume, route file and tiles intact; whether the
+installer image of the update leaves `data/traefik/config/plugin-lmn-squid.yml` alone is not yet
+tested (it is inside the directory the update mounts). Afterwards run
 `linuxmuster-squid-edulution doctor --user <global admin>` (if edu-api is missing, the update's
 `docker compose up -d` gave up waiting for Keycloak: run it again in the edulution directory); it
 warns when the edulution version
