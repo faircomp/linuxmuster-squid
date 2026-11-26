@@ -1,0 +1,302 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Every page, tab and dialog of the edulution plugin in headless Chromium, through the real
+Traefik with the forwardAuth middleware, for global admin, school admin, teacher and student
+(run by edulution_it.sh after api_checks.py set the plugin up).
+
+A step fails on: a console error, an uncaught page error, a CSP violation, any HTTP 5xx, any
+4xx the role does not expect, or an element/dialog that does not appear. Dialogs are opened
+with their buttons and closed with cancel/close; nothing is confirmed that changes data,
+except opening and closing. Exit code = failed steps.
+"""
+
+import os
+import sys
+
+from playwright.sync_api import sync_playwright
+
+BASE = "https://edu.example/plugin/lmn-squid"
+K = "lab-default-school-students"  # <connection>-<instance>
+FAILS: list[str] = []
+SHOTS = os.environ.get("SHOTS", "")
+
+
+class Run:
+    def __init__(self, browser, user):
+        self.user = user
+        self.ctx = browser.new_context(
+            ignore_https_errors=True, viewport={"width": 1366, "height": 768}
+        )
+        self.ctx.add_cookies(
+            [
+                {
+                    "name": "authToken",
+                    "value": f"tok-{user}",
+                    "domain": "edu.example",
+                    "path": "/",
+                    "secure": True,
+                    "sameSite": "None",
+                }
+            ]
+        )
+        self.page = self.ctx.new_page()
+        self.errors: list[str] = []
+        self.allowed: set[int] = set()
+        self.page.on("console", self._console)
+        self.page.on(
+            "pageerror", lambda e: self.errors.append(f"page error: {str(e)[:300]}")
+        )
+        self.page.on("response", self._response)
+
+    def _console(self, msg):
+        if msg.type == "error" and not msg.text.startswith("Failed to load resource"):
+            self.errors.append(f"console: {msg.text[:300]}")
+
+    def _response(self, resp):
+        if resp.status >= 500 or (
+            resp.status >= 400 and resp.status not in self.allowed
+        ):
+            self.errors.append(
+                f"HTTP {resp.status} {resp.request.method} {resp.url[len(BASE) :]}"
+            )
+
+    def t(self, name):
+        return self.page.locator(f'[data-test="{name}"]').first
+
+    def step(self, label, fn, allowed=()):
+        self.allowed = set(allowed)
+        self.errors.clear()
+        try:
+            fn()
+            self.page.wait_for_timeout(500)
+        except Exception as exc:  # noqa: BLE001 - every failure is one failed step
+            self.errors.append(
+                f"{type(exc).__name__}: {str(exc).splitlines()[0][:300]}"
+            )
+        if self.errors:
+            FAILS.append(f"{self.user}: {label}: {'; '.join(self.errors)}")
+            print(f"FAIL {self.user}: {label}: {self.errors[:3]}")
+            if SHOTS:
+                os.makedirs(SHOTS, exist_ok=True)
+                self.page.screenshot(
+                    path=f"{SHOTS}/{self.user}-{len(FAILS)}.png", full_page=True
+                )
+        else:
+            print(f"ok   {self.user}: {label}")
+
+    def goto(self, path, expect):
+        self.page.goto(BASE + path)
+        self.t(expect).wait_for(state="visible", timeout=15000)
+
+    def click(self, name, expect=None):
+        self.t(name).click(timeout=10000)
+        if expect:
+            self.t(expect).wait_for(state="visible", timeout=15000)
+
+    def dialog(self, opener, dlg, closer, menu=None):
+        """Open a dialog (through a menu), check it scrolls inside the window, close it."""
+        if menu:
+            self.click(menu)
+        self.click(opener, dlg)
+        box = self.t(dlg).bounding_box()
+        if box and box["height"] > 768 + 2:
+            raise AssertionError(
+                f"{dlg} is {box['height']:.0f}px high, taller than the window"
+            )
+        self.click(closer)
+        self.t(dlg).wait_for(state="hidden", timeout=10000)
+
+    def close(self):
+        self.ctx.close()
+
+
+def global_admin(r):
+    r.step("manage page", lambda: r.goto("/manage/", "section-servers"))
+    r.step(
+        "by school view",
+        lambda: (
+            r.click("btn-view-school", "view-by-school"),
+            r.click("btn-view-server", "view-by-server"),
+        ),
+    )
+    r.step(
+        "dialog connection",
+        lambda: r.dialog(
+            "menu-add-connection", "dlg-connection", "btn-conn-cancel", menu="menu-add"
+        ),
+    )
+    r.step(
+        "dialog new instance",
+        lambda: r.dialog(
+            "menu-add-instance", "dlg-instance", "btn-inst-cancel", menu="menu-add"
+        ),
+    )
+    r.step(
+        "dialog wizard",
+        lambda: r.dialog(
+            "menu-add-wizard", "dlg-wizard", "btn-wiz-close", menu="menu-add"
+        ),
+    )
+    r.step(
+        "server: test",
+        lambda: (r.click("menu-server-lab"), r.click("menu-server-lab-test")),
+    )
+    r.step(
+        "dialog edit server",
+        lambda: r.dialog(
+            "menu-server-lab-edit",
+            "dlg-connection",
+            "btn-conn-cancel",
+            menu="menu-server-lab",
+        ),
+    )
+    r.step(
+        "dialog keytab",
+        lambda: r.dialog(
+            "menu-server-lab-keytab",
+            "dlg-keytab",
+            "btn-keytab-close",
+            menu="menu-server-lab",
+        ),
+    )
+    r.step(
+        "dialog remove connection",
+        lambda: r.dialog(
+            "menu-server-lab-remove",
+            "dlg-remove-connection",
+            "btn-remove-cancel",
+            menu="menu-server-lab",
+        ),
+    )
+    r.step(
+        "dialog edit instance",
+        lambda: r.dialog(
+            f"menu-inst-{K}-edit",
+            "dlg-instance",
+            "btn-inst-cancel",
+            menu=f"menu-inst-{K}",
+        ),
+    )
+    r.step(
+        "dialog delete instance",
+        lambda: r.dialog(
+            f"menu-inst-{K}-delete",
+            "dlg-delete-instance",
+            "btn-delete-cancel",
+            menu=f"menu-inst-{K}",
+        ),
+    )
+    r.step(
+        "dialog filter per school",
+        lambda: r.dialog(
+            "btn-filter-overview", "dlg-filter-overview", "btn-overview-close"
+        ),
+    )
+    r.step("instance page", lambda: r.click(f"link-inst-{K}", "page-detail"))
+    for tab in (
+        "status",
+        "filter",
+        "blocklist",
+        "allowlist",
+        "noauth",
+        "logs",
+        "access",
+        "activity",
+    ):
+        r.step(
+            f"instance tab {tab}",
+            lambda tab=tab: r.click(f"dtab-{tab}", f"tab-content-{tab}"),
+        )
+    r.step(
+        "filter: own lists dialog",
+        lambda: (
+            r.click("dtab-filter", "tab-content-filter"),
+            r.dialog("btn-own-open", "dlg-own", "btn-own-close"),
+        ),
+    )
+    r.step(
+        "filter: bulk dialog",
+        lambda: r.dialog("btn-bulk-open", "dlg-bulk", "btn-bulk-close"),
+    )
+    r.step("filter: statistics", lambda: r.click("btn-stats"))
+    r.step("back", lambda: r.click("btn-detail-back", "section-servers"))
+    r.step("internet use settings", lambda: r.click("tab-activity", "section-activity"))
+    r.step(
+        "dialog switch off",
+        lambda: r.dialog(
+            f"btn-activity-off-{K}", "dlg-activity-disable", "btn-disable-cancel"
+        ),
+    )
+    r.step(
+        "access log",
+        lambda: (
+            r.click("tab-audit", "section-audit"),
+            r.click("btn-audit-show", "table-audit"),
+        ),
+    )
+    r.step(
+        "settings",
+        lambda: (r.click("tab-settings", "section-settings"), r.click("btn-set-test")),
+    )
+    r.step("activity page", lambda: r.goto("/activity/", "page-start"))
+
+
+def activity(r, class_tile):
+    r.step("activity page", lambda: r.goto("/activity/", "page-start"))
+    r.step("class page", lambda: r.click(f"tile-{class_tile}", "page-group"))
+    for agg in ("blocked", "domains", "search"):
+        r.step(f"class panel {agg}", lambda agg=agg: r.click(f"agg-toggle-{agg}"))
+    r.step("student page", lambda: r.click("link-user-dstest01", "page-user"))
+    r.step("student: previous day", lambda: r.click("btn-day-prev"))
+    r.step("student: back", lambda: r.click("btn-back"))
+    r.step(
+        "person outside the scope",
+        lambda: r.goto("/activity/?user=fremd99", "app-activity"),
+        allowed=(404,),
+    )
+
+
+def denied_manage(r):
+    r.step(
+        "management page refused",
+        lambda: r.goto("/manage/", "app-manage"),
+        allowed=(403,),
+    )
+    r.page.wait_for_timeout(800)
+    r.step(
+        "says global admins only",
+        lambda: r.page.get_by_text("Global-Admin", exact=False).first.wait_for(
+            timeout=5000
+        ),
+    )
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        r = Run(browser, "global-admin")
+        global_admin(r)
+        r.close()
+        for user, tile in (("pgmadmin", "class-5a"), ("dslehr01", "class-5a")):
+            r = Run(browser, user)
+            denied_manage(r)
+            activity(r, tile)
+            r.close()
+        r = Run(browser, "dslehr02")
+        r.step("teacher without classes", lambda: r.goto("/activity/", "page-start"))
+        r.close()
+        r = Run(browser, "dstest01")
+        denied_manage(r)
+        r.step(
+            "activity refused",
+            lambda: r.goto("/activity/", "page-denied"),
+            allowed=(403,),
+        )
+        r.close()
+        browser.close()
+    print(f"browser: {len(FAILS)} failed step(s)")
+    sys.exit(len(FAILS))
+
+
+if __name__ == "__main__":
+    main()

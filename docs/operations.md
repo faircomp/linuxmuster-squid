@@ -591,7 +591,8 @@ package version). The settings live in `/etc/linuxmuster-squid-edulution/plugin.
    account (edulution's own `CN=edulutionui-binduser,OU=Management,OU=GLOBAL,…` or
    `global-binduser`; password from `/etc/linuxmuster/.secret/<name>` on the DC), fetch the
    LDAPS certificate, compare its fingerprint on the DC (`openssl x509 -noout -fingerprint
-   -sha256 -in /etc/linuxmuster/ssl/<server>.cert.pem`), confirm, save, *Test*.
+   -sha256 -in /etc/linuxmuster/ssl/server.cert.pem`, the `tls certfile` of smb.conf), confirm,
+   save, *Test*.
 2. Connect the proxies: *Connect an existing host* with the same token as the WebUI's connection
    (`api_token` in `/etc/linuxmuster-squid/config.yml` on the proxy; one token per control
    plane, ADR-018) and the certificate fingerprint; add this host to the proxy's TLS allowlist
