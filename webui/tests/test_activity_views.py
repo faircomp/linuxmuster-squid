@@ -334,6 +334,28 @@ def test_teacher_search_and_domains_stay_in_scope(
     assert status == SCOPE_REFUSED and data["error"] == "scope"
 
 
+def test_a_project_named_like_a_class_does_not_open_the_class() -> None:
+    """Cold check m1: class and project are matched apart. A project whose cn equals the
+    teacher's class (5a) must not bring its members into the class, for a teacher and an
+    administrator alike; the project itself still lists them for the administrator."""
+    fake = FakeDirectory()
+    fake.users["px1"] = _user("px1", "student", classes=["9y"], projects=["5a"])
+    fake.users["px2"] = _user("px2", "student", classes=["9y"], projects=["5A"])
+    activity_scope.CACHE.clear()
+    try:
+        teacher = activity_scope.scope_for("dslehr01", fake)
+        assert "px1" not in teacher.users and "px2" not in teacher.users
+        assert [m["user"] for m in teacher.group("class", "5a").members] == ["s5a1", "s5a2"]
+        admin = activity_scope.scope_for("pgmadmin", fake)
+        assert "px1" not in [m["user"] for m in admin.group("class", "5a").members]
+        assert "px1" in [m["user"] for m in admin.group("project", "5a").members]
+        # the member group of a project still counts (s7c1 through 7c)
+        robotik = [m["user"] for m in admin.group("project", "p_robotik").members]
+        assert "s7c1" in robotik and "sp1" in robotik
+    finally:
+        activity_scope.CACHE.clear()
+
+
 def test_school_admin_sees_the_school_and_nothing_else(
     webui: WebUI, ad: FakeDirectory, cp: dict[str, Any]
 ) -> None:

@@ -165,8 +165,12 @@ def _role_of(entry: dict[str, Any]) -> str:
     return _str(entry.get("sophomorixRole"))
 
 
-def _groups_of(entry: dict[str, Any]) -> set[str]:
-    return set(_names(entry.get("schoolclasses"))) | set(_names(entry.get("projects")))
+def _classes_of(entry: dict[str, Any]) -> set[str]:
+    return set(_names(entry.get("schoolclasses")))
+
+
+def _projects_of(entry: dict[str, Any]) -> set[str]:
+    return set(_names(entry.get("projects")))
 
 
 def _school_users(directory: Directory, school: str) -> list[dict[str, Any]]:
@@ -188,19 +192,31 @@ def _members(
     users: list[dict[str, Any]],
     keep: Callable[[dict[str, Any]], bool],
 ) -> list[dict[str, str]]:
-    wanted = {name}
+    # The kinds stay apart (cold check m1): a class is matched against the users' classes only, so
+    # a project with the cn of a class never adds its members to that class. A project is matched
+    # by its own cn against the users' projects; its member and admin groups (classes or other
+    # projects) against both.
     if kind == "project":
-        wanted |= set(
+        groups = set(
             CACHE.get(
                 ("project", school, name),
                 PROJECT_CACHE_SECONDS,
                 lambda: directory.project_groups(school, name),
             )
         )
+
+        def inside(u: dict[str, Any]) -> bool:
+            return bool(_projects_of(u) & (groups | {name}) or _classes_of(u) & groups)
+
+    else:
+
+        def inside(u: dict[str, Any]) -> bool:
+            return name in _classes_of(u)
+
     found = [
         {"user": _str(u["sAMAccountName"]).lower(), "display": _display(u), "role": _role_of(u)}
         for u in users
-        if keep(u) and _groups_of(u) & wanted
+        if keep(u) and inside(u)
     ]
     return sorted(found, key=lambda m: (m["display"].lower(), m["user"]))
 
