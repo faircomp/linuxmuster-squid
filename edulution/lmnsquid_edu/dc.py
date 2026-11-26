@@ -99,7 +99,7 @@ def login_from_body(host: str, data: Any, consume: bool) -> DcLogin:
     user = str(data.get("user") or "")
     password = str(data.get("password") or "")
     if not sshsetup.USER_RE.match(user) or not password:
-        raise DcError("dc_login", "SSH-Benutzer und Passwort des Schulservers nötig")
+        raise DcError("dc_auth", "SSH-Benutzer und Passwort des Schulservers nötig")
     if consume:
         _HOSTKEYS.pop(host, None)
     return DcLogin(
@@ -134,17 +134,17 @@ def run_agent(
     try:
         client = connect_fn(login.host, login.user, login.password, login.keytype, login.key)
     except Exception as exc:  # noqa: BLE001 - paramiko raises many types; name it
-        raise DcError("dc_login", f"SSH-Anmeldung am Schulserver: {type(exc).__name__}: {exc}")
+        raise DcError("dc_auth", f"SSH-Anmeldung am Schulserver: {type(exc).__name__}: {exc}")
     remote = sshsetup.Remote(client, login.user, login.sudo_password)
     made: list[str] = []  # the upload directory, once it exists
     try:
         return _agent(remote, action, args, made)
     except sshsetup.StepFailed as exc:
-        raise DcError("dc_agent", f"Schulserver: {exc.detail}") from None
+        raise DcError("dc", f"Schulserver: {exc.detail}") from None
     except DcError:
         raise
     except Exception as exc:  # noqa: BLE001 - a dropped session and the like: named
-        raise DcError("dc_agent", f"Schulserver: {type(exc).__name__}: {exc}") from None
+        raise DcError("dc", f"Schulserver: {type(exc).__name__}: {exc}") from None
     finally:
         try:
             for tmp in made:
@@ -158,7 +158,7 @@ def run_agent(
 def _agent(remote: Any, action: str, args: dict[str, Any], made: list[str]) -> dict[str, Any]:
     tmp = remote.must("dc", "mktemp -d /tmp/lmn-squid-dc.XXXXXXXX", root=False).strip()
     if not re.match(r"^/tmp/lmn-squid-dc\.[A-Za-z0-9]{8}$", tmp):
-        raise DcError("dc_agent", f"unerwartetes Temp-Verzeichnis {tmp!r}")
+        raise DcError("dc", f"unerwartetes Temp-Verzeichnis {tmp!r}")
     made.append(tmp)
     remote.must("dc", f"mkdir -p {shlex.quote(tmp)}/lmn_squid && : > "
                 f"{shlex.quote(tmp)}/lmn_squid/__init__.py", root=False)  # fmt: skip
@@ -175,13 +175,13 @@ def _agent(remote: Any, action: str, args: dict[str, Any], made: list[str]) -> d
     try:
         status, out = remote.run(script, timeout=AGENT_TIMEOUT)
     except sshsetup.StepFailed as exc:
-        raise DcError("dc_agent", f"Schulserver: {exc.detail}") from None
+        raise DcError("dc", f"Schulserver: {exc.detail}") from None
     lines = [line for line in out.splitlines() if line.startswith(MARK)]
     if not lines:
         tail = out.strip()[-600:]
         if status != 0 and ("incorrect password" in tail or "Sorry, try again" in tail):
-            raise DcError("dc_login", "sudo-Passwort am Schulserver falsch")
-        raise DcError("dc_agent", f"Schulserver: keine Antwort (Exit {status}) {tail}")
+            raise DcError("dc_auth", "sudo-Passwort am Schulserver falsch")
+        raise DcError("dc", f"Schulserver: keine Antwort (Exit {status}) {tail}")
     answer: dict[str, Any] = json.loads(lines[-1][len(MARK) :])
     return answer
 

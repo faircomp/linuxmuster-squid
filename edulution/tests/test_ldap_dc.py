@@ -114,7 +114,7 @@ def test_dc_login_needs_the_confirmed_key_and_is_used_once() -> None:
     assert err.value.code == "dc_hostkey"
     with pytest.raises(dc.DcError) as err:
         dc.login_from_body("10.0.0.1", {**body, "user": "bad user"}, consume=False)
-    assert err.value.code == "dc_login"
+    assert err.value.code == "dc_auth"
     login = dc.login_from_body("10.0.0.1", body, consume=False)  # a precheck keeps it
     assert login.sudo_password == "pw" and login.key == "AAAA"
     dc.login_from_body("10.0.0.1", body, consume=True)

@@ -263,7 +263,7 @@ class App:
         try:
             return fetch_certificate(url)
         except OSError as exc:
-            raise _deny(502, "unreachable", f"{url}: {type(exc).__name__}: {exc}") from None
+            raise _deny(502, "ldap", f"{url}: {type(exc).__name__}: {exc}") from None
 
     def settings_test(self, caller: auth.Caller, query: Any, body: Any) -> Any:
         directory = self.directory_factory()
@@ -296,7 +296,7 @@ class App:
         try:
             scanned = dc.scan(host)
         except Exception as exc:  # noqa: BLE001 - socket and paramiko errors alike
-            raise _deny(502, "unreachable", f"{host}:22 – {type(exc).__name__}: {exc}") from None
+            raise _deny(502, "dc_unreachable", f"{host}:22 – {type(exc).__name__}: {exc}") from None
         logger.info(
             "user=%s dc hostkey host=%s fp=%s",
             caller.user,
@@ -339,7 +339,7 @@ class App:
     def _dc_precheck(self, login: dc.DcLogin, body: dict[str, Any]) -> dict[str, Any]:
         answer = dc.run_agent(login, "precheck", self._precheck_args(body))
         if answer.get("error"):
-            raise dc.DcError("dc_agent", f"Schulserver: {answer['error']}")
+            raise dc.DcError("dc", f"Schulserver: {answer['error']}")
         return answer
 
     def setup_precheck(self, caller: auth.Caller, query: Any, body: dict[str, Any]) -> Any:
