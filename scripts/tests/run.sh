@@ -142,6 +142,10 @@ e2e(){
   else
     skip "webui-ajenti-it" "upstream linuxmuster-webui7/-tools/sophomorix4 checkouts missing"
   fi
+  # The edulution plugin: real Traefik + forwardAuth, the image, LDAPS and a control plane, then
+  # headless Chromium for every role; "broken" serves a throwing page script and must fail.
+  run_step "edulution-it" docker bash scripts/tests/edulution_it.sh
+  run_step "edulution-it (broken page: must fail)" docker bash -c '! bash scripts/tests/edulution_it.sh broken'
   # Docker directly, or via sudo when the user is not (yet) in the docker group (crabbox).
   local asroot=(); docker info >/dev/null 2>&1 || asroot=(sudo)
   # Build broken image (FROM :dev) for the auto-rollback test.

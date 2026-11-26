@@ -15,8 +15,16 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-BASE = "https://edu.example/plugin/lmn-squid"
-K = "lab-default-school-students"  # <connection>-<instance>
+# Lab mode (EDU_URL=https://10.250.0.20): log in through edulution's own login form (Keycloak)
+# with EDU_PASSWORD; the plugin's pages are then opened top-level and inside the frame app.
+EDU_URL = os.environ.get("EDU_URL", "https://edu.example")
+BASE = EDU_URL + "/plugin/lmn-squid"
+K = os.environ.get(
+    "IT_INSTANCE", "lab-default-school-students"
+)  # <connection>-<instance>
+CONN = K.split("-", 1)[0]
+CLASS_TILE = os.environ.get("IT_CLASS", "class-5a")
+STUDENT = os.environ.get("IT_STUDENT", "dstest01")
 FAILS: list[str] = []
 SHOTS = os.environ.get("SHOTS", "")
 
@@ -27,18 +35,19 @@ class Run:
         self.ctx = browser.new_context(
             ignore_https_errors=True, viewport={"width": 1366, "height": 768}
         )
-        self.ctx.add_cookies(
-            [
-                {
-                    "name": "authToken",
-                    "value": f"tok-{user}",
-                    "domain": "edu.example",
-                    "path": "/",
-                    "secure": True,
-                    "sameSite": "None",
-                }
-            ]
-        )
+        if "EDU_PASSWORD" not in os.environ:
+            self.ctx.add_cookies(
+                [
+                    {
+                        "name": "authToken",
+                        "value": f"tok-{user}",
+                        "domain": "edu.example",
+                        "path": "/",
+                        "secure": True,
+                        "sameSite": "None",
+                    }
+                ]
+            )
         self.page = self.ctx.new_page()
         self.errors: list[str] = []
         self.allowed: set[int] = set()
@@ -47,6 +56,20 @@ class Run:
             "pageerror", lambda e: self.errors.append(f"page error: {str(e)[:300]}")
         )
         self.page.on("response", self._response)
+        if "EDU_PASSWORD" in os.environ:
+            self.login()
+
+    def login(self):
+        """edulution's login form; afterwards its frontend sets the authToken cookie."""
+        self.page.goto(EDU_URL + "/")
+        self.page.locator("input[name=username]").fill(self.user, timeout=30000)
+        self.page.locator("input[name=password]").fill(os.environ["EDU_PASSWORD"])
+        self.page.locator("button[type=submit]").click()
+        for _ in range(60):
+            if any(c["name"] == "authToken" for c in self.ctx.cookies()):
+                return
+            self.page.wait_for_timeout(500)
+        raise RuntimeError(f"login of {self.user}: no authToken cookie")
 
     def _console(self, msg):
         if msg.type == "error" and not msg.text.startswith("Failed to load resource"):
@@ -139,33 +162,36 @@ def global_admin(r):
     )
     r.step(
         "server: test",
-        lambda: (r.click("menu-server-lab"), r.click("menu-server-lab-test")),
+        lambda: (
+            r.click("menu-server-" + CONN + ""),
+            r.click("menu-server-" + CONN + "-test"),
+        ),
     )
     r.step(
         "dialog edit server",
         lambda: r.dialog(
-            "menu-server-lab-edit",
+            "menu-server-" + CONN + "-edit",
             "dlg-connection",
             "btn-conn-cancel",
-            menu="menu-server-lab",
+            menu="menu-server-" + CONN + "",
         ),
     )
     r.step(
         "dialog keytab",
         lambda: r.dialog(
-            "menu-server-lab-keytab",
+            "menu-server-" + CONN + "-keytab",
             "dlg-keytab",
             "btn-keytab-close",
-            menu="menu-server-lab",
+            menu="menu-server-" + CONN + "",
         ),
     )
     r.step(
         "dialog remove connection",
         lambda: r.dialog(
-            "menu-server-lab-remove",
+            "menu-server-" + CONN + "-remove",
             "dlg-remove-connection",
             "btn-remove-cancel",
-            menu="menu-server-lab",
+            menu="menu-server-" + CONN + "",
         ),
     )
     r.step(
@@ -246,14 +272,27 @@ def activity(r, class_tile):
     r.step("class page", lambda: r.click(f"tile-{class_tile}", "page-group"))
     for agg in ("blocked", "domains", "search"):
         r.step(f"class panel {agg}", lambda agg=agg: r.click(f"agg-toggle-{agg}"))
-    r.step("student page", lambda: r.click("link-user-dstest01", "page-user"))
-    r.step("student: previous day", lambda: r.click("btn-day-prev"))
+    r.step("student page", lambda: r.click("link-user-" + STUDENT, "page-user"))
+    r.step("student: previous day (or the retention limit)", lambda: previous_day(r))
     r.step("student: back", lambda: r.click("btn-back"))
     r.step(
         "person outside the scope",
         lambda: r.goto("/activity/?user=fremd99", "app-activity"),
         allowed=(404,),
     )
+
+
+def previous_day(r):
+    """◀ goes back a day, or is disabled with the retention hint when today is the oldest day
+    with data (as in the WebUI)."""
+    prev = r.t("btn-day-prev")
+    prev.wait_for(state="visible", timeout=10000)
+    if prev.is_disabled():
+        if "Aufbewahrung" not in (prev.get_attribute("title") or ""):
+            raise AssertionError("previous day disabled without the retention hint")
+        return
+    prev.click()
+    r.t("text-day").wait_for(state="visible", timeout=10000)
 
 
 def denied_manage(r):
@@ -277,7 +316,7 @@ def main():
         r = Run(browser, "global-admin")
         global_admin(r)
         r.close()
-        for user, tile in (("pgmadmin", "class-5a"), ("dslehr01", "class-5a")):
+        for user, tile in (("pgmadmin", CLASS_TILE), ("dslehr01", CLASS_TILE)):
             r = Run(browser, user)
             denied_manage(r)
             activity(r, tile)

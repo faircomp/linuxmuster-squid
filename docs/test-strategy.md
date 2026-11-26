@@ -195,6 +195,46 @@ reinstall keeps it working; remove, purge and a downgrade to a build without the
 nothing listening, no dangling symlink and no enable state. Against e77bf1e: red (B1 and the
 leftovers of the lab's rollback).
 
+## The edulution plugin (ADR-024)
+
+Fast tier, `pytest -q edulution/tests` (apart from `webui/tests`: both import `lmn_squid`), on the
+module set the image ships (`edulution/build_app.py` into a temporary directory): the real HTTP
+server on a port, a real control plane (FastAPI app, fake Docker, TLS listener, pinned), a fake
+directory with linuxmusterTools' shapes and a fake `auth/verify`. Identity (no `X-Auth-User` 401,
+a header without or with another person's token 401, `root` 401, Bearer and cookie, the
+verification cached), roles (management for global admins only, the AD role wins over a stale
+session group), CSRF (text/plain 415, foreign Origin/Referer 403, none 403, also for the
+activity queries), the settings password write-only and the file 0600, a confirmed DC host key
+per action, the management routes end to end against the control plane (connections,
+instances, lists, filter, bulk, lifecycle, logs, activity switch with the checked identity as
+`ack_by`), the activity scope for every role (teacher: own classes and projects only, another
+class 404; school admin: the school; students 403), every answer searched for the proxy token;
+LDAPS: a certificate that does not match the pin gets neither bind DN nor password, the right
+one gets the bind; the DC agent with stubbed samba-tool (foreign account refused, root only);
+the host command against an edu-api stand-in over HTTPS (`register` twice = POST then PUT,
+keeps the position an admin set; `unregister`; `up`/`down`/`--purge` with a docker stub; `doctor`
+names a missing route, a published port, a foreign network, a missing middleware version).
+Counter-checks (2026-11-26): removing the token/header comparison, the CSRF check, the activity
+role gate or the management role check, leaking the token in the connection answer, or letting a
+teacher see teachers turns the suite red (one to three failing tests each).
+
+Heavy tier, `scripts/tests/edulution_it.sh` (in `run.sh e2e`; Docker, `traefik:v3.7.19` and the
+WebUI IT image): Traefik with the package's route file verbatim and the middleware as edulution
+2.3.117 writes it, an edu-api stand-in for `auth/verify`, the plugin image built from the tree
+and started with the package's compose file on a network named `edulution-ui_default`, an
+OpenLDAP stand-in of the AD over LDAPS and a real control plane with activity data.
+`api_checks.py`: no published port; 401 without a session, a forged `X-Auth-User` overwritten by
+Traefik, the route only under `/plugin/lmn-squid/`; past Traefik (another container) the header
+alone is 401; CSRF; the settings over the API with the pinned LDAPS certificate; the connection;
+roles and scope with LDAP (teacher: class 5a and project p_robotik, another class 404, only own
+students' activity; students 403); the proxy's audit names the checked identity. `browser.py`:
+headless Chromium (1366×768) through Traefik over every page, tab and dialog for global admin,
+school admin, teacher, a teacher without classes and a student (dialogs must fit the window);
+a console error, a page error, a 5xx or an unexpected 4xx fails the step. The plugin's log is
+searched for tokens and passwords. `edulution_it.sh broken` appends a throwing line to the page
+script: it must fail (it does: every role's first page). Lab mode of `browser.py`: `EDU_URL`,
+`EDU_PASSWORD` log in through edulution's real login form.
+
 ## Collector memory (systemd user manager)
 
 `scripts/tests/activity_memory.sh [MiB]` (default 200): one spool file of that size (2000 users,
