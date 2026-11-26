@@ -150,3 +150,33 @@ def test_the_settings_repair_the_directory_and_nothing_else_opens(broken: dict[s
     # the activity view is closed as before (no role from the AD: 503, never a fallback)
     status, data = c.call("GET", "/api/lmn/squid-activity/scope", token="tok-lehr01")
     assert status == 503 and data["error"] == "directory"
+
+
+@needs_openssl
+@pytest.mark.parametrize("broken", ["pin"], indirect=True)
+def test_breakglass_repairs_only_the_configured_host(broken: dict[str, Any]) -> None:
+    """Recheck finding 1: while the AD cannot be read, a session that is (still) in
+    role-globaladministrator must not move the directory to a server of its own."""
+    c = broken["client"]
+    before = broken["settings"].load()
+    for change in (
+        {"ldap_url": "ldaps://10.9.9.9", "ldap_fingerprint": "cd" * 32},
+        {"ldap_url": "ldaps://evil.example:636"},
+        {"dc_host": "10.9.9.9"},
+        {"base_dn": "DC=evil,DC=example"},
+        {"bind_dn": "CN=x,DC=dev,DC=lmschule,DC=de"},
+    ):
+        status, data = c.call("PUT", API + "/settings", change)
+        assert status == 403 and data["error"] == "breakglass", (change, status, data)
+    status, data = c.call("POST", API + "/settings/ldap-cert", {"ldap_url": "ldaps://10.9.9.9"})
+    assert status == 403 and data["error"] == "breakglass"
+    assert broken["settings"].load() == before
+    # unchanged values may be sent along (the form sends all fields); same host, other port: ok
+    status, data = c.call(
+        "PUT",
+        API + "/settings",
+        {"dc_host": before.dc_host, "base_dn": before.base_dn, "bind_dn": before.bind_dn,
+         "ldap_url": f"ldaps://127.0.0.1:{broken['stub'].port}",
+         "ldap_fingerprint": broken["stub"].fingerprint},
+    )  # fmt: skip
+    assert status == 200, data

@@ -54,6 +54,8 @@ class AuthError(Exception):
 class Caller:
     user: str
     groups: set[str] = field(default_factory=set)
+    # set by the server when this request passed by the break-glass (AD unreadable)
+    breakglass: bool = False
 
     @property
     def global_admin(self) -> bool:

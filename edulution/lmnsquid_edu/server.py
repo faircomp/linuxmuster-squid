@@ -63,6 +63,11 @@ DIRECTORY_REPAIR = (
     "geht nur der Bereich „Schulserver und Verzeichnis“: dort das LDAPS-Zertifikat neu holen "
     "und vergleichen, das Passwort neu eintragen und „Verbindung testen“."
 )
+BREAKGLASS_LIMIT = (
+    "Solange das Benutzerverzeichnis (AD) nicht lesbar ist, lassen sich nur Zertifikat, "
+    "Passwort und Port des eingetragenen Schulservers ändern. Einen anderen Server, eine andere "
+    "Basis- oder Bind-DN erst, wenn das AD wieder antwortet."
+)
 DIRECTORY_DOWN = (
     "Das Benutzerverzeichnis (AD) ist nicht lesbar. Ein Global-Administrator kann das in der "
     "App Squid-Proxy unter „Schulserver und Verzeichnis“ beheben."
@@ -239,6 +244,7 @@ class App:
             role = self._ldap_role(caller.user)
         except DirectoryError:
             if route in SETTINGS_ROUTES:
+                caller.breakglass = True
                 logger.warning(
                     "user=%s break-glass: directory unreadable, %s allowed by the session's "
                     "role group",
@@ -280,7 +286,24 @@ class App:
     def settings_get(self, caller: auth.Caller, query: Any, body: Any) -> Any:
         return self.settings.load().public()
 
+    def _breakglass_limits(self, caller: auth.Caller, body: dict[str, Any]) -> None:
+        """In break-glass (recheck finding 1) only the existing directory host can be
+        repaired: its certificate pin, the bind password, and its port. Moving the directory
+        to another host, another base or bind DN, or another DC needs the AD to answer (the
+        AD role check), because whoever chooses the directory chooses the roles."""
+        if not caller.breakglass:
+            return
+        current = self.settings.load()
+        for key in ("dc_host", "base_dn", "bind_dn"):
+            if key in body and str(body[key] or "").strip() != getattr(current, key):
+                raise _deny(403, "breakglass", BREAKGLASS_LIMIT)
+        if body.get("ldap_url"):
+            new_host = urlsplit(settings_mod.ldap_url(body["ldap_url"])).hostname
+            if new_host != urlsplit(current.ldap_url).hostname:
+                raise _deny(403, "breakglass", BREAKGLASS_LIMIT)
+
     def settings_put(self, caller: auth.Caller, query: Any, body: dict[str, Any]) -> Any:
+        self._breakglass_limits(caller, body)
         new = self.settings.update(body)
         CACHE.clear()  # another directory: no stale scope or person
         logger.info(
@@ -292,6 +315,7 @@ class App:
         return new.public()
 
     def settings_cert(self, caller: auth.Caller, query: Any, body: dict[str, Any]) -> Any:
+        self._breakglass_limits(caller, {"ldap_url": body.get("ldap_url")})
         url = settings_mod.ldap_url(body.get("ldap_url") or self.settings.load().ldap_url)
         try:
             return fetch_certificate(url)

@@ -1061,6 +1061,13 @@ script itself was not run.
   writes the bind password into a container from the host adds a second path for a secret.
   Every use of the break-glass is logged (`break-glass`). Docker access to the volume stays the
   last resort (operations.md).
+  **Limits (cold recheck, finding 1):** in break-glass only the configured directory host can
+  be repaired: its pin, the bind password and its port. Another LDAP host (also for fetching a
+  certificate), another DC, base DN or bind DN are refused (403 `breakglass`) until the AD answers
+  again, because whoever chooses the directory chooses the roles. Residual risk: a session still
+  in `role-globaladministrator` whose AD role was taken away can, during an AD outage, change the
+  pin and password of the real DC; it gains nothing by that (the DC still decides the roles), and
+  a wrong pin or password only prolongs the outage the next global administrator repairs.
 - **G1:** the prerm of a remove keeps a copy of the command in
   `/var/lib/linuxmuster-squid-edulution/` (removed at purge), so `unregister` still works after
   `apt remove`. **G2:** `PROJECT_DIR` must be exactly `/srv/docker/edulution-plugin-*` or
