@@ -14,11 +14,11 @@ if [ "$1" = purge ]; then
         found=$(sed -n 's/^PROJECT_DIR=//p' "$conf" | tail -n 1)
         image=$(sed -n 's/^IMAGE=//p' "$conf" | tail -n 1)
         if [ -n "$found" ]; then
-            # exactly a directory edulution-plugin-* below /srv/docker or /opt, no '..', no
+            # exactly edulution-plugin-lmn-squid below /srv/docker or /opt, no '..', no
             # symlink (realpath must not change it): anything else is not deleted
             canon=$(realpath -m -- "$found" 2>/dev/null || true)
             if [ "$canon" = "$found" ] && printf '%s\n' "$found" \
-                | grep -Eqx '/(srv/docker|opt)/edulution-plugin-[a-z0-9-]{1,40}'; then
+                | grep -Eqx '/(srv/docker|opt)/edulution-plugin-lmn-squid'; then
                 project=$found
             else
                 echo "linuxmuster-squid-edulution: PROJECT_DIR '$found' refused, $project used" >&2

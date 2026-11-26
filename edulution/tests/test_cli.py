@@ -312,7 +312,8 @@ def test_purge_never_deletes_outside_its_project(
     """G2: PROJECT_DIR must be exactly /srv/docker|/opt + edulution-plugin-*, no '..', no
     symlink; the command refuses and the postrm falls back to the default."""
     cli = load_cli(tmp_path)
-    for bad in ("/srv/docker/..", "/srv/docker/edulution-plugin-x/..", "/srv", "/opt/other",
+    for bad in ("/srv/docker/edulution-plugin-meineklassen", "/opt/edulution-plugin-x",
+                "/srv/docker/..", "/srv/docker/edulution-plugin-x/..", "/srv", "/opt/other",
                 "/srv/docker/edulution-plugin-x/../../etc", "relative/edulution-plugin-x"):  # fmt: skip
         with pytest.raises(cli.Fail):
             cli.project_dir({"PROJECT_DIR": bad})
@@ -322,7 +323,8 @@ def test_purge_never_deletes_outside_its_project(
     postrm = (EDU.parent / "debian" / "linuxmuster-squid-edulution.postrm").read_text()
     script = postrm.split('if [ "$1" = purge ]; then', 1)[1].split("    if command -v docker", 1)[0]
     for value, expected in (("/srv/docker/..", "/srv/docker/edulution-plugin-lmn-squid"),
-                            ("/opt/edulution-plugin-x", "/opt/edulution-plugin-x"),
+                            ("/opt/edulution-plugin-lmn-squid", "/opt/edulution-plugin-lmn-squid"),
+                            ("/srv/docker/edulution-plugin-meineklassen", "/srv/docker/edulution-plugin-lmn-squid"),
                             ("/srv/docker/edulution-plugin-x/..", "/srv/docker/edulution-plugin-lmn-squid")):  # fmt: skip
         conf = tmp_path / "plugin.conf"
         conf.write_text(f"PROJECT_DIR={value}\n")
@@ -332,3 +334,22 @@ def test_purge_never_deletes_outside_its_project(
             capture_output=True, text=True, check=True,
         )  # fmt: skip
         assert out.stdout.strip().splitlines()[-1] == f"project={expected}", (value, out)
+
+
+def test_down_refuses_a_wrong_project_dir_before_removing_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recheck, G2 rest: a refused PROJECT_DIR leaves the route (and the container) alone."""
+    cli = load_cli(tmp_path)
+    edudir = edulution_dir(tmp_path)
+    route = edudir / "data" / "traefik" / "config" / "plugin-lmn-squid.yml"
+    route.write_text("x")
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc" / "plugin.conf").write_text(
+        f"EDULUTION_DIR={edudir}\nPROJECT_DIR=/srv/docker/edulution-plugin-meineklassen\n"
+    )
+    log = docker_stub(tmp_path, image_present=True)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    assert run(cli, monkeypatch, "down", "--purge") == 1
+    assert route.exists()
+    assert not log.exists() or not any(w in log.read_text() for w in ("compose", "rm", "volume"))

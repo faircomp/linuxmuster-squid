@@ -146,18 +146,18 @@ def atomic_write(path: Path, text: str, mode: int) -> None:
         raise
 
 
-PROJECT_RE = re.compile(r"^/(?:srv/docker|opt)/edulution-plugin-[a-z0-9-]{1,40}$")
+PROJECT_RE = re.compile(r"^/(?:srv/docker|opt)/" + re.escape(PROJECT) + "$")
 
 
 def project_dir(conf: dict[str, str]) -> Path:
-    """PROJECT_DIR, refused unless it is exactly a directory named edulution-plugin-* below
-    /srv/docker or /opt, without '..' and without a symlink anywhere (cold check G2: purge
-    deletes it)."""
+    """PROJECT_DIR, refused unless it is exactly /srv/docker/edulution-plugin-lmn-squid or
+    /opt/edulution-plugin-lmn-squid, without a symlink (cold check G2 and its recheck: purge
+    deletes it, and another plugin's edulution-plugin-* directory is not ours)."""
     value = conf["PROJECT_DIR"]
     if not PROJECT_RE.match(value) or os.path.realpath(value) != value:
         raise Fail(
-            f"PROJECT_DIR {value!r} abgelehnt: erwartet /srv/docker/edulution-plugin-<name> "
-            "oder /opt/edulution-plugin-<name>, ohne symbolische Links"
+            f"PROJECT_DIR {value!r} abgelehnt: erwartet /srv/docker/{PROJECT} "
+            f"oder /opt/{PROJECT}, ohne symbolische Links"
         )
     return Path(value)
 
@@ -238,10 +238,10 @@ def guess_host_ip() -> str:
 
 def cmd_down(args: argparse.Namespace) -> int:
     conf = load_conf()
+    project = project_dir(conf)  # refuse before anything is removed (recheck, G2 rest)
     route = traefik_dir(conf) / TRAEFIK_FILE
     if route.exists():
         route.unlink()
-    project = project_dir(conf)
     if (project / "docker-compose.yml").is_file():
         down = ["down", "--remove-orphans"] + (["--volumes"] if args.purge else [])
         compose(conf, *down)
