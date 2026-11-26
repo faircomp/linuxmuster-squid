@@ -8,3 +8,10 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* inside edulution: its own page background shows through the frame (src/theme.ts) */
+html.in-frame,
+html.in-frame body {
+  background-color: transparent;
+}
+
