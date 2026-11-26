@@ -22,7 +22,7 @@ BASE = EDU_URL + "/plugin/lmn-squid"
 K = os.environ.get(
     "IT_INSTANCE", "lab-default-school-students"
 )  # <connection>-<instance>
-CONN = K.split("-", 1)[0]
+CONN = os.environ.get("IT_CONN", K.split("-", 1)[0])
 CLASS_TILE = os.environ.get("IT_CLASS", "class-5a")
 STUDENT = os.environ.get("IT_STUDENT", "dstest01")
 FAILS: list[str] = []
@@ -316,7 +316,11 @@ def main():
         r = Run(browser, "global-admin")
         global_admin(r)
         r.close()
-        for user, tile in (("pgmadmin", CLASS_TILE), ("dslehr01", CLASS_TILE)):
+        # the lab's AD has no teacher in a class (AD changes need Kevin's OK): IT_TEACHER=0
+        walkers = [("pgmadmin", CLASS_TILE)]
+        if os.environ.get("IT_TEACHER", "1") == "1":
+            walkers.append(("dslehr01", CLASS_TILE))
+        for user, tile in walkers:
             r = Run(browser, user)
             denied_manage(r)
             activity(r, tile)
