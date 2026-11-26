@@ -1,0 +1,32 @@
+{
+  "name": "linuxmuster-squid-edulution-frontend",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "Pages of the edulution plugin of linuxmuster-squid, built with @edulution-io/ui-kit (ADR-024, ADR-015 addendum)",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/third-party-licenses.mjs",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@edulution-io/ui-kit": "2.3.117",
+    "@fortawesome/fontawesome-svg-core": "7.3.1",
+    "@fortawesome/free-solid-svg-icons": "7.3.1",
+    "@fortawesome/react-fontawesome": "3.5.0",
+    "get-nonce": "1.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.92.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "autoprefixer": "10.7.0",
+    "postcss": "8.5.33",
+    "tailwindcss": "3.4.19",
+    "tailwindcss-animate": "1.0.7",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

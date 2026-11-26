@@ -23,6 +23,7 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,8 +55,14 @@ MAX_BODY = 1024 * 1024
 DC_LOGIN_WAIT = 30.0  # the keytab route waits this long for the job's DC login
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+    "font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; "
+    "form-action 'none'"
 )
+# A page answer: the same, plus one nonce for the <style> elements the UI libraries insert
+# (Radix' scroll lock; the page hands the nonce to them from <meta property="csp-nonce">).
+# No inline script is allowed, the nonce is for styles only.
+PAGE_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'nonce-{nonce}'")
+NONCE_MARK = b"__CSP_NONCE__"
 PAGES = {"manage": "manage.html", "activity": "activity.html"}
 # the routes that repair the directory settings: reachable while the AD cannot be read
 SETTINGS_ROUTES = frozenset({"settings_get", "settings_put", "settings_cert", "settings_test"})
@@ -670,14 +677,19 @@ class Handler(BaseHTTPRequestHandler):
         logger.info("%s %s", self.command, self.path.split("?", 1)[0][:120])
 
     def _send(
-        self, status: int, body: bytes, ctype: str, extra: dict[str, str] | None = None
+        self,
+        status: int,
+        body: bytes,
+        ctype: str,
+        extra: dict[str, str] | None = None,
+        csp: str = CSP,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp)
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -712,16 +724,30 @@ class Handler(BaseHTTPRequestHandler):
             if not path.endswith("/") and not path.endswith(".html"):
                 self._send(302, b"", "text/plain", {"Location": f"{path}/"})
                 return
-            self._file(STATIC_DIR / PAGES[page.group(1)])
+            self._page(STATIC_DIR / PAGES[page.group(1)])
             return
-        if path.startswith("/static/"):
-            target = (STATIC_DIR / path[len("/static/") :]).resolve()
+        # the pages' assets, relative to the page (vite base './'); /static/ for the rest
+        asset = re.match(r"^/(?:manage|activity)/(assets/.+)$", path)
+        if asset or path.startswith("/static/"):
+            rel = asset.group(1) if asset else path[len("/static/") :]
+            target = (STATIC_DIR / rel).resolve()
             if STATIC_DIR.resolve() not in target.parents or not target.is_file():
                 self._json(404, {"error": "not_found", "message": "no such file"})
                 return
             self._file(target)
             return
         self._json(404, {"error": "not_found", "message": "no such page"})
+
+    def _page(self, target: Path) -> None:
+        """A page with a fresh CSP nonce in its <meta> and in the header."""
+        try:
+            data = target.read_bytes()
+        except OSError:
+            self._json(404, {"error": "not_found", "message": "no such page"})
+            return
+        nonce = secrets.token_urlsafe(18)
+        body = data.replace(NONCE_MARK, nonce.encode("ascii"))
+        self._send(200, body, "text/html; charset=utf-8", csp=PAGE_CSP.format(nonce=nonce))
 
     def _file(self, target: Path) -> None:
         try:

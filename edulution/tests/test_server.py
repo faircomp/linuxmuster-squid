@@ -407,3 +407,46 @@ def test_keytab_answers_a_wrong_dc_login_at_once(app: dict[str, Any], outcome: s
         assert data["job"]
     else:
         assert status == 200 and data["job"]
+
+
+def test_pages_get_a_fresh_style_nonce_and_their_assets(
+    app: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ui-kit pages (ADR-024, revised): each page answer carries one fresh nonce in its
+    <meta> and in style-src of its CSP; never in script-src. Assets are served relative to
+    the page (vite base './'), nothing outside the static directory."""
+    import re
+    from http.client import HTTPConnection
+
+    from lmnsquid_edu import server
+
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "manage.html").write_text('<meta property="csp-nonce" content="__CSP_NONCE__">')
+    (static / "activity.html").write_text("<p>activity</p>")
+    (static / "assets" / "manage-x.js").write_text("console.log(1)")
+    (tmp_path / "secret.txt").write_text("no")
+    monkeypatch.setattr(server, "STATIC_DIR", static)
+    port = app["client"].port
+
+    def get(path: str) -> tuple[int, dict[str, str], str]:
+        conn = HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", path)
+        res = conn.getresponse()
+        return res.status, dict(res.getheaders()), res.read().decode()
+
+    nonces = []
+    for _ in range(2):
+        status, headers, body = get("/manage/")
+        nonce = re.search(r'content="([^"]+)"', body).group(1)  # type: ignore[union-attr]
+        csp = headers["Content-Security-Policy"]
+        assert status == 200 and f"style-src 'self' 'nonce-{nonce}'" in csp
+        assert "script-src 'self';" in csp and "unsafe" not in csp
+        nonces.append(nonce)
+    assert nonces[0] != nonces[1] and "__CSP_NONCE__" not in nonces
+    status, headers, body = get("/manage/assets/manage-x.js")
+    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
+    assert "nonce-" not in headers["Content-Security-Policy"]
+    assert get("/activity/assets/manage-x.js")[0] == 200
+    assert get("/manage/assets/../../secret.txt")[0] == 404
+    assert get("/manage/assets/%2e%2e/%2e%2e/secret.txt")[0] == 404

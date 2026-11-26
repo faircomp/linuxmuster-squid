@@ -5,7 +5,9 @@
 !edulution/requirements.lock
 !edulution/build_app.py
 !edulution/lmnsquid_edu/*.py
-!edulution/static
+!edulution/frontend
+edulution/frontend/node_modules
+edulution/frontend/dist
 !edulution/build/packages
 !webui/lmn_squid/*.py
 !scripts/provision-keytab.sh

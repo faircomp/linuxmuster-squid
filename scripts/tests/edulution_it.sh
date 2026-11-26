@@ -49,8 +49,9 @@ mkdir -p "$WORK/deb"
 if [ "$MODE" = broken ]; then
     # counter-check: a page script that throws at start; browser.py must report it
     mkdir "$WORK/tree"
-    tar -C "$ROOT" --exclude=./.venv --exclude=./.git -c . | tar -C "$WORK/tree" -x
-    printf '\nthrow new Error("broken on purpose (edulution_it.sh broken)");\n' >> "$WORK/tree/edulution/static/js/manage.js"
+    tar -C "$ROOT" --exclude=./.venv --exclude=./.git --exclude=./edulution/frontend/node_modules \
+        --exclude=./edulution/frontend/dist -c . | tar -C "$WORK/tree" -x
+    printf '\nthrow new Error("broken on purpose (edulution_it.sh broken)");\n' >> "$WORK/tree/edulution/frontend/src/manage.tsx"
     BUILD="$WORK/tree"
     IMG="$IMG-broken"
 else

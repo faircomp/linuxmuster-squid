@@ -144,6 +144,8 @@ e2e(){
   fi
   # The edulution plugin: real Traefik + forwardAuth, the image, LDAPS and a control plane, then
   # headless Chromium for every role; "broken" serves a throwing page script and must fail.
+  # its pages: npm ci + type check + two builds in the pinned Node image, byte-identical
+  run_step "edulution-frontend" docker bash scripts/tests/edulution_frontend.sh
   run_step "edulution-it" docker bash scripts/tests/edulution_it.sh
   run_step "edulution-it (broken page: must fail)" docker bash -c '! bash scripts/tests/edulution_it.sh broken'
   # Docker directly, or via sudo when the user is not (yet) in the docker group (crabbox).

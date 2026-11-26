@@ -1,0 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: Kevin Stenzel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+@import '@edulution-io/ui-kit/styles/theme.css';
+@import '@fortawesome/fontawesome-svg-core/styles.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

@@ -218,6 +218,12 @@ Cold check M1 (`test_breakglass.py`, the real `LdapsDirectory`): a pin mismatch,
 role gate or the management role check, leaking the token in the connection answer, or letting a
 teacher see teachers turns the suite red (one to three failing tests each).
 
+The pages (`edulution/frontend`, React + ui-kit): `scripts/tests/edulution_frontend.sh` (CI fast
+tier and `run.sh e2e`) runs `npm ci --ignore-scripts`, `tsc` and two builds from fresh copies in
+the pinned Node image of the Dockerfile and requires byte-identical output, no inline script or
+style element, no external URL, the third-party licence file with the ui-kit's AGPL entry and
+`build-info.json`.
+
 Heavy tier, `scripts/tests/edulution_it.sh` (in `run.sh e2e`; Docker, `traefik:v3.7.19` and the
 WebUI IT image): Traefik with the package's route file verbatim and the middleware as edulution
 2.3.117 writes it, an edu-api stand-in for `auth/verify`, the plugin image built from the tree

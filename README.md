@@ -165,3 +165,16 @@ administrators only. More:
 The project is [REUSE 3.3](https://reuse.software)-compliant: every file carries an
 SPDX header, license texts live in [`LICENSES/`](LICENSES/), and `reuse lint` is gated
 in CI. See [`docs/decisions.md`](docs/decisions.md) (ADR-000). © Kevin Stenzel.
+
+**The pages of the edulution plugin** (`edulution/frontend/`, shipped only inside the
+container image of `linuxmuster-squid-edulution`) are built with edulution's component
+library **`@edulution-io/ui-kit` 2.3.117 (AGPL-3.0-or-later)** and other npm packages under
+permissive licences. The built pages are therefore a combined work under GPL-3.0-or-later and
+AGPL-3.0-or-later (GPLv3 section 13 allows the combination): whoever runs them for users over a
+network must offer those users the corresponding source. That source is this public repository
+(`edulution/frontend/` with its `package-lock.json`) and, for the ui-kit,
+<https://github.com/edulution-io/ui-kit> / the `@edulution-io/ui-kit` package on npm. The
+licence texts of every bundled npm package are served with the pages as
+`/plugin/lmn-squid/static/THIRD-PARTY-LICENSES.txt` and are in the image under
+`/opt/lmn-squid-edu/static/`. See ADR-015 (addendum) and ADR-024.
+

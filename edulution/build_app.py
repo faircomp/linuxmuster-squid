@@ -9,7 +9,7 @@
                                an __init__.py of its own (the WebUI's imports the aj core)
 <destination>/app/lmnsquid_edu/ the edulution backend
 <destination>/share/provision-keytab.sh  (copied to the DC for a keytab, dc_agent)
-<destination>/static/          the pages
+<destination>/static/          the built pages (edulution/frontend/dist)
 
 The container image (edulution/Dockerfile) and the tests (edulution/tests/conftest.py) both
 use this, so the tests run exactly the module set the image ships.
@@ -56,7 +56,7 @@ def build(repo: Path, dest: Path) -> None:
         shutil.copy2(src, edu / src.name)
     (dest / "share").mkdir(exist_ok=True)
     shutil.copy2(repo / "scripts" / "provision-keytab.sh", dest / "share" / "provision-keytab.sh")
-    static = repo / "edulution" / "static"
+    static = repo / "edulution" / "frontend" / "dist"  # npm run build (image stage 1)
     if static.is_dir():
         shutil.copytree(static, dest / "static", dirs_exist_ok=True)
 

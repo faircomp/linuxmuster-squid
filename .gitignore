@@ -43,3 +43,6 @@ debian/linuxmuster-squid-webui/
 .vscode/
 *.swp
 .DS_Store
+
+# edulution plugin frontend (npm ci / npm run build)
+edulution/frontend/node_modules/

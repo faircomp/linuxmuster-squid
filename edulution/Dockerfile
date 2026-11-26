@@ -7,6 +7,18 @@
 # puts it there; the setup assistant installs exactly that package on a new proxy VM):
 #   edulution/build-image.sh <dir with linuxmuster-squid_<version>_amd64.deb> [tag]
 # Python dependencies only from edulution/requirements.lock (hashes, ADR-015); the base by digest.
+# Stage 1: the pages (React + @edulution-io/ui-kit, ADR-015 addendum). node:22-slim (Debian 12,
+# Node 22.23.2) by digest; dependencies only from package-lock.json (integrity hashes), no
+# install scripts; the output is static files, nothing of Node goes into the final image.
+FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS frontend
+ENV NODE_ENV=production npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
+WORKDIR /src
+COPY edulution/frontend/package.json edulution/frontend/package-lock.json ./
+RUN npm ci --ignore-scripts --include=dev
+COPY edulution/frontend/ ./
+RUN npm run build
+
+# Stage 2: the plugin
 FROM ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -22,7 +34,7 @@ RUN python3 -m venv /opt/lmn-squid-edu/venv \
 
 COPY edulution/build_app.py /src/edulution/build_app.py
 COPY edulution/lmnsquid_edu /src/edulution/lmnsquid_edu
-COPY edulution/static /src/edulution/static
+COPY --from=frontend /src/dist /src/edulution/frontend/dist
 COPY webui/lmn_squid /src/webui/lmn_squid
 COPY scripts/provision-keytab.sh /src/scripts/provision-keytab.sh
 RUN python3 -I /src/edulution/build_app.py /src /opt/lmn-squid-edu \

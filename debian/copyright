@@ -13,6 +13,20 @@ Files: *
 Copyright: 2026 Kevin Stenzel <mail@kevin-stenzel.de>
 License: GPL-3.0+
 
+Files: edulution/frontend/*
+Copyright: 2026 Kevin Stenzel <mail@kevin-stenzel.de>
+License: GPL-3.0+
+Comment: The source of the edulution plugin's pages. They are not part of any binary
+ package of this source: they are built (npm, edulution/frontend/package-lock.json)
+ into the container image of linuxmuster-squid-edulution, together with
+ @edulution-io/ui-kit 2.3.117 (Copyright Digitale Schule Innovationsberatung GmbH,
+ AGPL-3.0-or-later) and permissively licensed npm packages. The built pages are a
+ combination under GPL-3.0-or-later and AGPL-3.0-or-later (GPLv3 section 13): users
+ of the pages over a network are offered the corresponding source, this repository
+ (https://github.com/faircomp/linuxmuster-squid, edulution/frontend/) and
+ https://github.com/edulution-io/ui-kit. The image serves the licence texts of every
+ bundled npm package as static/THIRD-PARTY-LICENSES.txt.
+
 License: GPL-3.0+
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by

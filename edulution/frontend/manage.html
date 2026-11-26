@@ -3,17 +3,17 @@
 SPDX-FileCopyrightText: Kevin Stenzel
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<html lang="de">
+<html lang="de" class="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="same-origin">
+    <meta property="csp-nonce" content="__CSP_NONCE__">
     <title>Squid-Proxy</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="../static/css/app.css">
-    <script type="module" src="../static/js/manage.js"></script>
 </head>
-<body>
-    <main id="app" data-test="app-manage"><noscript>Diese Seite braucht JavaScript.</noscript></main>
+<body class="bg-background text-foreground font-sans antialiased">
+    <div id="app" data-test="app-manage"><noscript>Diese Seite braucht JavaScript.</noscript></div>
+    <script type="module" src="./src/manage.tsx"></script>
 </body>
 </html>

@@ -232,6 +232,25 @@ rejects `--python-platform`, so the lock is compiled on linux/x86_64 (CI, Renova
 with `--python-version=3.12`; environment markers then evaluate as on the target.
 **Price:** dependency updates need a merged PR; the lock is regenerated, never hand-edited.
 
+**Addendum (2026-11-26, Kevin: the edulution plugin's pages "im ui style", ADR-024):** npm
+enters the build for exactly one output, the pages of the edulution plugin
+(`edulution/frontend/`, React + `@edulution-io/ui-kit`), under these rules:
+- one place: the first stage of `edulution/Dockerfile`, `node:22-slim` (Debian 12, Node
+  22.23.2) pinned by digest `sha256:83f487e0…5e7e5`; nothing of Node reaches the image or a
+  package, the output is static files;
+- dependencies only from `edulution/frontend/package-lock.json` (every package with its
+  `integrity` hash, direct dependencies pinned exactly in `package.json`), installed with
+  `npm ci --ignore-scripts` (no install script of any package runs);
+- reproducible: `scripts/tests/edulution_frontend.sh` (CI fast tier and `run.sh e2e`) builds
+  twice from fresh copies in that image and requires byte-identical output, a clean type check,
+  no inline script or style element and no external URL in the output;
+- the licence texts of every bundled package are generated into the output
+  (`THIRD-PARTY-LICENSES.txt`), the ui-kit version into `build-info.json` (`doctor` names it);
+- `make deb` does not touch npm (the .debs hold no page); building the image needs the npm
+  registry as it needs the Ubuntu and PyPI mirrors.
+The lock moves only in reviewed PRs, like the Python locks; a new ui-kit version follows the
+edulution version the plugin is tested with (`tested-versions`, ANLEITUNG §8).
+
 ### ADR-016 — Domains without proxy authentication, per instance, beside the blocklist
 **Status:** Proposed (2026-10-30, Kevin's request: Microsoft 365 through the proxy, without a
 login, no client-side bypass). **Decision:** each instance may list domains in
@@ -1012,12 +1031,16 @@ the edulution host to the DC is exactly what decision 7 rules out.
 **CSRF:** edulution's `authToken` cookie is `SameSite=None`; every state-changing request needs
 `Content-Type: application/json` and an `Origin` (else `Referer`) equal to the origin the
 request came in on (`X-Forwarded-Proto` + host), none at all is refused (m4).
-**Frontend:** plain ES2020 modules and own CSS in edulution's look (dark, Lato stack, its CI
-colours), no build step, no npm, no framework, no external resources; CSP `script-src 'self'`,
-no inline script or style attribute. Deviation from hub default 4 (`@edulution-io/ui-kit` or
-React/Tailwind): the ui-kit is AGPL-3.0 (bundling it would put the plugin's pages under AGPL
-terms), and React/Tailwind would bring an npm toolchain into the build, which ADR-015 keeps out
-(the WebUI plugin made the same choice, ADR-019).
+**Frontend (revised 2026-11-26, Kevin: "ich will es im ui style"):** React + TypeScript with
+edulution's own component library `@edulution-io/ui-kit` 2.3.117 (the version edulution 2.3.117
+ships, its Tailwind preset and theme, Lato bundled), built by the ADR-015 addendum's Node stage
+into static files; same `data-test` hooks and API as the first, vanilla version, so the browser
+walk is unchanged. CSP: `script-src 'self'`; `style-src 'self' 'nonce-…'` with a fresh nonce per
+page answer, for the `<style>` elements Radix' scroll lock inserts (`get-nonce`); no inline
+script, no external resource. Licence: the built pages combine GPL-3.0-or-later code with the
+AGPL-3.0-or-later ui-kit (GPLv3 §13); users of the pages over the network are offered the
+source (this public repository; README, debian/copyright). First version (until c3b1347):
+plain ES2020 modules without a build, replaced.
 **Stability over edulution updates (ANLEITUNG §8):** the plugin relies on the middleware file
 (`# version: v1.0`), the headers, the cookie and the endpoints `auth/verify`, `auth`,
 `appconfig`, `groups`, `health/version`; nothing in MongoDB, no edulution container is changed.
