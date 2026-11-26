@@ -90,6 +90,8 @@ class FakeEdu:
                         if ok
                         else self._send(401, {"message": "Unauthorized"})
                     )
+                if path == "/plugin/lmn-squid/static/build-info.json" and authed:
+                    return self._send(200, {"ui-kit": "2.3.117", "react": "19.3.1"})
                 if path.startswith("/plugin/lmn-squid/"):
                     return self._send(200 if authed else 401, {"user": "global-admin"})
                 if not authed:
@@ -288,6 +290,7 @@ def test_doctor_names_every_problem(
     assert run(cli, monkeypatch, "doctor", *base, "--user", "global-admin", "--password-stdin") == 1
     out = capsys.readouterr().out
     assert "Route mit Anmeldung (global-admin): HTTP 200" in out and "fehlt (register)" in out
+    assert "[OK  ] Oberfläche: @edulution-io/ui-kit 2.3.117" in out
 
 
 @needs_openssl

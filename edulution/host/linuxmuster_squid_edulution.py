@@ -485,6 +485,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         report(status == 200, f"Route mit Anmeldung ({args.user}): HTTP {status} {data}")
         status, _ = edu.request("GET", f"{ROUTE}/manage/")
         report(status == 200, f"Seite mit Anmeldung: HTTP {status}")
+        status, info = edu.request("GET", f"{ROUTE}/static/build-info.json")
+        uikit = info.get("ui-kit") if isinstance(info, dict) else None
+        report(bool(uikit), f"Oberfläche: @edulution-io/ui-kit {uikit or '?'} (HTTP {status})")
+        if uikit and version and uikit != version:
+            report(
+                None,
+                f"edulution {version}, Oberfläche mit ui-kit {uikit} gebaut: Aussehen kann "
+                "abweichen, Plugin-Update prüfen",
+            )
         apps = edu.apps()
         for app in APPS:
             found = apps.get(app[0])
