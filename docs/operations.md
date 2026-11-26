@@ -608,7 +608,9 @@ which moves the container to the new image; without the image loaded nothing cha
 postinst says so). An **edulution update** (`get.edulution.io/update`) replaces edulution's
 compose file and restarts its stack; the plugin's container, compose project, volume and route
 file are not touched (tested in the lab, see test-strategy.md). Afterwards run
-`linuxmuster-squid-edulution doctor --user <global admin>`; it warns when the edulution version
+`linuxmuster-squid-edulution doctor --user <global admin>` (if edu-api is missing, the update's
+`docker compose up -d` gave up waiting for Keycloak: run it again in the edulution directory); it
+warns when the edulution version
 is not in `/usr/share/linuxmuster-squid-edulution/tested-versions`.
 
 **Remove.** `linuxmuster-squid-edulution unregister --user <global admin>` (the tiles need a

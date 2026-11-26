@@ -1031,6 +1031,20 @@ postrm `purge` deletes the volume, the project directory and the command's confi
 tiles need a login and are removed with `unregister` before removing the package (the prerm
 reminds). The setup assistant installs the linuxmuster-squid .deb bundled in the image from the
 same build, as the WebUI plugin does.
+**Lab (2026-11-26, edulution 2.3.117 on VM 1100, bound to lmn-test only):** package install with and
+without the image loaded, `register` twice, `doctor`; settings with `edulutionui-binduser` and
+the pinned DC certificate (61 users, 2 schools); its own connection to lmnt-sqc (shared token,
+allowlist DC + edulution host) while the WebUI plugin on lmn-test kept working; management
+actions, activity switch, scope for every test account through real Keycloak tokens (students
+403, a teacher without class sees nobody, another class 404); headless Chromium through the real
+login form over every page and dialog, and both apps inside edulution's frame; a keytab job with
+a DC login per action (KVNO 23 → 24, both instances healthy, Kerberos 200 afterwards, nothing left
+on the DC); the setup assistant on a throwaway VM (all 12 steps, TLS allowlist with both hosts);
+removing a connection with disabling the service account; package reinstall, remove, purge.
+`docker compose up -d --force-recreate` of edulution's own stack (what its update script does,
+without new images) left the plugin's container, network, route file and tiles intact; Keycloak
+needed a second `up -d` on the 4-GB VM, as during the update of 2026-11-23. The official update
+script itself was not run.
 
 ---
 
