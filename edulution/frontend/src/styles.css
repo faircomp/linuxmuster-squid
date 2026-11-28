@@ -1,0 +1,40 @@
+/*
+ * SPDX-FileCopyrightText: Kevin Stenzel
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+@import '@edulution-io/ui-kit/styles/theme.css';
+@import '@fortawesome/fontawesome-svg-core/styles.css';
+
+/*
+ * Text colours that reach WCAG AA (4.5:1) in both themes (cold check ui-kit MA1). edulution's
+ * status colours are made for its dark theme (green 1.2:1 on light), and white on its primary
+ * blue is 4.24:1: the primary is one step darker here (5.4:1), links and status texts take a
+ * theme-specific shade that also holds on a hovered or selected table row. Checked by the contrast step of scripts/tests/edulution_it/browser.py.
+ */
+:root,
+.dark {
+  --primary: 0 112 173;
+  --lmn-ok: 55 238 5;
+  --lmn-warn: 255 208 12;
+  --lmn-bad: 255 170 170;
+  --lmn-link: 125 200 245;
+}
+
+.light {
+  --primary: 0 112 173;
+  --lmn-ok: 14 95 22;
+  --lmn-warn: 120 68 10;
+  --lmn-bad: 140 15 15;
+  --lmn-link: 0 88 138;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* inside edulution: its own page background shows through the frame (src/theme.ts) */
+html.in-frame,
+html.in-frame body {
+  background-color: transparent;
+}
+

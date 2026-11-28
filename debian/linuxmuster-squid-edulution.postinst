@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+# Start (or move to this version's image) the plugin container and its Traefik route when
+# this is an edulution host and the image is loaded. The app tiles need a global
+# administrator's login: `linuxmuster-squid-edulution register` (docs/operations.md).
+if [ "$1" = configure ]; then
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        rc=0
+        linuxmuster-squid-edulution up || rc=$?
+        case "$rc" in
+            0) ;;
+            2) echo "linuxmuster-squid-edulution: load the image, then run: linuxmuster-squid-edulution up" ;;
+            *) echo "linuxmuster-squid-edulution: up failed ($rc); see the message above, then run: linuxmuster-squid-edulution up" ;;
+        esac
+        if [ ! -e /var/lib/linuxmuster-squid-edulution/registered ]; then
+            echo "linuxmuster-squid-edulution: create the app tiles with: linuxmuster-squid-edulution register --user <global admin>"
+        fi
+    else
+        echo "linuxmuster-squid-edulution: Docker is not running; run linuxmuster-squid-edulution up later"
+    fi
+fi
+
+#DEBHELPER#
+exit 0

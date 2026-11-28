@@ -89,9 +89,11 @@ jobs:
           # dpkg-buildpackage writes one level above the source tree.
           mkdir -p output && mv ../*.deb ../*.changes ../*.buildinfo ../*.dsc ../*.tar.xz output/
           # DEBIAN/md5sums must cover every shipped regular file, or `dpkg --verify` is a no-op.
-          # Two binary packages: linuxmuster-squid (amd64) and linuxmuster-squid-webui (all).
-          test "$(ls output/*.deb | wc -l)" = 2
-          for deb in output/linuxmuster-squid_*_amd64.deb output/linuxmuster-squid-webui_*_all.deb; do
+          # Three binary packages: linuxmuster-squid (amd64), linuxmuster-squid-webui (all) and
+          # linuxmuster-squid-edulution (all).
+          test "$(ls output/*.deb | wc -l)" = 3
+          for deb in output/linuxmuster-squid_*_amd64.deb output/linuxmuster-squid-webui_*_all.deb \
+                     output/linuxmuster-squid-edulution_*_all.deb; do
             dpkg-deb -I "$deb"
             dpkg-deb --ctrl-tarfile "$deb" | tar -tf - | grep -qx './md5sums'
             test "$(dpkg-deb -c "$deb" | grep -c '^-')" = "$(dpkg-deb --ctrl-tarfile "$deb" | tar -xOf - ./md5sums | wc -l)"
@@ -267,6 +269,25 @@ jobs:
       # tested in the lab.
       - name: WebUI plugin package (without linuxmuster-webui7)
         run: sudo bash scripts/tests/webui_deb_smoke.sh packages/linuxmuster-squid-webui_*_all.deb
+      # The edulution plugin's image is built from the linuxmuster-squid .deb of this build
+      # (edulution/build-image.sh, like the lab) and saved as the tarball admins load
+      # (docs/operations.md); the package is installed next to an edulution stand-in: the
+      # container comes up healthy behind no published port, remove/purge clean up. edulution
+      # itself (login, forwardAuth, the pages) is scripts/tests/edulution_it.sh and the lab.
+      - name: edulution plugin package and image (without edulution)
+        run: |
+          set -eux
+          ver="$(dpkg-deb -f packages/linuxmuster-squid-edulution_*_all.deb Version)"
+          bash edulution/build-image.sh packages "linuxmuster-squid-edulution:$ver"
+          mkdir -p edulution-image
+          docker save "linuxmuster-squid-edulution:$ver" | gzip -n > "edulution-image/linuxmuster-squid-edulution-image_${ver}.tar.gz"
+          sudo bash scripts/tests/edulution_deb_smoke.sh packages/linuxmuster-squid-edulution_*_all.deb \
+            "edulution-image/linuxmuster-squid-edulution-image_${ver}.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edulution-image
+          path: edulution-image/
+          if-no-files-found: error
 
   # Kevin's rule: a release must still install cleanly ON TOP OF the version that is
   # already running on a school server. This job installs the newest published release
@@ -645,6 +666,11 @@ jobs:
         with:
           name: packages
           path: packages/
+      # the edulution plugin's image tarball, built and smoked in install-smoke
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edulution-image
+          path: packages/
       # Draft -> assets -> digest check -> publish (why: see the header), all through the REST
       # API with the gh CLI that ships with the runner. The draft is addressed by the id its
       # create call returns, never by tag: right after a create the release list does not show
@@ -662,9 +688,13 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           # The files this repo publishes: the .deb and what dpkg-buildpackage records about the
-          # build (.changes, .buildinfo) plus the source package it was built from (.dsc, .tar.xz).
-          assets=(packages/*.deb packages/*.changes packages/*.buildinfo packages/*.dsc packages/*.tar.xz)
+          # build (.changes, .buildinfo) plus the source package it was built from (.dsc, .tar.xz),
+          # and the edulution plugin's image tarball (docker load on the edulution host).
+          assets=(packages/*.deb packages/*.changes packages/*.buildinfo packages/*.dsc packages/*.tar.xz
+                  packages/linuxmuster-squid-edulution-image_*.tar.gz)
           compgen -G 'packages/*.deb' > /dev/null || { echo "::error::no .deb to publish"; exit 1; }
+          compgen -G 'packages/linuxmuster-squid-edulution-image_*.tar.gz' > /dev/null \
+            || { echo "::error::no edulution image tarball to publish"; exit 1; }
           # GitHub renames special characters in asset names (`~` becomes `.`, `+` stays), so
           # names are compared in this normalised form, in which no two assets may collide.
           norm() { local n=${1##*/}; printf '%s\n' "${n//[^A-Za-z0-9._-]/.}"; }

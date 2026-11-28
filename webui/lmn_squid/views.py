@@ -20,7 +20,6 @@ WebUI's own address (:func:`check_same_origin`).
 from __future__ import annotations
 
 import ipaddress
-import re
 import logging
 import time
 from functools import wraps
@@ -32,15 +31,7 @@ from aj.api.http import HttpPlugin, delete, get, patch, post, put
 from aj.auth import SecurityError, authorize
 from jadi import component
 
-from .client import (
-    LONG,
-    SHORT,
-    ControlPlaneClient,
-    ControlPlaneError,
-    domain_segment,
-    instance_path,
-)
-from . import jobs, precheck, sshsetup
+from . import jobs, manage_core, precheck, sshsetup
 from . import keytab as keytab_mod
 from . import sitefacts as site_mod
 from .connections import (
@@ -49,8 +40,6 @@ from .connections import (
     RESERVED_NAMES,
     BrokenEntry,
     Connection,
-    ConnectionConfigError,
-    ConnectionFileError,
     ConnectionStore,
 )
 
@@ -61,11 +50,6 @@ PERM_CHANGE = "lm:squid:change"
 PREFIX = r"/api/lmn/squid"
 CONN = r"(?P<conn>[^/]+)"
 NAME = r"(?P<name>[^/]+)"
-LIST_KINDS = ("blocklist", "noauth", "allowlist")
-# own category (own_x) or own source (own-x) id as the control plane accepts it
-CUSTOM_ID_RE = re.compile(r"^own[_-][a-z0-9_-]{1,30}$")
-FILTER_KEYS = ("categories", "variants", "schedules", "safesearch")
-BULK_MAX = 200
 HOSTKEY_TTL = 900.0
 
 # Host keys fetched in step 1 of the setup, per target IP, kept in this worker only: the
@@ -163,23 +147,13 @@ def global_admin_only(fx: Callable[..., Any]) -> Callable[..., Any]:
             check_same_origin(http_context)
         try:
             return fx(self, http_context, **kwargs)
-        except ControlPlaneError as exc:
-            raise EndpointReturn(exc.http_status(), exc.as_dict()) from None
-        except ConnectionFileError as exc:
-            # 409, not 500: the WebUI answers every 500 with its own "this is likely a bug"
-            # dialog on top of the plugin's message.
-            raise EndpointReturn(409, {"error": "config", "message": exc.message}) from None
-        except ConnectionConfigError as exc:
-            raise EndpointReturn(
-                422,
-                {"error": "invalid", "field": exc.field, "code": exc.code, "message": exc.message},
-            ) from None
-        except jobs.JobBusy as exc:
-            raise EndpointReturn(
-                409, {"error": "busy", "message": str(exc), "job": exc.job}
-            ) from None
-        except jobs.JobError as exc:
-            raise EndpointReturn(500, {"error": "job", "message": str(exc)}) from None
+        except EndpointReturn:
+            raise
+        except Exception as exc:
+            answer = manage_core.error_answer(exc)
+            if answer is None:
+                raise
+            raise EndpointReturn(*answer) from None
 
     wrapper.global_admin_only = True  # type: ignore[attr-defined]
     return wrapper
@@ -195,18 +169,6 @@ def _body(http_context: Any) -> dict[str, Any]:
     return data
 
 
-def _int_param(http_context: Any, key: str, default: int | None = None) -> int | None:
-    value = (http_context.query or {}).get(key)
-    if value in (None, ""):
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise EndpointReturn(
-            422, {"error": "invalid", "field": key, "message": f"{key} must be a number"}
-        ) from None
-
-
 @component(HttpPlugin)
 class Handler(HttpPlugin):
     def __init__(self, context: Any) -> None:
@@ -214,8 +176,20 @@ class Handler(HttpPlugin):
         self.store = ConnectionStore(CONFIG_PATH)
 
     # ------------------------------------------------------------------ helpers
-    def _client(self, conn: str) -> ControlPlaneClient:
-        return ControlPlaneClient(self._connection(conn))
+    @property
+    def svc(self) -> manage_core.ManageService:
+        # built per use: tests replace ``store`` after construction
+        from . import activity_views
+
+        return manage_core.ManageService(self.store, forget=activity_views.forget_instances)
+
+    def _identity(self) -> str:
+        return str(getattr(self.context, "identity", None) or "")
+
+    def _svc(self, route: str, http_context: Any, /, **params: str) -> Any:
+        """One route of manage_core with the checked identity, the query and the JSON body."""
+        body = _body(http_context) if http_context.method.upper() in STATE_CHANGING else {}
+        return getattr(self.svc, route)(self._identity(), http_context.query or {}, body, **params)
 
     def _connection(self, conn: str) -> Connection:
         found = self.store.get(conn)
@@ -425,33 +399,28 @@ class Handler(HttpPlugin):
         return {"job": job}
 
     # -------------------------------------------------------------- connections
+    # The routes below are thin: the logic is shared with the edulution plugin in
+    # manage_core.ManageService (one method per route, same name without "handle_").
     @get(PREFIX + r"/connections")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_connections(self, http_context: Any) -> Any:
-        """Every entry of the file; a broken one with ``broken`` and ``problem``."""
-        return [item.public() for item in self.store.items()]
+        return self._svc("connections", http_context)
 
     @post(PREFIX + r"/connections")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_connection_add(self, http_context: Any) -> Any:
-        conn = self.store.add(_body(http_context))
-        self._audit("connection add", conn=conn.name, url=conn.url)
-        return conn.public()
+        return self._svc("connection_add", http_context)
 
     @put(PREFIX + r"/connections/" + CONN)
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_connection_update(self, http_context: Any, conn: str = "") -> Any:
-        updated = self.store.update(conn, _body(http_context))
-        if updated is None:
-            raise EndpointReturn(404, {"error": "unknown_connection", "message": conn})
-        self._audit("connection update", conn=conn, url=updated.url)
-        return updated.public()
+        return self._svc("connection_update", http_context, conn=conn)
 
     @delete(PREFIX + r"/connections/" + CONN)
     @authorize(PERM_CHANGE)
@@ -464,9 +433,7 @@ class Handler(HttpPlugin):
             "1",
             "true",
         )
-        removed = self.store.remove(conn)
-        if removed is None:
-            raise EndpointReturn(404, {"error": "unknown_connection", "message": conn})
+        removed = self.svc.connection_remove(self._identity(), conn)
         self._audit("connection remove", conn=conn, disable_account=disable)
         answer: dict[str, Any] = {"removed": conn}
         if disable:
@@ -488,109 +455,68 @@ class Handler(HttpPlugin):
         self._audit("service account disabled", account=account, fqdn=removed.fqdn)
         return {"ok": True, "account": account, "message": text}
 
-    # ------------------------------------------------------------ per server
     @get(PREFIX + "/" + CONN + r"/test")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_test(self, http_context: Any, conn: str = "") -> Any:
-        """Test a connection: reachability (health, no token) and the token (version)."""
-        client = self._client(conn)
-        health = client.request("GET", "/v1/health", auth=False)
-        version = client.request("GET", "/v1/version")
-        return {"health": health, "version": (version or {}).get("version")}
+        return self._svc("test", http_context, conn=conn)
 
     @get(PREFIX + "/" + CONN + r"/overview")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_overview(self, http_context: Any, conn: str = "") -> Any:
-        """Version, instances and their container state of one server (one card of the page)."""
-        client = self._client(conn)
-        version = (client.request("GET", "/v1/version") or {}).get("version")
-        instances = client.request("GET", "/v1/instances") or []
-        try:
-            states = client.request("GET", "/v1/status") or []
-        except ControlPlaneError as exc:
-            if exc.status != 404:  # a control plane before 7.3.10 has no bulk status
-                raise
-            states = [client.request("GET", instance_path(i["name"], "status")) for i in instances]
-        by_name = {s.get("name"): s for s in states if isinstance(s, dict)}
-        for inst in instances:
-            inst["state"] = by_name.get(inst.get("name"))
-        return {"version": version, "instances": instances}
+        return self._svc("overview", http_context, conn=conn)
 
     @get(PREFIX + "/" + CONN + r"/schema")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_schema(self, http_context: Any, conn: str = "") -> Any:
-        try:
-            return self._client(conn).request("GET", "/v1/schema")
-        except ControlPlaneError as exc:
-            if exc.status == 404:  # older control plane: the form works without defaults
-                return {"instance": None, "instance_patch": None}
-            raise
+        return self._svc("schema", http_context, conn=conn)
 
     @post(PREFIX + "/" + CONN + r"/(?P<op>update-all|reconcile)")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_server_op(self, http_context: Any, conn: str = "", op: str = "") -> Any:
-        client = self._client(conn)
-        self._audit(op, conn=conn)
-        return client.request("POST", f"/v1/{op}", timeouts=LONG)
+        return self._svc("server_op", http_context, conn=conn, op=op)
 
-    # ------------------------------------------------------------- instances
     @get(PREFIX + "/" + CONN + r"/instances")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_instances(self, http_context: Any, conn: str = "") -> Any:
-        return self._client(conn).request("GET", "/v1/instances")
+        return self._svc("instances", http_context, conn=conn)
 
     @post(PREFIX + "/" + CONN + r"/instances")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_create(self, http_context: Any, conn: str = "") -> Any:
-        client = self._client(conn)
-        body = _body(http_context)
-        self._audit("instance create", conn=conn, school=body.get("school"), role=body.get("role"))
-        return client.request("POST", "/v1/instances", body=body, timeouts=LONG)
+        return self._svc("instance_create", http_context, conn=conn)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME)
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_get(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        client = self._client(conn)
-        return client.request("GET", instance_path(name))
+        return self._svc("instance_get", http_context, conn=conn, name=name)
 
     @patch(PREFIX + "/" + CONN + r"/instances/" + NAME)
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_patch(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        client = self._client(conn)
-        path = instance_path(name)
-        body = _body(http_context)
-        self._audit("instance patch", conn=conn, name=name, fields=",".join(sorted(body)))
-        return client.request("PATCH", path, body=body, timeouts=LONG)
+        return self._svc("instance_patch", http_context, conn=conn, name=name)
 
     @delete(PREFIX + "/" + CONN + r"/instances/" + NAME)
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_delete(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        client = self._client(conn)
-        path = instance_path(name)
-        keep = str((http_context.query or {}).get("keep_logs", "")).lower() in ("1", "true")
-        self._audit("instance delete", conn=conn, name=name, keep_logs=keep)
-        client.request(
-            "DELETE", path, query={"keep_logs": "true" if keep else "false"}, timeouts=LONG
-        )
-        return {"deleted": name}
+        return self._svc("instance_delete", http_context, conn=conn, name=name)
 
     @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<action>start|stop|restart|rollback)")
     @authorize(PERM_CHANGE)
@@ -599,29 +525,21 @@ class Handler(HttpPlugin):
     def handle_instance_action(
         self, http_context: Any, conn: str = "", name: str = "", action: str = ""
     ) -> Any:
-        client = self._client(conn)
-        path = instance_path(name, action)
-        self._audit(f"instance {action}", conn=conn, name=name)
-        return client.request("POST", path, timeouts=LONG)
+        return self._svc("instance_action", http_context, conn=conn, name=name, action=action)
 
     @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/update")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_update(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        client = self._client(conn)
-        path = instance_path(name, "update")
-        body = {k: v for k, v in _body(http_context).items() if k == "image" and v}
-        self._audit("instance update", conn=conn, name=name, image=body.get("image", "default"))
-        return client.request("POST", path, body=body, timeouts=LONG)
+        return self._svc("instance_update", http_context, conn=conn, name=name)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/status")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_instance_status(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        client = self._client(conn)
-        return client.request("GET", instance_path(name, "status"))
+        return self._svc("instance_status", http_context, conn=conn, name=name)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>logs|logs/access)")
     @authorize(PERM_LIST)
@@ -630,17 +548,8 @@ class Handler(HttpPlugin):
     def handle_instance_logs(
         self, http_context: Any, conn: str = "", name: str = "", kind: str = ""
     ) -> Any:
-        client = self._client(conn)
-        path = instance_path(name, *kind.split("/"))
-        query = {
-            "tail": _int_param(http_context, "tail"),
-            "since": _int_param(http_context, "since"),
-            "until": _int_param(http_context, "until"),
-            "grep": (http_context.query or {}).get("grep") or None,
-        }
-        return client.request("GET", path, query=query, timeouts=(SHORT[0], 60.0))
+        return self._svc("instance_logs", http_context, conn=conn, name=name, kind=kind)
 
-    # ----------------------------------------------- blocklist and noauth list
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth|allowlist)")
     @authorize(PERM_LIST)
     @endpoint(api=True)
@@ -648,8 +557,7 @@ class Handler(HttpPlugin):
     def handle_list_get(
         self, http_context: Any, conn: str = "", name: str = "", kind: str = ""
     ) -> Any:
-        client = self._client(conn)
-        return client.request("GET", instance_path(name, kind))
+        return self._svc("list_get", http_context, conn=conn, name=name, kind=kind)
 
     @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth|allowlist)")
     @authorize(PERM_CHANGE)
@@ -658,11 +566,7 @@ class Handler(HttpPlugin):
     def handle_list_add(
         self, http_context: Any, conn: str = "", name: str = "", kind: str = ""
     ) -> Any:
-        client = self._client(conn)
-        path = instance_path(name, kind)
-        domain = str(_body(http_context).get("domain") or "")
-        self._audit(f"{kind} add", conn=conn, name=name, domain=domain)
-        return client.request("POST", path, body={"domain": domain})
+        return self._svc("list_add", http_context, conn=conn, name=name, kind=kind)
 
     @delete(
         PREFIX
@@ -678,10 +582,9 @@ class Handler(HttpPlugin):
     def handle_list_remove(
         self, http_context: Any, conn: str = "", name: str = "", kind: str = "", domain: str = ""
     ) -> Any:
-        client = self._client(conn)
-        path = instance_path(name, kind, domain_segment(domain))
-        self._audit(f"{kind} remove", conn=conn, name=name, domain=domain)
-        return client.request("DELETE", path)
+        return self._svc(
+            "list_remove", http_context, conn=conn, name=name, kind=kind, domain=domain
+        )
 
     @post(
         PREFIX
@@ -697,124 +600,56 @@ class Handler(HttpPlugin):
     def handle_list_reload(
         self, http_context: Any, conn: str = "", name: str = "", kind: str = ""
     ) -> Any:
-        client = self._client(conn)
-        path = instance_path(name, kind, "reload")
-        self._audit(f"{kind} reload", conn=conn, name=name)
-        return client.request("POST", path, timeouts=(SHORT[0], 60.0))
+        return self._svc("list_reload", http_context, conn=conn, name=name, kind=kind)
 
-    # ------------------------------------------------ category filter (ADR-022)
     @get(PREFIX + "/" + CONN + r"/catalog")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_catalog(self, http_context: Any, conn: str = "") -> Any:
-        """Catalog of one proxy host: age, categories with groups, sources, licences, profiles."""
-        return self._client(conn).request("GET", "/v1/catalog")
+        return self._svc("catalog", http_context, conn=conn)
 
     @post(PREFIX + "/" + CONN + r"/catalog/update")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_catalog_update(self, http_context: Any, conn: str = "") -> Any:
-        self._audit("catalog update", conn=conn)
-        return self._client(conn).request("POST", "/v1/catalog/update")
+        return self._svc("catalog_update", http_context, conn=conn)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_filter_get(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        return self._client(conn).request("GET", instance_path(name, "filter"))
+        return self._svc("filter_get", http_context, conn=conn, name=name)
 
     @put(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_filter_put(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        """Categories, schedules and SafeSearch of one instance (validated by the API)."""
-        body = _filter_body(_body(http_context))
-        self._audit(
-            "filter set", conn=conn, name=name, categories=",".join(body.get("categories") or [])
-        )
-        return self._client(conn).request(
-            "PUT", instance_path(name, "filter"), body=body, timeouts=(SHORT[0], 60.0)
-        )
+        return self._svc("filter_put", http_context, conn=conn, name=name)
 
     @post(PREFIX + r"/filter/bulk")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_filter_bulk(self, http_context: Any) -> Any:
-        """The same filter settings on several instances, on one or more proxy servers.
+        return self._svc("filter_bulk", http_context)
 
-        One request per instance, one after the other; the answer lists every instance with
-        its own result, so one server that is down does not hide the others.
-        """
-        body = _body(http_context)
-        targets = body.get("targets")
-        if not isinstance(targets, list) or not targets or len(targets) > BULK_MAX:
-            raise EndpointReturn(
-                422,
-                {
-                    "error": "invalid",
-                    "field": "targets",
-                    "message": f"1 to {BULK_MAX} instances expected",
-                },
-            )
-        settings = _filter_body(body.get("settings"))
-        results: list[dict[str, Any]] = []
-        for target in targets:
-            target = target if isinstance(target, dict) else {}
-            conn, name = str(target.get("conn") or ""), str(target.get("name") or "")
-            row: dict[str, Any] = {"conn": conn, "name": name}
-            try:
-                found = self.store.get(conn)
-                if found is None:
-                    raise ControlPlaneError("invalid", f"unknown connection {conn!r}")
-                answer = ControlPlaneClient(found).request(
-                    "PUT", instance_path(name, "filter"), body=settings, timeouts=(SHORT[0], 60.0)
-                )
-                answer = answer if isinstance(answer, dict) else {}
-                row.update(
-                    ok=True,
-                    applied=answer.get("applied"),
-                    reason=answer.get("reason"),
-                    detail=answer.get("detail"),
-                )
-            except ControlPlaneError as exc:
-                row.update(ok=False, **exc.as_dict())
-            results.append(row)
-        self._audit(
-            "filter bulk",
-            targets=",".join(f"{r['conn']}/{r['name']}" for r in results),
-            categories=",".join(settings.get("categories") or []),
-            failed=sum(1 for r in results if not r["ok"]),
-        )
-        return {"results": results}
-
-    # ------------------------------------------- own sources and categories (per server)
     @get(PREFIX + "/" + CONN + r"/catalog/custom")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_custom_get(self, http_context: Any, conn: str = "") -> Any:
-        return self._client(conn).request("GET", "/v1/catalog/custom")
+        return self._svc("custom_get", http_context, conn=conn)
 
     @post(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_custom_add(self, http_context: Any, conn: str = "", kind: str = "") -> Any:
-        """An own category or source; the control plane validates every field."""
-        body = _body(http_context)
-        keys = (
-            ("id", "label", "description")
-            if kind == "categories"
-            else ("id", "name", "url", "format", "category", "license", "min_entries", "max_mb")
-        )
-        body = {k: body[k] for k in keys if k in body}
-        self._audit(f"own {kind} add", conn=conn, id=body.get("id"), url=body.get("url"))
-        return self._client(conn).request("POST", f"/v1/catalog/custom/{kind}", body=body)
+        return self._svc("custom_add", http_context, conn=conn, kind=kind)
 
     @delete(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)/(?P<item>[^/]+)")
     @authorize(PERM_CHANGE)
@@ -823,152 +658,53 @@ class Handler(HttpPlugin):
     def handle_custom_remove(
         self, http_context: Any, conn: str = "", kind: str = "", item: str = ""
     ) -> Any:
-        if not CUSTOM_ID_RE.match(item):
-            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
-        self._audit(f"own {kind} remove", conn=conn, id=item)
-        self._client(conn).request("DELETE", f"/v1/catalog/custom/{kind}/{item}")
-        return {"removed": item}
+        return self._svc("custom_remove", http_context, conn=conn, kind=kind, item=item)
 
     @get(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_custom_domains_get(self, http_context: Any, conn: str = "", item: str = "") -> Any:
-        if not CUSTOM_ID_RE.match(item):
-            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
-        return self._client(conn).request("GET", f"/v1/catalog/custom/categories/{item}/domains")
+        return self._svc("custom_domains_get", http_context, conn=conn, item=item)
 
     @put(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_custom_domains_put(self, http_context: Any, conn: str = "", item: str = "") -> Any:
-        if not CUSTOM_ID_RE.match(item):
-            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
-        domains = _body(http_context).get("domains") or []
-        if not isinstance(domains, list):
-            raise EndpointReturn(
-                422, {"error": "invalid", "field": "domains", "message": "a list of domains"}
-            )
-        self._audit("own category domains", conn=conn, id=item, count=len(domains))
-        return self._client(conn).request(
-            "PUT",
-            f"/v1/catalog/custom/categories/{item}/domains",
-            body={"domains": [str(d) for d in domains]},
-        )
+        return self._svc("custom_domains_put", http_context, conn=conn, item=item)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter/lookup")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_filter_lookup(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        domain = str((http_context.query or {}).get("domain") or "").strip()
-        domain_segment(domain)  # no domain: refused here, nothing is sent
-        return self._client(conn).request(
-            "GET", instance_path(name, "filter", "lookup"), query={"domain": domain}
-        )
+        return self._svc("filter_lookup", http_context, conn=conn, name=name)
 
     @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter/stats")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_filter_stats(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        days = _int_param(http_context, "days", 30)
-        return self._client(conn).request(
-            "GET",
-            instance_path(name, "filter", "stats"),
-            query={"days": days},
-            timeouts=(SHORT[0], 60.0),
-        )
+        return self._svc("filter_stats", http_context, conn=conn, name=name)
 
-    # ------------------------------------------- activity log settings and audit (E1, ADR-023)
     @get(PREFIX + "/" + CONN + r"/activity")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_activity(self, http_context: Any, conn: str = "") -> Any:
-        """Activity log settings of every instance of one server, with what is stored."""
-        return self._client(conn).request("GET", "/v1/activity")
+        return self._svc("activity", http_context, conn=conn)
 
-    @put(PREFIX + "/" + CONN + "/instances/" + NAME + r"/activity")
+    @put(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/activity")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
     def handle_activity_settings(self, http_context: Any, conn: str = "", name: str = "") -> Any:
-        """Switch the log of one instance on/off, set its retention. Switching on needs the
-        confirmed privacy notice; who confirmed it is the logged-in global administrator."""
-        from . import activity_views
-
-        body = _body(http_context)
-        enabled = body.get("enabled")
-        if not isinstance(enabled, bool):
-            raise EndpointReturn(422, {"error": "invalid", "field": "enabled", "message": "bool"})
-        identity = str(getattr(self.context, "identity", None) or "")
-        payload: dict[str, Any] = {"enabled": enabled, "actor": identity}
-        retention = _int_param_body(body, "retention_days")
-        if retention is not None:
-            payload["retention_days"] = retention
-        if enabled and body.get("privacy_confirmed") is True:
-            payload["ack_by"] = identity
-        if not enabled:
-            payload["delete_data"] = body.get("delete_data") is True
-        self._audit(
-            "activity settings",
-            connection=conn,
-            instance=name,
-            enabled=enabled,
-            retention=payload.get("retention_days"),
-            delete_data=payload.get("delete_data"),
-        )
-        try:
-            # switching on or off replaces the container (health-gated): the long timeout
-            return self._client(conn).request(
-                "PUT", instance_path(name, "activity"), payload, timeouts=LONG
-            )
-        finally:
-            activity_views.forget_instances(conn)
+        return self._svc("activity_settings", http_context, conn=conn, name=name)
 
     @get(PREFIX + "/" + CONN + r"/activity/audit")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
     def handle_activity_audit(self, http_context: Any, conn: str = "") -> Any:
-        """Who read activity data on this server (newest first, 100 per page)."""
-        days = max(1, min(_int_param(http_context, "days", 7) or 7, 3650))
-        offset = max(0, _int_param(http_context, "offset", 0) or 0)
-        actor = str((http_context.query or {}).get("actor") or "").strip() or None
-        now = int(time.time())
-        return self._client(conn).request(
-            "GET",
-            "/v1/activity/audit",
-            query={
-                "since": now - days * 86400,
-                "until": now + 1,
-                "actor": actor,
-                "limit": 100,
-                "offset": offset,
-            },
-        )
-
-
-def _int_param_body(body: dict[str, Any], key: str) -> int | None:
-    value = body.get(key)
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool):
-        raise EndpointReturn(422, {"error": "invalid", "field": key, "message": f"{key}"})
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise EndpointReturn(
-            422, {"error": "invalid", "field": key, "message": f"{key} must be a number"}
-        ) from None
-
-
-def _filter_body(data: Any) -> dict[str, Any]:
-    """Only the keys of the API's FilterSettings go through; the API validates the values."""
-    if not isinstance(data, dict):
-        raise EndpointReturn(
-            422, {"error": "invalid", "field": "settings", "message": "settings expected"}
-        )
-    return {k: data[k] for k in FILTER_KEYS if k in data}
+        return self._svc("activity_audit", http_context, conn=conn)

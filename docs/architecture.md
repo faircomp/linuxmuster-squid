@@ -193,3 +193,23 @@ Status document. Keep it up to date with every substantive change (see
 6. HTTPS (CONNECT, no decryption): `ssl_bump` peeks at the ClientHello (step 1) and at step 2
    terminates a blocked SNI, and for a CONNECT to a noauth domain an SNI that is not on the
    noauth list or a missing SNI; everything else is spliced.
+
+## 7. edulution plugin (optional, ADR-024)
+
+`linuxmuster-squid-edulution` puts the WebUI plugin's two pages into edulution (2.3.117+) as the
+apps *Squid-Proxy* and *Internetnutzung*: a container `edulution-plugin-lmn-squid` on the
+edulution host, on `edulution-ui_default` without a published port, behind edulution's Traefik
+route `/plugin/lmn-squid/` with the forwardAuth middleware `edulution-keycloak-auth`.
+
+```
+browser ──https──► Traefik ──forwardAuth──► edu-api /auth/verify   (X-Auth-User, groups)
+                      │
+                      └──► plugin container ──auth/verify (token = header?)──► edu-api
+                               │  manage_core / activity_core / sshsetup (shared with webui/)
+                               ├──pinned TLS + token──► control planes (own connections)
+                               ├──LDAPS, pinned, read-only bind──► AD (scope, roles)
+                               └──SSH, per action, admin login──► DC (precheck, keytab)
+```
+
+Nothing new runs on the school server; the WebUI plugin and the edulution plugin manage the same
+proxies side by side (one token per control plane, both hosts in its TLS allowlist).

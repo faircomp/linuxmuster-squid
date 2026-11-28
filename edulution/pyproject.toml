@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Tool settings for the edulution plugin (package linuxmuster-squid-edulution and its container
+# image). Not a Python distribution: the image installs edulution/requirements.lock and copies
+# lmnsquid_edu/ beside the shared modules of webui/lmn_squid/ (ADR-024).
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Same rule set as controlplane/pyproject.toml and webui/pyproject.toml.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+mypy_path = "$MYPY_CONFIG_FILE_DIR/../webui"
+
+[[tool.mypy.overrides]]
+module = ["ldap3", "ldap3.*", "paramiko", "aj", "aj.*", "jadi", "linuxmusterTools", "linuxmusterTools.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

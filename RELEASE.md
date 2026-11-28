@@ -41,7 +41,10 @@ does not yet exist — every `lmnsquid create --image ghcr.io/…@sha256:<digest
   `ubuntu-24.04` (the upgrade smoke installs the newest published release, gives it an
   admin's config and state and upgrades onto it) — and
   attached to the GitHub Release (`gh release download … && apt install ./linuxmuster-squid_*.deb`).
-  The release is created as a **draft**, the `.deb`, the source package (`.dsc`, `.tar.xz`)
+  The release is created as a **draft**, the three `.deb` (linuxmuster-squid,
+  linuxmuster-squid-webui, linuxmuster-squid-edulution), the edulution plugin's image tarball
+  (`linuxmuster-squid-edulution-image_<version>.tar.gz`, built from that release's
+  linuxmuster-squid `.deb` in install-smoke and smoked there), the source package (`.dsc`, `.tar.xz`)
   and the `.changes`/`.buildinfo` are uploaded and their SHA-256 compared with the build, and
   only then is it published: GitHub's immutable releases freeze tag and assets at publication.
   The job fails unless the published release reports `immutable: true`. With the optional

@@ -232,6 +232,25 @@ rejects `--python-platform`, so the lock is compiled on linux/x86_64 (CI, Renova
 with `--python-version=3.12`; environment markers then evaluate as on the target.
 **Price:** dependency updates need a merged PR; the lock is regenerated, never hand-edited.
 
+**Addendum (2026-11-26, Kevin: the edulution plugin's pages "im ui style", ADR-024):** npm
+enters the build for exactly one output, the pages of the edulution plugin
+(`edulution/frontend/`, React + `@edulution-io/ui-kit`), under these rules:
+- one place: the first stage of `edulution/Dockerfile`, `node:22-slim` (Debian 12, Node
+  22.23.2) pinned by digest `sha256:83f487e0…5e7e5`; nothing of Node reaches the image or a
+  package, the output is static files;
+- dependencies only from `edulution/frontend/package-lock.json` (every package with its
+  `integrity` hash, direct dependencies pinned exactly in `package.json`), installed with
+  `npm ci --ignore-scripts` (no install script of any package runs);
+- reproducible: `scripts/tests/edulution_frontend.sh` (CI fast tier and `run.sh e2e`) builds
+  twice from fresh copies in that image and requires byte-identical output, a clean type check,
+  no inline script or style element and no external URL in the output;
+- the licence texts of every bundled package are generated into the output
+  (`THIRD-PARTY-LICENSES.txt`), the ui-kit version into `build-info.json` (`doctor` names it);
+- `make deb` does not touch npm (the .debs hold no page); building the image needs the npm
+  registry as it needs the Ubuntu and PyPI mirrors.
+The lock moves only in reviewed PRs, like the Python locks; a new ui-kit version follows the
+edulution version the plugin is tested with (`tested-versions`, ANLEITUNG §8).
+
 ### ADR-016 — Domains without proxy authentication, per instance, beside the blocklist
 **Status:** Proposed (2026-10-30, Kevin's request: Microsoft 365 through the proxy, without a
 login, no client-side bypass). **Decision:** each instance may list domains in
@@ -935,6 +954,190 @@ search, users). School and global administrators keep their view, projects inclu
 access stays audited as before; no further allowlist (decision a). Why: a project is often
 school-wide or voluntary and joined by any teacher; its members are not "the teacher's
 students" the way a class is. Supersedes the project rule of the scope paragraph above.
+
+### ADR-024 — edulution plugin as a third binary package: container behind Traefik, own connections
+**Status:** Proposed (2026-11-26, Kevin: task `work/tasks/squid-edulution.md`, decisions 1–3;
+hub defaults 4–9). **Decision:** everything the WebUI plugin does is also offered in edulution
+(2.3.117), as the binary package `linuxmuster-squid-edulution` (Architecture: all, same source,
+same version) for the edulution host, plus a container image built like the squid image.
+**Architecture:** one container `edulution-plugin-lmn-squid` (Ubuntu 24.04 by digest, Python
+venv only from the hashed `edulution/requirements.lock`: paramiko, ldap3, PyYAML; user 10001,
+read-only root, no capabilities, `no-new-privileges`, an init) in its own compose project
+`/srv/docker/edulution-plugin-lmn-squid`, attached to `edulution-ui_default` as an external
+network, **no `ports:`**. Traefik reaches it through the file
+`data/traefik/config/plugin-lmn-squid.yml` (router `PathPrefix(/plugin/lmn-squid/)`, middlewares
+`edulution-keycloak-auth@file` and a stripPrefix); the file name is no app name (edulution
+deletes `<app>.yml` when an app's proxy setting is empty). Two apps of type `frame` (`/edu-api/
+appconfig`, created and updated by `linuxmuster-squid-edulution register` with a global
+administrator's login, removed by `unregister`): **Squid-Proxy** (`/plugin/lmn-squid/manage/`,
+access group `role-globaladministrator`) and **Internetnutzung** (`…/activity/`, global and school
+administrators, teachers). The tiles only decide who sees a tile; every request is checked on the
+server. **Shared code instead of a copy:** the management routes moved from the WebUI's
+`views.py` into `webui/lmn_squid/manage_core.py` (one route table, a test keeps the aj endpoints
+and the table in step); the activity view is `activity_core.ActivityService` as in the WebUI's
+bridge; setup and keytab are `sshsetup`'s steps with an injectable keytab maker and TLS client
+list; jobs, connections and the pinned client are the same modules. `edulution/build_app.py`
+copies exactly these modules (with an `__init__` of their own, without aj) into the image and
+into the tests. **Data path:** the container has its **own** connections (pinned TLS, bearer
+token) to the control planes, in its volume (`connections.yml`, `settings.json`, 0600, user
+10001); nothing new on the DC. The control plane has one token (ADR-018): the WebUI and the
+edulution plugin share it, each in its own file; the proxy's TLS allowlist names both hosts (the
+setup from either side now keeps the clients already allowed, `sshsetup.tls_script`). Rotating
+the token means updating both connections.
+**Identity:** `X-Auth-User` from the forwardAuth middleware (Traefik overwrites a header the
+browser sends); because other containers on `edulution-ui_default` could reach the plugin
+directly with any header, the request must also carry the person's edulution token (cookie
+`authToken` or `Authorization: Bearer`), which the plugin checks itself with the middleware's own
+probe `GET http://edu-api:3000/edu-api/auth/verify` (cached 30 s by the token's hash); the user it
+names must equal the header, else 401. That probe also gives the session's groups. `root` is
+refused (the shared scope code treats `root` as the WebUI's superuser).
+**Roles:** management = the session's group `role-globaladministrator` **and**, once the
+directory is set up, `sophomorixRole` globaladministrator in the AD (the AD wins; the group alone
+only lets a global administrator reach the settings to set the directory up). Activity view =
+`sophomorixRole` from the AD in globaladministrator, schooladministrator, teacher (the WebUI's
+permission `lm:squid:activity`), else 403 before any proxy is asked; scope refusals are 404 as in
+the WebUI (m1). **Scope source: LDAPS to the AD, not `/edu-api/lmn-api`.** The scope is
+`activity_scope.scope_for` unchanged, fed by `LdapsDirectory`, which reads the attributes
+linuxmusterTools reads (person by `sAMAccountName`; users below `OU=<school>,OU=SCHOOLS`;
+classes and projects from `memberOf` by linuxmusterTools' `extract_schoolclasses`/
+`extract_projects` rules; a project's `sophomorixMemberGroups`/`sophomorixAdminGroups`). Teachers see
+no projects (ADR-023 addendum 7); the rule lives in the shared `scope_for`, so edulution has it
+too (tested on both sides).
+Why not lmn-api with the user's token: it works only while edulution holds the person's
+linuxmuster password (409 `LmnApiCredentialMissing` otherwise), `school-classes` lists the whole
+school, there is no endpoint for "all users of a school with their classes" for a school
+administrator, its answers are not versioned (ANLEITUNG §8), and the scope would be a second
+implementation that could drift from the WebUI's. LDAPS gives the same code path and the same
+answers. **Price:** a read-only directory account stored in the plugin's volume (write-only in the
+API, never sent back). edulution already holds one (`edulutionui-binduser`); `global-binduser`
+works too; no new kind of trust. The server certificate is pinned (SHA-256, shown and confirmed
+by the global administrator in the settings; a new LDAP URL needs a new confirmation); the bind
+is sent only after the certificate matched; plain `ldap://` is refused.
+**DC access (task decision 7): per action over SSH, nothing stored.** Precheck of a new proxy
+host, keytab and disabling a service account need the DC (devices.csv, sam.ldb, samba-tool,
+provision-keytab.sh). For each of these actions the global administrator fetches the DC's SSH
+host key, compares and confirms its fingerprint (15 minutes; a read-only precheck may be followed
+by the setup, a changing action uses the confirmation up) and gives an SSH login (root or a sudo
+user) for this action only. The plugin then connects with exactly that key (`RejectPolicy`,
+password only, no agent, no key files, as ADR-021), copies `dc_agent.py`, the **unchanged**
+WebUI modules `keytab`, `precheck`, `sitefacts`, `runtime`, `client`, `connections` and
+`provision-keytab.sh` into a root-only directory, runs one fixed action with `sudo -S python3 -I`
+(arguments as base64 JSON; nothing from the browser is executed), reads one JSON line (a keytab
+as base64, into memory) and removes the directory, the upload and the sudo credential. So the DC
+runs the same checked steps as with the WebUI plugin; the keytab travels DC → plugin over SSH
+and plugin → proxy over the pinned TLS connection. Passwords exist only in memory: the request
+body is scrubbed after use, jobs get them on stdin (`jobs.spawn`), the job's progress file is
+scrubbed (`Reporter.scrub`). Why not linuxmuster-api: it has no keytab, no samba-tool and no
+devices.csv precheck; why not a stored key or a service on the DC: a permanent root path from
+the edulution host to the DC is exactly what decision 7 rules out.
+**CSRF:** edulution's `authToken` cookie is `SameSite=None`; every state-changing request needs
+`Content-Type: application/json` and an `Origin` (else `Referer`) equal to the origin the
+request came in on (`X-Forwarded-Proto` + host), none at all is refused (m4).
+**Frontend (revised 2026-11-26, Kevin: "ich will es im ui style"):** React + TypeScript with
+edulution's own component library `@edulution-io/ui-kit` 2.3.117 (the version edulution 2.3.117
+ships, its Tailwind preset and theme, Lato bundled), built by the ADR-015 addendum's Node stage
+into static files; same `data-test` hooks and API as the first, vanilla version, so the browser
+walk is unchanged. CSP: `script-src 'self'`; `style-src 'self' 'nonce-…'` with a fresh nonce per
+page answer, for the `<style>` elements Radix' scroll lock inserts (`get-nonce`); no inline
+script, no external resource. Licence: the built pages combine GPL-3.0-or-later code with the
+AGPL-3.0-or-later ui-kit (GPLv3 §13); users of the pages over the network are offered the
+source (this public repository; README, debian/copyright). First version (until c3b1347):
+plain ES2020 modules without a build, replaced. **Contrast (cold check ui-kit MA1):** every text reaches WCAG AA in both
+themes. edulution's status colours are made for its dark theme (green on light 1.2:1) and white on
+its primary blue is 4.24:1, so the pages use theme-specific status and link shades
+(`--lmn-ok/warn/bad/link`), a primary one step darker (`0 112 173`, white 5.4:1) and dark text on
+the green button; the walk checks it. **The ui-kit's `LICENSE_EXCEPTIONS.md` (cold check ui-kit m2; described here,
+Kevin decides):** besides the AGPL text, the ui-kit 2.3.117 ships branding conditions of Digitale
+Schule Innovationsberatung GmbH: the name *edulution*, its logos and trademarks are DSI's; whoever
+redistributes, modifies or derives from *this software* must keep its original branding, logo and
+name and must not change or remove them in a way that misrepresents its origin; the name or
+branding must not be used in *unrelated* projects, products or services without DSI's
+authorisation; a modified version with other branding needs DSI's prior written approval
+(info@edulution.io). How it meets this plugin: the ui-kit is bundled unmodified (its package name,
+licence files and these conditions travel with it in THIRD-PARTY-LICENSES.txt); the plugin uses no
+edulution logo (its tile icons and page icons are its own); it names *edulution* only to say what
+it is for (the package `linuxmuster-squid-edulution`, "edulution plugin" in texts, the footer line
+naming the ui-kit) and is itself a plugin for edulution, i.e. not an unrelated product. Open
+questions for Kevin: whether the package name and descriptions count as an authorised or
+descriptive use or need DSI's consent; and how these conditions relate to AGPL-3.0 section 7, under
+which a recipient may remove "further restrictions" (whether they are such, or permitted
+trademark terms under section 7(e), is a legal question, not answered here).
+**Stability over edulution updates (ANLEITUNG §8):** the plugin relies on the middleware file
+(`# version: v1.0`), the headers, the cookie and the endpoints `auth/verify`, `auth`,
+`appconfig`, `groups`, `health/version`; nothing in MongoDB, no edulution container is changed.
+`doctor` checks the edulution version (warns outside `tested-versions`), the middleware's
+version line, the route file, container, health, network, that no port is published, the route
+(401 without login, 200 with), and the tiles.
+**Packaging:** the image is not in the .deb (built with `edulution/build-image.sh` from the
+linuxmuster-squid .deb of the same build; a release attaches it as
+`linuxmuster-squid-edulution-image_<version>.tar.gz` next to the three packages, built and smoked
+by the install-smoke job of `ci.yml`/`release.yml`; loaded with `docker load`, later a registry); the package's postinst runs `up` when
+the image is there (else it says what to do), prerm `remove` runs `down` (container and route),
+postrm `purge` deletes the volume, the project directory and the command's configuration. The
+tiles need a login and are removed with `unregister` before removing the package (the prerm
+reminds). The setup assistant installs the linuxmuster-squid .deb bundled in the image from the
+same build, as the WebUI plugin does.
+**Lab (2026-11-26, edulution 2.3.117 on VM 1100, bound to lmn-test only):** package install with and
+without the image loaded, `register` twice, `doctor`; settings with `edulutionui-binduser` and
+the pinned DC certificate (61 users, 2 schools); its own connection to lmnt-sqc (shared token,
+allowlist DC + edulution host) while the WebUI plugin on lmn-test kept working; management
+actions, activity switch, scope for every test account through real Keycloak tokens (students
+403, a teacher without class sees nobody, another class 404); headless Chromium through the real
+login form over every page and dialog, and both apps inside edulution's frame; a keytab job with
+a DC login per action (KVNO 23 → 24, both instances healthy, Kerberos 200 afterwards, nothing left
+on the DC); the setup assistant on a throwaway VM (all 12 steps, TLS allowlist with both hosts);
+removing a connection with disabling the service account; package reinstall, remove, purge.
+`docker compose up -d --force-recreate` of edulution's own stack (what its update script does,
+without new images) left the plugin's container, network, route file and tiles intact; Keycloak
+needed a second `up -d` on the 4-GB VM, as during the update of 2026-11-23. The official update
+script itself was not run.
+**The official update script, read (2026-11-26; not run: the agent's permission system refused
+it twice, so the behaviour below comes from its source, sha256 de279777…2aee76, installer 2.2.4):**
+it runs the installer image `ghcr.io/edulution-io/edulution-installer` (by digest) with only
+`/srv/docker/edulution-ui/` mounted, which rewrites edulution's `docker-compose.yml` and
+`edulution.env` (backups in `docker-compose-backups/`; local changes belong in
+`docker-compose.override.yml`), and then runs `docker compose --project-directory
+/srv/docker/edulution-ui pull` and `up -d` — no `down`, no network removal. The plugin's compose
+project, volume and container are outside that directory; the route file
+`data/traefik/config/plugin-lmn-squid.yml` is inside the mounted directory, so whether the installer
+leaves it alone, and whether the tiles in MongoDB survive, is still to be tested with a snapshot.
+**Amendment (2026-11-26, cold check `kalte-pruefung-edulution-2026-11-26.md`):**
+- **M1, break-glass for the directory settings only.** The management checked the AD role on
+  every request; with the AD unreadable (a renewed DC certificate against the old pin, a changed
+  bind password, the DC down) every route answered 503, also the settings that repair it.
+  Now, only while the AD cannot be read, the four settings routes (read, save, fetch the LDAPS
+  certificate, test) accept the role group `role-globaladministrator` of the session, as
+  edu-api's `auth/verify` confirms it for this person's token (never a header; CSRF, token and
+  header comparison unchanged). Every other route stays 503 with a German hint where to repair
+  it; the activity view stays closed (no role without the AD). `whoami` reports
+  `directory_error` and the page opens the settings with that hint; `settings/test` answers
+  `ok: false` with the reason instead of 503. Why not a fallback to the group for all routes:
+  the AD role is the authority (the session group can be stale), and only the repair needs to
+  work without it. Why no host command for the repair: the page can do it, and a command that
+  writes the bind password into a container from the host adds a second path for a secret.
+  Every use of the break-glass is logged (`break-glass`). Docker access to the volume stays the
+  last resort (operations.md).
+  **Limits (cold recheck, finding 1):** in break-glass only the configured directory host can
+  be repaired: its pin, the bind password and its port. Another LDAP host (also for fetching a
+  certificate), another DC, base DN or bind DN are refused (403 `breakglass`) until the AD answers
+  again, because whoever chooses the directory chooses the roles. Residual risk: a session still
+  in `role-globaladministrator` whose AD role was taken away can, during an AD outage, change the
+  pin and password of the real DC; it gains nothing by that (the DC still decides the roles), and
+  a wrong pin or password only prolongs the outage the next global administrator repairs.
+- **G1:** the prerm of a remove keeps a copy of the command in
+  `/var/lib/linuxmuster-squid-edulution/` (removed at purge), so `unregister` still works after
+  `apt remove`. **G2:** `PROJECT_DIR` must be exactly `/srv/docker/edulution-plugin-*` or
+  `/opt/edulution-plugin-*`, without `..` or a symlink, in the command and in the postrm (which
+  falls back to the default otherwise). **G3:** with `--url` the command verifies the
+  certificate (system CAs or `--cafile`; `--insecure` only explicitly); without `--url` it
+  talks to Traefik on loopback as before. **G4:** purge also removes the plugin's images.
+  **G5:** a keytab job uses one SSH session to the DC for the target check and the key; the
+  route no longer checks the target itself (the job does, before anything changes in AD). A
+  setup opens one session for the precheck when started and one in the job for the keytab.
+  **Recheck, finding 3:** the keytab job logs in to the DC (SSH and `sudo true`) before
+  anything else, in that same session, and records the result; the route waits for it (up to
+  30 s) and answers a refused login at once with 409 `dc_auth` in German, as before G5, without
+  a second login.
 
 ---
 

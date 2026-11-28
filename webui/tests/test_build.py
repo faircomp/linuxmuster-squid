@@ -37,6 +37,7 @@ def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
         "locale/de/LC_MESSAGES/app.js",
         "locale/de/LC_MESSAGES/app.po",
         "main.py",
+        "manage_core.py",
         "permissions.yml",
         "plugin.yml",
         "precheck.py",

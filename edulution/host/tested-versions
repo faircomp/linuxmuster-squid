@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+# edulution versions this plugin was tested against in the lab (doctor warns about others)
+TESTED="2.3.117"
+# the ui-kit version of the pages (edulution/frontend/package-lock.json)
+UIKIT="2.3.117"

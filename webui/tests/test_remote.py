@@ -135,6 +135,33 @@ def test_tls_step_says_why_the_listener_is_missing(tmp_path: Path) -> None:
     assert res.returncode == 0 and "TLS-Listener auf 10.0.0.5:8443" in res.stdout
 
 
+def test_tls_step_keeps_the_clients_already_allowed(tmp_path: Path) -> None:
+    """A setup from the WebUI must not lock out the edulution plugin (and the other way
+    round): the clients in tls_allowed_clients stay, the setup's own are added; a value that
+    is not an address/CIDR is never passed on."""
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        'api_token: "x"\ntls_bind_host: "10.0.0.5"\n'
+        'tls_allowed_clients: ["10.0.0.20/32", "10.9.0.0/24", "$(touch /tmp/x)"]\n'
+    )
+    env, calls = stub_env(tmp_path, {
+        "lmnsquid": "exit 0", "systemctl": "exit 0",
+        "ss": "echo 'LISTEN 0 2048 10.0.0.5:8443 0.0.0.0:*'",
+    })  # fmt: skip
+    res = run_sh(sshsetup.tls_script("10.0.0.5", ["10.0.0.1"], config=str(cfg)), env)
+    assert res.returncode == 0, res.stdout
+    enable = next(c for c in calls.read_text().splitlines() if "tls enable" in c)
+    assert enable == (
+        "lmnsquid tls enable --bind-host 10.0.0.5 --port 8443 --allow 10.0.0.1 "
+        "--allow 10.0.0.20/32 --allow 10.9.0.0/24"
+    )
+    # without a config file (first setup): only the setup's own clients
+    res = run_sh(sshsetup.tls_script("10.0.0.5", ["10.0.0.1", "10.0.0.20"], config="/nope"), env)
+    assert res.returncode == 0
+    enable = [c for c in calls.read_text().splitlines() if "tls enable" in c][-1]
+    assert enable.endswith("--port 8443 --allow 10.0.0.1 --allow 10.0.0.20")
+
+
 def test_package_is_checked_and_installed_from_a_root_only_copy() -> None:
     """Security L1: the SSH user cannot swap the file between the check and the install."""
     script = sshsetup.package_script("/tmp/lmn-squid-setup.AbCdEf12/x_1_amd64.deb", "ab" * 32)

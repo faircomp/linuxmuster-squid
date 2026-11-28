@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The edulution plugin of linuxmuster-squid (ADR-024). Written by `linuxmuster-squid-edulution
+# up` into its own project directory (/srv/docker/edulution-plugin-lmn-squid), never into the
+# edulution directory; .env beside it names the image and this host's address.
+# No `ports:`: only edulution's Traefik reaches the container, through the forwardAuth
+# middleware edulution-keycloak-auth (data/traefik/config/plugin-lmn-squid.yml).
+name: edulution-plugin-lmn-squid
+
+services:
+  lmn-squid:
+    image: ${LMNSQUID_EDU_IMAGE:?image}
+    container_name: edulution-plugin-lmn-squid
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /run/lmn_squid:uid=10001,gid=10001,mode=0700
+      - /tmp:mode=1777
+    environment:
+      LMNSQUID_EDU_HOST_IP: ${LMNSQUID_EDU_HOST_IP:-}
+    volumes:
+      - data:/var/lib/lmn-squid-edu
+    networks:
+      - edulution
+
+networks:
+  edulution:
+    external: true
+    name: edulution-ui_default
+
+volumes:
+  data:
+    name: edulution-plugin-lmn-squid-data

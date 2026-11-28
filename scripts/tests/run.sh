@@ -109,6 +109,10 @@ unit(){
     run_step "pytest" pytest pytest -q controlplane/tests
     run_step "mypy (webui)"   mypy   mypy --config-file webui/pyproject.toml webui/lmn_squid webui/build_plugin.py
     run_step "pytest (webui)" pytest pytest -q webui/tests
+    # the edulution plugin: apart from webui/tests (both import a package named lmn_squid)
+    run_step "mypy (edulution)" mypy mypy --config-file edulution/pyproject.toml \
+      edulution/lmnsquid_edu edulution/host/linuxmuster_squid_edulution.py edulution/build_app.py
+    run_step "pytest (edulution)" pytest pytest -q edulution/tests
   else
     skip "unit" "no control-plane code yet"
   fi
@@ -138,6 +142,12 @@ e2e(){
   else
     skip "webui-ajenti-it" "upstream linuxmuster-webui7/-tools/sophomorix4 checkouts missing"
   fi
+  # The edulution plugin: real Traefik + forwardAuth, the image, LDAPS and a control plane, then
+  # headless Chromium for every role; "broken" serves a throwing page script and must fail.
+  # its pages: npm ci + type check + two builds in the pinned Node image, byte-identical
+  run_step "edulution-frontend" docker bash scripts/tests/edulution_frontend.sh
+  run_step "edulution-it" docker bash scripts/tests/edulution_it.sh
+  run_step "edulution-it (broken page: must fail)" docker bash -c '! bash scripts/tests/edulution_it.sh broken'
   # Docker directly, or via sudo when the user is not (yet) in the docker group (crabbox).
   local asroot=(); docker info >/dev/null 2>&1 || asroot=(sudo)
   # Build broken image (FROM :dev) for the auto-rollback test.

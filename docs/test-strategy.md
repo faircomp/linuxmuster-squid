@@ -195,6 +195,68 @@ reinstall keeps it working; remove, purge and a downgrade to a build without the
 nothing listening, no dangling symlink and no enable state. Against e77bf1e: red (B1 and the
 leftovers of the lab's rollback).
 
+## The edulution plugin (ADR-024)
+
+Fast tier, `pytest -q edulution/tests` (apart from `webui/tests`: both import `lmn_squid`), on the
+module set the image ships (`edulution/build_app.py` into a temporary directory): the real HTTP
+server on a port, a real control plane (FastAPI app, fake Docker, TLS listener, pinned), a fake
+directory with linuxmusterTools' shapes and a fake `auth/verify`. Identity (no `X-Auth-User` 401,
+a header without or with another person's token 401, `root` 401, Bearer and cookie, the
+verification cached), roles (management for global admins only, the AD role wins over a stale
+session group), CSRF (text/plain 415, foreign Origin/Referer 403, none 403, also for the
+activity queries), the settings password write-only and the file 0600, a confirmed DC host key
+per action, the management routes end to end against the control plane (connections,
+instances, lists, filter, bulk, lifecycle, logs, activity switch with the checked identity as
+`ack_by`), the activity scope for every role (teacher: own classes only, never a project, also their own: 404 scope; another
+class 404; school admin: the school; students 403), every answer searched for the proxy token;
+LDAPS: a certificate that does not match the pin gets neither bind DN nor password, the right
+one gets the bind; the DC agent with stubbed samba-tool (foreign account refused, root only);
+the host command against an edu-api stand-in over HTTPS (`register` twice = POST then PUT,
+keeps the position an admin set; `unregister`; `up`/`down`/`--purge` with a docker stub; `doctor`
+names a missing route, a published port, a foreign network, a missing middleware version).
+Cold check M1 (`test_breakglass.py`, the real `LdapsDirectory`): a pin mismatch, a refused bind (LDAP 49) and an unreachable DC each leave the four settings routes working for a global admin (repair saved), every other route 503 with the hint, the activity view 503, school admin, teacher and student 403, a header without or with another person's token 401, a foreign Origin 403; red against 7012201 (503 on the settings). Also: `register` with `--url` refuses an unverified certificate before sending the password, `PROJECT_DIR` validation in the command and the postrm, one SSH session per keytab job. Counter-checks (2026-11-26): removing the token/header comparison, the CSRF check, the activity
+role gate or the management role check, leaking the token in the connection answer, or letting a
+teacher see teachers turns the suite red (one to three failing tests each).
+
+The pages (`edulution/frontend`, React + ui-kit): `scripts/tests/edulution_frontend.sh` (CI fast
+tier and `run.sh e2e`) runs `npm ci --ignore-scripts`, `tsc` and two builds from fresh copies in
+the pinned Node image of the Dockerfile and requires byte-identical output, no inline script or
+style element, no external URL (in the pages and the CSS; in the JS bundles every URL must be on an
+explicit allowlist: XML namespaces, React's error-decoder text, the source link, the form's
+placeholder; an injected `fetch('https://evil.example/…')` turns it red), the third-party licence file with the ui-kit's AGPL entry and
+`build-info.json`.
+
+Package and image, `scripts/tests/edulution_deb_smoke.sh` (CI and release install-smoke, after
+the image is built from the job's linuxmuster-squid .deb and saved as the release's tarball):
+installed without edulution (the postinst succeeds and names the missing installation, nothing
+starts), then next to an edulution stand-in (its directory with a compose file, the middleware
+file, the network `edulution-ui_default`): `up` brings the container to healthy, read-only, all
+capabilities dropped, no published port, on that network, with the route file verbatim; a
+reinstall keeps it running; remove takes container and route and keeps the volume; purge removes
+volume, image, configuration and project directory and leaves edulution's files alone.
+
+Heavy tier, `scripts/tests/edulution_it.sh` (in `run.sh e2e`; Docker, `traefik:v3.7.19` and the
+WebUI IT image): Traefik with the package's route file verbatim and the middleware as edulution
+2.3.117 writes it, an edu-api stand-in for `auth/verify`, the plugin image built from the tree
+and started with the package's compose file on a network named `edulution-ui_default`, an
+OpenLDAP stand-in of the AD over LDAPS and a real control plane with activity data.
+`api_checks.py`: no published port; 401 without a session, a forged `X-Auth-User` overwritten by
+Traefik, the route only under `/plugin/lmn-squid/`; past Traefik (another container) the header
+alone is 401; CSRF; the settings over the API with the pinned LDAPS certificate; the connection;
+roles and scope with LDAP (teacher: class 5a, not their project p_robotik (404 scope), another class 404, only own
+students' activity; students 403); the proxy's audit names the checked identity. `browser.py`:
+headless Chromium (1366×768) through Traefik over every page, tab and dialog for global admin,
+school admin, teacher, a teacher without classes and a student (dialogs must fit the window);
+a console error, a page error, a 5xx or an unexpected 4xx fails the step. The plugin's log is
+searched for tokens and passwords. After every step and with every dialog open, the walk measures the WCAG AA contrast of every
+visible text (text colour against the composited background it sits on; 4.5:1, large text 3:1,
+disabled controls exempt); the management walk runs in the dark and in the light theme
+(`prefers-color-scheme`), the activity walks in one each. Against the colours of 29350a8 it
+reported 69 failing steps (status tags 1.5:1 and danger tags 2.2:1 in light, white on edulution's
+primary 4.24:1). `edulution_it.sh broken` appends a throwing line to the page
+script: it must fail (it does: every role's first page). Lab mode of `browser.py`: `EDU_URL`,
+`EDU_PASSWORD` log in through edulution's real login form.
+
 ## Collector memory (systemd user manager)
 
 `scripts/tests/activity_memory.sh [MiB]` (default 200): one spool file of that size (2000 users,

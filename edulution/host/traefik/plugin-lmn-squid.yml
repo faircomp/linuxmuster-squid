@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# linuxmuster-squid-edulution: Traefik route of the plugin, written to
+# <edulution>/data/traefik/config/plugin-lmn-squid.yml by `linuxmuster-squid-edulution up`.
+# The file name is no app name: edulution deletes <app>.yml when an app's proxy setting is empty.
+# edulution-keycloak-auth (written by edulution-api, "# version: v1.0") lets only logged-in
+# users through and sets X-Auth-User / X-Auth-Groups (overwriting the browser's).
+http:
+  routers:
+    plugin-lmn-squid:
+      rule: "PathPrefix(`/plugin/lmn-squid/`)"
+      service: plugin-lmn-squid
+      entryPoints:
+        - websecure
+      tls: {}
+      middlewares:
+        - edulution-keycloak-auth@file
+        - plugin-lmn-squid-strip
+
+  middlewares:
+    plugin-lmn-squid-strip:
+      stripPrefix:
+        prefixes:
+          - "/plugin/lmn-squid"
+
+  services:
+    plugin-lmn-squid:
+      loadBalancer:
+        servers:
+          - url: "http://edulution-plugin-lmn-squid:8080"

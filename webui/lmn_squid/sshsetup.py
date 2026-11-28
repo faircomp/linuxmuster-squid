@@ -32,7 +32,7 @@ import re
 import shlex
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -297,6 +297,8 @@ class Setup:
     schools: list[str]
     keytab: bool
     timezone: str = ""  # the school server's zone, set on the VM too (filter schedules)
+    # clients of the TLS listener this setup needs (default: the school server)
+    tls_allow: list[str] = field(default_factory=list)
 
     @property
     def short(self) -> str:
@@ -337,6 +339,8 @@ class Setup:
             timezone=str(p.get("timezone") or "")
             if TZ_RE.match(str(p.get("timezone") or ""))
             else "",
+            tls_allow=[str(ipaddress.IPv4Address(str(a))) for a in p.get("tls_allow") or []]
+            or [serverip],
         )
 
 
@@ -588,13 +592,30 @@ CLEANUP = (
 )
 
 
-def tls_script(ip: str, serverip: str) -> str:
-    """Turn the TLS listener on and check that it really listens; on failure say why."""
+CONFIG_YML = "/etc/linuxmuster-squid/config.yml"
+
+
+def tls_script(ip: str, allow: str | list[str], config: str = CONFIG_YML) -> str:
+    """Turn the TLS listener on and check that it really listens; on failure say why.
+
+    ``allow``: the clients this setup needs (the school server; for the edulution plugin the
+    edulution host and the school server). Clients the listener already allows stay allowed,
+    so a setup run from the WebUI does not lock out the edulution plugin or the other way
+    round (``tls_allowed_clients`` is the JSON list ``lmnsquid tls enable`` writes).
+    """
     qip, port = shlex.quote(ip), TLS_PORT
     listen = shlex.quote(f"{ip}:{port}")
+    wanted = [allow] if isinstance(allow, str) else list(allow)
+    args = " ".join(f"--allow {shlex.quote(a)}" for a in wanted)
+    keep = (
+        f"set -- {args}; if [ -f {shlex.quote(config)} ]; then "
+        f"for a in $(sed -n 's/^tls_allowed_clients: *//p' {shlex.quote(config)} "
+        "| tr -d '[]\",'); do "
+        'case "$a" in *[!0-9a-fA-F.:/]*) ;; *) set -- "$@" --allow "$a" ;; esac; done; fi; '
+    )
     return (
-        f"set -e; lmnsquid tls enable --bind-host {qip} --port {port} "
-        f"--allow {shlex.quote(serverip)}; systemctl restart linuxmuster-squid; "
+        "set -e; " + keep + f'lmnsquid tls enable --bind-host {qip} --port {port} "$@"; '
+        "systemctl restart linuxmuster-squid; "
         "ok=0; for i in $(seq 1 40); do if lmnsquid health >/dev/null 2>&1; then ok=1; break; fi; "
         "sleep 1; done; "
         f"if [ $ok = 1 ]; then for i in $(seq 1 15); do "
@@ -622,6 +643,7 @@ def run_setup(
     keytab_runner: keytab_mod.Runner = keytab_mod.run_cmd,
     now: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
+    make_keytab: KeytabMaker | None = None,
 ) -> None:
     """The fixed step list; stops at the first failed step and says which and why."""
     store = store or ConnectionStore(CONFIG_PATH)
@@ -727,7 +749,7 @@ def run_setup(
 
         current = "tls"
         rep.set(current, "running")
-        rep.set(current, "ok", remote.must(current, tls_script(s.ip, s.serverip), timeout=150.0))
+        rep.set(current, "ok", remote.must(current, tls_script(s.ip, s.tls_allow), timeout=150.0))
 
         current = "connection"
         rep.set(current, "running")
@@ -759,8 +781,8 @@ def run_setup(
             if exc.kind == "allowlist":
                 raise StepFailed(
                     current,
-                    f"Der Proxy lässt nur {s.serverip} zu, der Schulserver kommt offenbar mit "
-                    "einer anderen Adresse an (mehrere Netze, NAT). Auf dem Proxy "
+                    f"Der Proxy lässt nur {', '.join(s.tls_allow)} zu, dieser Rechner kommt "
+                    "offenbar mit einer anderen Adresse an (mehrere Netze, NAT). Auf dem Proxy "
                     "'lmnsquid tls enable --bind-host … --allow <Adresse>' mit der Adresse aus "
                     "'journalctl -u linuxmuster-squid' ausführen, dann erneut starten.",
                 ) from None
@@ -773,7 +795,11 @@ def run_setup(
         current = "keytab"
         if s.keytab:
             rep.set(current, "running")
-            rep.set(current, "ok", provision_and_deliver(cp, s.fqdn, keytab_runner, sleep=sleep))
+            rep.set(
+                current,
+                "ok",
+                provision_and_deliver(cp, s.fqdn, keytab_runner, sleep=sleep, make=make_keytab),
+            )
         else:
             rep.set(current, "skipped", "nicht gewünscht")
 
@@ -817,6 +843,26 @@ def run_setup(
             client.close()
 
 
+# fqdn, account, drop_old -> (keytab, "angelegt"/"vorhanden", rotate mode, was disabled)
+KeytabMaker = Callable[[str, str, bool], tuple[bytes, str, str, bool]]
+
+
+def local_keytab(run: keytab_mod.Runner = keytab_mod.run_cmd) -> KeytabMaker:
+    """The keytab made on this host (the WebUI runs as root on the DC): account, rotation,
+    export by provision-keytab.sh. The edulution plugin runs the same steps on the DC over SSH."""
+
+    def make(fqdn: str, account: str, drop_old: bool) -> tuple[bytes, str, str, bool]:
+        # setpassword enables the account as a side effect (Samba's samdb.setpassword calls
+        # enable_account): the admin started this on purpose, so it is done, but said.
+        was_disabled = keytab_mod.is_disabled(keytab_mod.account_attrs(account, run))
+        state = keytab_mod.ensure_account(account, run)
+        rotate = "" if state == "angelegt" else ("drop" if drop_old else "keep")
+        data, _log = keytab_mod.export(fqdn, account, run, rotate=rotate)
+        return data, state, rotate, was_disabled
+
+    return make
+
+
 DELIVER_TRIES = 3
 DELIVER_WAIT = 10.0
 
@@ -853,20 +899,17 @@ def provision_and_deliver(
     drop_old: bool = False,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    make: KeytabMaker | None = None,
 ) -> str:
     """D2: check the proxy first, then account and new key (an existing account is rotated),
     PUT to every keytab name the host's instances use (retried), then each instance restarted
-    and waited for until healthy."""
+    and waited for until healthy. ``make`` makes the keytab (default: on this host with
+    ``run``)."""
     account = keytab_mod.account_name(fqdn)
     instances = preflight_control_plane(cp)
     names = keytab_mod.secret_names(instances)
     try:
-        # setpassword enables the account as a side effect (Samba's samdb.setpassword calls
-        # enable_account): the admin started this on purpose, so it is done, but said.
-        was_disabled = keytab_mod.is_disabled(keytab_mod.account_attrs(account, run))
-        state = keytab_mod.ensure_account(account, run)
-        rotate = "" if state == "angelegt" else ("drop" if drop_old else "keep")
-        data, _log = keytab_mod.export(fqdn, account, run, rotate=rotate)
+        data, state, rotate, was_disabled = (make or local_keytab(run))(fqdn, account, drop_old)
     except keytab_mod.KeytabError as exc:
         raise StepFailed("keytab", str(exc)) from None
     for attempt in range(1, DELIVER_TRIES + 1):
@@ -925,6 +968,7 @@ def run_keytab(
     keytab_runner: keytab_mod.Runner = keytab_mod.run_cmd,
     sleep: Callable[[float], None] = time.sleep,
     check: Callable[..., precheck.Result] = precheck.keytab_target,
+    make_keytab: KeytabMaker | None = None,
 ) -> None:
     store = store or ConnectionStore(CONFIG_PATH)
     try:
@@ -947,6 +991,7 @@ def run_keytab(
             keytab_runner,
             drop_old=bool(payload.get("drop_old_key")),
             sleep=sleep,
+            make=make_keytab,
         )
         rep.set("keytab", "ok", text)
         current = store.get(conn.name)

@@ -7,6 +7,7 @@
 #                                          (the shipped venv, packaging/build-venv.sh)
 #   packaging/requirements-build.lock   <- packaging/requirements-build.in (the throwaway build venv)
 #   packaging/requirements-uv.lock      <- packaging/requirements-uv.in (uv alone, the gate's resolver)
+#   edulution/requirements.lock         <- edulution/requirements.in (the edulution plugin's image)
 #
 #   bash packaging/lock-deps.sh            re-resolve after an input changed; every pin that
 #                                          still fits is kept (what Renovate does for a bump)
@@ -50,11 +51,13 @@ export UV_DEFAULT_INDEX="$PYPI_SIMPLE" UV_PYTHON="$PYTHON"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-LOCKS=(controlplane/requirements.lock packaging/requirements-build.lock packaging/requirements-uv.lock)
+LOCKS=(controlplane/requirements.lock packaging/requirements-build.lock packaging/requirements-uv.lock
+       edulution/requirements.lock)
 TOOL_LOCK=packaging/requirements-uv.lock
 inputs() {
     case "$1" in
         controlplane/requirements.lock) echo controlplane/pyproject.toml packaging/requirements-venv.in ;;
+        edulution/requirements.lock) echo edulution/requirements.in ;;
         packaging/requirements-build.lock) echo packaging/requirements-build.in ;;
         packaging/requirements-uv.lock) echo packaging/requirements-uv.in ;;
     esac

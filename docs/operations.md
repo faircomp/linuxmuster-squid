@@ -563,6 +563,87 @@ messages name the cause: not reachable, timeout, certificate does not match the 
 fingerprint (nothing was sent), token refused, or the control plane's own answer (404, 409,
 422 per form field, 5xx).
 
+## From edulution (optional, ADR-024)
+
+`linuxmuster-squid-edulution` on the **edulution host** (2.3.117 or newer) offers the same as
+the WebUI plugin in two edulution apps: **Squid-Proxy** (global administrators) and
+**Internetnutzung** (teachers, school and global administrators, scope from the AD). It keeps
+its own connections to the proxies and needs nothing new on the school server.
+
+**Install** (as root on the edulution host):
+
+```bash
+docker load -i linuxmuster-squid-edulution-image_<version>.tar.gz   # same release as the .deb
+apt install ./linuxmuster-squid-edulution_<version>_all.deb   # postinst runs `up`
+linuxmuster-squid-edulution register --user global-admin   # the two app tiles (asks the password)
+linuxmuster-squid-edulution doctor --user global-admin     # everything OK?
+```
+
+`up` writes `/srv/docker/edulution-plugin-lmn-squid/` (compose file, `.env`), starts the
+container on `edulution-ui_default` without a published port and then writes the Traefik route
+`<edulution>/data/traefik/config/plugin-lmn-squid.yml`. Options: `--edulution-dir` (default
+`/srv/docker/edulution-ui`), `--host-ip` (this host's address as the proxies see it; default the
+source address of the default route), `--image` (pins a tag; without it the tag follows the
+package version). The settings live in `/etc/linuxmuster-squid-edulution/plugin.conf`.
+
+**First steps in the app Squid-Proxy** (global administrator):
+1. *Schulserver und Verzeichnis*: the DC's address, `ldaps://<DC>`, base DN, a read-only bind
+   account (edulution's own `CN=edulutionui-binduser,OU=Management,OU=GLOBAL,…` or
+   `global-binduser`; password from `/etc/linuxmuster/.secret/<name>` on the DC), fetch the
+   LDAPS certificate, compare its fingerprint on the DC (`openssl x509 -noout -fingerprint
+   -sha256 -in /etc/linuxmuster/ssl/server.cert.pem`, the `tls certfile` of smb.conf), confirm,
+   save, *Test*.
+2. Connect the proxies: *Connect an existing host* with the same token as the WebUI's connection
+   (`api_token` in `/etc/linuxmuster-squid/config.yml` on the proxy; one token per control
+   plane, ADR-018) and the certificate fingerprint; add this host to the proxy's TLS allowlist
+   first: `lmnsquid tls enable --bind-host <proxy IP> --allow <DC IP> --allow <edulution IP>`,
+   `systemctl restart linuxmuster-squid`. Or set up a new VM with the assistant, which allows
+   both hosts.
+3. Actions that need the DC (precheck of a new VM, keytab, disabling a service account) ask for
+   an SSH login of the DC each time and for the confirmation of the DC's host key
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the DC). Nothing is stored.
+
+**Updates.** A new package version: load its image, then `apt install` (postinst runs `up`,
+which moves the container to the new image; without the image loaded nothing changes and the
+postinst says so). An **edulution update** (`get.edulution.io/update`; read, not yet run in the lab, ADR-024)
+replaces edulution's compose file and `edulution.env` (with backups) and runs `pull` and `up -d`
+without `down`. A recreation of edulution's stack (`up -d --force-recreate`, tested in the lab)
+leaves the plugin's container, compose project, volume, route file and tiles intact; whether the
+installer image of the update leaves `data/traefik/config/plugin-lmn-squid.yml` alone is not yet
+tested (it is inside the directory the update mounts). Afterwards run
+`linuxmuster-squid-edulution doctor --user <global admin>` (if edu-api is missing, the update's
+`docker compose up -d` gave up waiting for Keycloak: run it again in the edulution directory); it
+warns when the edulution version
+is not in `/usr/share/linuxmuster-squid-edulution/tested-versions`. `doctor` also names the version of
+`@edulution-io/ui-kit` the pages are built with (2.3.117) and says when edulution runs another
+one (the pages may then look slightly different until the plugin is updated). Both come from
+`tested-versions` (`TESTED`, `UIKIT`) and are reported as `[WARN]`; `doctor` exits 1 for a
+problem, 2 when there are only warnings, 0 when everything matches.
+
+**Remove.** `linuxmuster-squid-edulution unregister --user <global admin>` (the tiles need a
+login), then `apt remove linuxmuster-squid-edulution` (container and route gone, data kept) or
+`apt purge` (also the volume with the connections and settings, the plugin's images, the
+compose project and `/etc/linuxmuster-squid-edulution`). Forgot `unregister`? After a remove the
+command is still there until purge:
+`/var/lib/linuxmuster-squid-edulution/linuxmuster-squid-edulution unregister --user <global admin>`.
+`register`/`unregister`/`doctor` talk to Traefik on this host (loopback, certificate not
+checked); with `--url https://<host>` the certificate is verified (`--cafile`, or `--insecure`
+only for tests). The proxies keep running; remove the edulution host from
+their TLS allowlist if it should not come back.
+
+**When the directory cannot be read** (the DC's certificate was renewed, the bind password
+changed, the DC is down): the page *Squid-Proxy* shows a red hint and opens *Schulserver und
+Verzeichnis*; only these settings work then (ADR-024 amendment, for members of
+`role-globaladministrator`). Fetch the LDAPS certificate again and compare its fingerprint on the
+DC, enter the password again (`/etc/linuxmuster/.secret/<account>` on the DC), save, *Verbindung
+testen*, reload the page. *Internetnutzung* stays closed meanwhile. Last resort, as root on the
+edulution host: `docker exec -it edulution-plugin-lmn-squid sh` and edit
+`/var/lib/lmn-squid-edu/settings.json` (or purge and set up again).
+
+**Logs:** `docker logs edulution-plugin-lmn-squid` (requests without query strings or bodies,
+management actions with user and target, every request of the activity view with user, role
+and scope; never a token or password). The proxies keep their own audit of every activity read.
+
 ## Observing
 
 ```
