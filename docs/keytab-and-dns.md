@@ -43,7 +43,10 @@ file; the control plane does **not** provision it itself (least privilege).
 - Store it as a **Docker secret**: file in `secrets_dir` (default
   `/etc/linuxmuster-squid/secrets`), filename == the instance's `keytab_secret`.
   The control plane mounts it **read-only** under `/run/secrets/<keytab_secret>`
-  (= `KEYTAB` in the container).
+  (= `KEYTAB` in the container). The file must exist before the instance starts: the
+  control plane refuses (409) a missing, empty, symlinked or directory keytab instead of
+  letting Docker create a directory in its place (bind mount as a `Mount`, which fails on a
+  missing source).
 - **Permissions:** `0600` on the host, mounted read-only. The container entrypoint (as
   root, with `DAC_OVERRIDE`) copies the keytab once to `/run/lmnsquid/keytab`
   (proxy-readable, `0600`), so that Squid, running as `proxy`, can read it — the
@@ -54,6 +57,31 @@ file; the control plane does **not** provision it itself (least privilege).
   → `msktutil --auto-update` or re-export; re-export service-account keytabs on a
   password change. After rotation, recreate the instance (re-mount the secret) or
   `restart` it.
+- **Rotation of the proxy's service account (revoking a keytab):** exporting again does
+  **not** revoke anything (same key, see below). `provision-keytab.sh <fqdn> <account> <out>
+  --rotate` sets a new random password first (`samba-tool user setpassword --random-password`,
+  KVNO + 1) and exports only the new key: every older copy of the keytab gets no tickets any
+  more, and clients holding a service ticket of the old KVNO fail until they get a new one
+  (log off/on or `klist purge`). `--rotate-keep-previous` exports the current key first and
+  appends the new one, so the keytab holds both KVNOs and tickets already issued keep working
+  until they expire (default ticket lifetime 10 h); the old key then still decrypts and could
+  forge tickets for this proxy until the next rotation, but cannot obtain tickets (no kinit).
+  The WebUI's *Keytab* button uses `--rotate-keep-previous` for an existing account and
+  `--rotate` when "invalidate at once" is ticked; a newly created account needs no rotation.
+  Verified on the e2e Samba DC (scripts/tests/provision_keytab_smoke.sh, case I) and in the lab.
+- **AES only (`msDS-SupportedEncryptionTypes`):** a user account without this attribute gets
+  **RC4** service tickets from the Samba KDC (e2e DC: `klist -e` shows `Etype (skey, tkt):
+  aes256-cts-hmac-sha1-96, DEPRECATED:arcfour-hmac`). Both rotate modes of
+  `provision-keytab.sh` set it to `24` (AES128 0x08 + AES256 0x10) before the new password, the
+  WebUI plugin sets it on every account it creates. An account whose password predates AES keys
+  (very old domains) needs a new password after setting it, which the rotation does. Check:
+  ```bash
+  ldbsearch -H /var/lib/samba/private/sam.ldb '(sAMAccountName=squid-<host>)' msDS-SupportedEncryptionTypes
+  klist -ke /etc/linuxmuster-squid/secrets/proxy.keytab     # on the proxy: aes256-cts entries
+  kinit <user>; kvno HTTP/<proxy-fqdn>; klist -e            # on a client: "tkt: aes256-cts-hmac-sha1-96"
+  ```
+  For a hand-made account (`svc-squid`, section 3 of install.md) run the script with `--rotate`
+  once, or set the attribute by hand (`ldbmodify`) and reset the password.
 
 ## KVNO & SPN pitfalls (verified)
 

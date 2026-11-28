@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Runtime directory of the plugin's jobs and keytab exports: root only.
+d /run/lmn_squid 0700 root root -

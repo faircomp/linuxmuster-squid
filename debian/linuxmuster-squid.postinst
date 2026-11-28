@@ -29,9 +29,43 @@ blocklists_dir: /etc/linuxmuster-squid/blocklists
 bind_host: 127.0.0.1
 bind_port: 8080
 api_url: http://127.0.0.1:8080
+# Optional TLS listener for the WebUI plugin on the school server (docs/install.md,
+# ADR-018). Off while tls_bind_host is unset; the listener above stays as it is.
+# tls_bind_host: 10.0.0.5          # the management address of this host, never 0.0.0.0
+# tls_bind_port: 8443
+# tls_allowed_clients: ["10.0.0.1"] # only the school server
 EOF
     )
     chmod 600 "$CFG"
+fi
+
+# Self-signed certificate of the optional TLS listener (ADR-018), made once and never replaced:
+# clients pin its fingerprint (`lmnsquid tls fingerprint`), so a new one would break them.
+# Made on every installation, used only once tls_bind_host is set. Renewal: docs/install.md.
+# A failure does not fail the configure (the listener is opt-in); it says what to do instead.
+TLS_DIR=/etc/linuxmuster-squid/tls
+mkdir -p "$TLS_DIR"
+if [ ! -e "$TLS_DIR/api.key" ] && [ ! -e "$TLS_DIR/api.crt" ]; then
+    CN="$(hostname -f 2>/dev/null || true)"
+    case "$CN" in
+        "" | *[!A-Za-z0-9.-]*) CN="$(hostname 2>/dev/null || true)" ;;
+    esac
+    case "$CN" in
+        "" | *[!A-Za-z0-9.-]*) CN=linuxmuster-squid ;;
+    esac
+    tls_rc=0
+    ( umask 077
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+          -subj "/CN=$CN" -addext "subjectAltName=DNS:$CN" \
+          -keyout "$TLS_DIR/api.key" -out "$TLS_DIR/api.crt" >/dev/null 2>&1 ) || tls_rc=$?
+    if [ "$tls_rc" = 0 ]; then
+        chmod 600 "$TLS_DIR/api.key"
+        chmod 644 "$TLS_DIR/api.crt"
+    else
+        rm -f "$TLS_DIR/api.key" "$TLS_DIR/api.crt"
+        echo "WARNING: linuxmuster-squid: could not create the TLS certificate (openssl exit" \
+             "$tls_rc); the TLS listener needs one, see docs/install.md" >&2
+    fi
 fi
 
 INST_DIR=/var/lib/linuxmuster-squid/instances
@@ -45,7 +79,7 @@ INST_DIR=/var/lib/linuxmuster-squid/instances
 # caught by the 7.3.3 release gate). Running first, the chown also repairs root-owned
 # files those versions left in the repository, before git touches it as lmnsquid below.
 chown -R lmnsquid:lmnsquid /etc/linuxmuster-squid /var/lib/linuxmuster-squid
-chmod 700 /etc/linuxmuster-squid/secrets
+chmod 700 /etc/linuxmuster-squid/secrets "$TLS_DIR"
 
 # Git change log of the instance definitions (docs/operations.md). Every git command runs
 # AS lmnsquid, the owner of the repository and the user the service commits as, so git

@@ -111,9 +111,13 @@ Status document. Keep it up to date with every substantive change (see
   `DELETE /v1/instances/{name}` removes container, cache + log volumes and both
   lists (`?keep_logs=true` keeps the log volume).
   `HTTPBearer(auto_error=False)` + `hmac.compare_digest`; app-wide dependency;
-  bind **127.0.0.1 only** (in-app TLS is NOT implemented; off-host only via
-  an operator-owned TLS reverse proxy — on a non-loopback bind `main.py` warns, because the
-  token would otherwise travel in cleartext); secret in `config.yml` `chmod 600`; **audit log** of every mutation.
+  plain listener on **127.0.0.1** (on a non-loopback `bind_host` `main.py` warns, the token
+  would travel in cleartext); optionally a **second, TLS listener** on the management address
+  (`tls_bind_host`, ADR-018: self-signed certificate from the postinst, pinned by clients,
+  `0.0.0.0` refused, optional `tls_allowed_clients`) for off-host clients such as the WebUI
+  plugin; secret in `config.yml` `chmod 600`; **audit log** of every mutation.
+  For clients: `GET /v1/status` (container state of all instances in one call) and
+  `GET /v1/schema` (JSON schema of the instance model with its defaults).
 - **Reconciler:** declarative, git-versioned state (`instances/*.yaml`) →
   renders config, reconciles actual against desired state (docker-py).
 - **Updater:** pull-by-**digest** (`image@sha256:`), health-gated, **auto-rollback**
@@ -121,6 +125,24 @@ Status document. Keep it up to date with every substantive change (see
   `automerge:false`; raised by hand while Renovate is disabled) + CI image publish. No Watchtower.
 - **CLI (Typer/httpx):** exclusively via the REST-API — **one** audited
   path to the Docker daemon.
+- **WebUI plugin (package `linuxmuster-squid-webui`, ADR-019):** runs inside
+  linuxmuster-webui7 on the school server, not on the proxy host. Keeps a list of control planes
+  (`/etc/linuxmuster-squid-webui/config.yml`, 0600 root), talks to each over its TLS listener
+  with the pinned fingerprint and the bearer token, and offers what the API offers, for
+  global administrators only:
+  ```
+  Browser ──WebUI session──▶ linuxmuster-webui7 (school server) ── plugin lmn_squid
+                                    │ /api/lmn/squid/<connection>/...   (globaladministrator)
+                     TLS, pinned ┌──┴──────────────┐ TLS, pinned
+                                 ▼                 ▼
+              control plane proxy-a:8443     control plane proxy-b:8443   (one per host)
+  ```
+  Each server is queried on its own request with short timeouts, so one that is down does
+  not block the page. It can also **set up a new host** (ADR-021: read-only precheck on the DC,
+  SSH with a confirmed host key, fixed idempotent steps, the bundled `linuxmuster-squid` .deb of
+  the same build) and **deliver keytabs** (ADR-020: service account per host, export on the DC
+  into tmpfs, `PUT /v1/secrets` over the pinned connection). Long steps run as detached jobs
+  with a progress file.
 - **Docker access:** docker-py; **socket access is root-equivalent** → behind
   `docker-socket-proxy`/rootless Docker, API never public.
 

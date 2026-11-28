@@ -41,7 +41,17 @@ lmnsquid logs default-school-teachers --tail 100
 lmnsquid rm default-school-teachers               # + cache/log volumes, both lists, .prev; --keep-logs keeps the log volume
 ```
 The keytab must already be present as secret `<keytab-secret>` in `secrets_dir`
-(`/etc/linuxmuster-squid/secrets`) — see `keytab-and-dns.md`.
+(`/etc/linuxmuster-squid/secrets`) — see `keytab-and-dns.md`. It is checked before any
+container is made (a regular, non-empty file, no symlink, no directory): otherwise `create`,
+`edit`, `update` and `start` answer **409** with `keytab secret '<name>' missing in …`, no
+container is created, and `create`/`edit` keep the definition — `lmnsquid status <name>` shows
+`"problem": "keytab"`. Provision the keytab, then `lmnsquid start <name>`. A group/world-readable
+keytab only warns in the journal (`chmod 600`). (Up to 7.3.9 Docker created an empty
+*directory* with the keytab's name on the host and the container failed as "not healthy";
+remove such a directory before provisioning the file.)
+`start` and `restart` of an instance without a container (never created, its creation
+failed, removed by hand) create it from the stored definition, health-gated, like `reconcile`
+for that one instance (up to 7.3.9 they answered `exists: false` and did nothing).
 
 - **`--image` is optional:** it defaults to the maintained, digest-pinned data-plane
   image; pass `--image ghcr.io/…@sha256:<digest>` only to override a specific instance.
@@ -364,6 +374,22 @@ and starts `linuxmuster-squid`; after that, upgrades keep what the admin decided
 - **Without a running systemd** (an image build, a chroot) a new installation only enables the
   service; it starts with the next boot.
 
+## From the linuxmuster WebUI (optional)
+
+With `linuxmuster-squid-webui` on the school server (install.md, 9a) the page *Squid proxy*
+offers what the CLI offers, per connected proxy server: instances with their state, create /
+edit / delete (with "keep the access logs"), start / stop / restart, update / rollback,
+update-all, reconcile, logs and access log, blocklist and noauth list with *Reload (apply)*,
+and the version. Global administrators only. A switch at the top shows the page **by proxy
+server** (one panel per server) or **by school** (one panel per school with its instances from
+every server, plus a compact list of the servers with their own actions); the browser remembers
+the choice. The warnings of the noauth list (exam mode,
+Internetsperre, no user in the log, client subnets) are shown above the list. A server that
+does not answer shows "not reachable" in its own panel; the others load normally. Error
+messages name the cause: not reachable, timeout, certificate does not match the pinned
+fingerprint (nothing was sent), token refused, or the control plane's own answer (404, 409,
+422 per form field, 5xx).
+
 ## Observing
 
 ```
@@ -374,7 +400,9 @@ lmnsquid logs <name> --tail 100 --grep teacher1   # live: access + Squid, option
 lmnsquid logs <name> --since 1783000000            # from Unix epoch second
 lmnsquid access-logs <name> --grep blocked.example --since 1782900000  # HISTORY (days/months)
 ```
-API mutations go to the audit log (`logger "lmnsquid.audit"`). If the Docker daemon
+API mutations go to the audit log (`logger "lmnsquid.audit"`); changes made through the WebUI
+plugin are logged on the school server too (`lmn_squid.audit`, in the WebUI's log, with the
+WebUI user). If the Docker daemon
 is gone, the API responds with **503** (not a raw 500).
 
 ### Alerting & auth health (without a monitoring stack)

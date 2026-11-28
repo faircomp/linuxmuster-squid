@@ -22,6 +22,49 @@ from the caller's PATH.
 - **Python:** `ruff check`, `ruff format --check`, `mypy`, `pytest`
   (control-plane logic, API handlers with the httpx TestClient, CLI client). CI runs them
   against the locked dependency versions the `.deb` ships (`controlplane/requirements.lock`).
+- **WebUI plugin (`pytest -q webui/tests`, `mypy` on `webui/`):** the plugin against
+  stand-ins of the WebUI's `aj`/`jadi` modules (`webui/tests/conftest.py`, modelled on aj
+  2.2.17): every endpoint authorized and global-admin-only, other roles 403 on every endpoint
+  (also with the permission granted by hand), tokens never in an answer, connection file
+  0600/atomic, unknown connection 404; and against real control planes (the lmnsquid app with
+  the fake Docker service) on a TLS listener with a self-signed certificate: two connections
+  with one down (fast 502, the other answers), wrong fingerprint sends nothing, no pin = CA
+  check fails for a self-signed certificate, wrong token 502 (never 401), the whole lifecycle,
+  both lists, bad instance names/domains never reach the API. The build script: bundle order,
+  ES2015 refused, PO parsing, every text translated to German, `node --check` when node is
+  present. The control plane's TLS listener (`controlplane/tests/test_tls.py`): refused binds
+  and files, the unchanged start without TLS settings, allowlist, fingerprint = `openssl`,
+  both real listeners. Package: `scripts/tests/webui_deb_smoke.sh` (CI install-smoke)
+  installs the plugin package without linuxmuster-webui7 next to recording stand-ins of
+  `merge-permissions.py`/`sophomorix-ui`. The WebUI itself (menu, 403 in a real session, LDAP
+  permissions) needs the lab.
+- **Setup and keytab from the WebUI (`webui/tests/test_precheck.py`, `test_setup.py`,
+  `test_setup_views.py`, `controlplane/tests/test_secrets.py`):** every abort condition of the
+  read-only precheck (devices.csv row missing/double/mismatched, role with computer account or
+  unknown, no A/PTR, computer account, foreign HTTP/ or host/ SPN, target is the DC, already a
+  connection, bad input); the SSH setup against a fake paramiko and a real control plane on TLS
+  (RejectPolicy with the confirmed key, no agent/key files, password only on sudo's stdin and
+  never in a command or the job file, bundled .deb with sha256, keytab through
+  `PUT /v1/secrets`, wrong OS / wrong sudo password / rejected host key / bad payload stop
+  early); the job runner bootstraps without the WebUI; the endpoints refuse an unconfirmed or
+  different host key and a failed precheck; the secrets endpoint is write-only. The real
+  end-to-end run on a fresh VM is a lab test.
+- **Hardening of setup, jobs and keytab (`webui/tests/test_jobs.py`, `test_remote.py`,
+  `test_csrf.py`, `test_connections.py`; `controlplane/tests/test_tls.py`, `test_secrets.py`):**
+  a runner killed with SIGKILL is reported as aborted, SIGTERM and the time limit end a job
+  cleanly, a runner that cannot start leaves a failed job, the systemd-run command line, one
+  lock per host shared by setup and keytab (the 409 names the running job), clean-up of
+  `.json`/`.log`/`.lock`; the remote scripts run for real under `/bin/sh` with stubbed apt,
+  dpkg, docker, systemctl, cloud-init (working Docker untouched, apt lists lock retried,
+  `--no-remove`, interrupted dpkg finished, TLS step shows the journal), detached steps (wait,
+  failure, lost unit, timeout), the sudo password cannot reach the script's stdin, missing exit
+  status and SFTP timeouts, pre-release version comparison, allowlist 403 apart from a bad
+  token; keytab rotation flags, foreign/privileged accounts refused, health-gated restarts one
+  by one, a keytab job does not undo a concurrent edit, disabling the account on remove;
+  cross-site requests (text/plain, foreign/`null` Origin, foreign Referer) refused on every
+  state-changing endpoint; a YAML error, one bad entry, the format version; the control plane
+  keeps its loopback API when the TLS listener cannot bind, and the secret size limit holds
+  while reading. `provision_keytab_smoke.sh` case I (rotation, KVNOs) needs the e2e Samba DC.
 - **Lock files:** `bash packaging/lock-deps.sh --gate`, the first step of the fast tier and of
   every package build (`packaging/build-venv.sh`), before anything from a lock is installed
   anywhere: every line is one uv writes; `packaging/requirements-uv.lock` pins uv and nothing

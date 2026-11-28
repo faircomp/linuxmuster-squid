@@ -179,7 +179,8 @@ done
 echo "make deb: building ${#files[@]} tracked files (commit ${head:-none}, version $version) in $EXPORT"
 
 (cd "$EXPORT" && "${BUILDPACKAGE[@]}")
-out=("$WORK/${PKG}_"*)
+# every binary package of the source (linuxmuster-squid, linuxmuster-squid-webui) and the rest
+out=("$WORK/${PKG}_"* "$WORK/${PKG}-"*_*.deb)
 [ "${#out[@]}" != 0 ] || { echo "make deb: dpkg-buildpackage wrote nothing" >&2; exit 1; }
 mv -f "${out[@]}" "$ROOT/.."
 printf 'make deb: %s\n' "${out[@]##*/}"

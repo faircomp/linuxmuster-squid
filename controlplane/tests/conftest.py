@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 from lmnsquid.api import create_app
 from lmnsquid.blocklist import Blocklist, noauth_list
 from lmnsquid.config import Settings
-from lmnsquid.docker_service import DockerService
+from lmnsquid.docker_service import DockerService, KeytabMissing, keytab_problem
 from lmnsquid.models import Instance
 from lmnsquid.reconciler import Reconciler
 from lmnsquid.store import Store
@@ -50,12 +50,19 @@ class FakeDockerService:
         self.ensure_calls: list[str] = []
         self.removed: list[str] = []
         self.reloaded: list[str] = []
+        # Opt-in: refuse a missing keytab like the real ensure_running (most tests name
+        # keytabs that do not exist on disk).
+        self.check_secrets = False
 
     def env_for(self, inst: Instance) -> dict[str, str]:
         # The real one (it touches no Docker), so API tests see the env a container gets.
         return DockerService.env_for(self, inst)  # type: ignore[arg-type]
 
     def ensure_running(self, inst: Instance) -> dict[str, Any]:
+        if self.check_secrets:
+            problem = keytab_problem(self.secrets_dir, inst.keytab_secret)
+            if problem:
+                raise KeytabMissing(problem)
         self.ensure_calls.append(inst.name)
         if "unpullable" in inst.image:
             # Mirror the real service: the replacement is created first, so a failure

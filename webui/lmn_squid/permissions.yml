@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Merged into default-ui-permissions.ini by the WebUI's merge-permissions.py (postinst),
+# then written to every user's LDAP entry by sophomorix-ui. Global administrators only;
+# every other role is denied explicitly. views.py checks the role again on every request.
+globaladministrator:
+- 'lm:squid:change: true'
+- 'lm:squid:list: true'
+- 'sidebar:view:/view/lmn/squid: true'
+schooladministrator:
+- 'lm:squid:change: false'
+- 'lm:squid:list: false'
+- 'sidebar:view:/view/lmn/squid: false'
+teacher:
+- 'lm:squid:change: false'
+- 'lm:squid:list: false'
+- 'sidebar:view:/view/lmn/squid: false'
+student:
+- 'lm:squid:change: false'
+- 'lm:squid:list: false'
+- 'sidebar:view:/view/lmn/squid: false'
+parent:
+- 'lm:squid:change: false'
+- 'lm:squid:list: false'
+- 'sidebar:view:/view/lmn/squid: false'
+staff:
+- 'lm:squid:change: false'
+- 'lm:squid:list: false'
+- 'sidebar:view:/view/lmn/squid: false'

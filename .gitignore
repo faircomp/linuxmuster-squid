@@ -30,6 +30,7 @@ debian/files
 debian/*.substvars
 debian/debhelper-build-stamp
 debian/linuxmuster-squid/
+debian/linuxmuster-squid-webui/
 *.deb
 *.buildinfo
 *.changes

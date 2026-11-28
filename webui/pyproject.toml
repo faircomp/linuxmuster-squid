@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Tool settings for the WebUI plugin (package linuxmuster-squid-webui) only: it is not a Python
+# distribution. The plugin runs inside linuxmuster-webui7's venv and uses the standard library,
+# PyYAML and the WebUI's own aj/jadi modules, nothing else (no dependency of its own).
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Same rule set as controlplane/pyproject.toml.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# Provided by linuxmuster-webui7 (and its venv: paramiko) at run time; tests stub them.
+module = ["aj", "aj.*", "jadi", "paramiko"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

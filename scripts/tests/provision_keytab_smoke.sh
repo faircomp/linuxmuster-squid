@@ -110,5 +110,59 @@ else
 fi
 if dcx test -e /tmp/kt5.keytab; then bad "broken sam.ldb: keytab exported"; else pass "broken sam.ldb: no keytab"; fi
 
+echo "== I: rotation -> new KVNO; keep-previous holds both, --rotate only the new one =="
+# kinit inside the DC container needs a krb5.conf naming the KDC (no DNS lookup there);
+# without it every kinit fails and "gets no ticket" would pass for the wrong reason.
+dcx sh -c "printf '[libdefaults]\n default_realm = EXAMPLE.INTERNAL\n dns_lookup_kdc = false\n[realms]\n EXAMPLE.INTERNAL = {\n  kdc = 127.0.0.1\n }\n' > /tmp/krb5-smoke.conf"
+KRB="env KRB5_CONFIG=/tmp/krb5-smoke.conf"
+kvnos(){ dcx sh -c "klist -kt $1 2>/dev/null" | awk '$1 ~ /^[0-9]+$/ {print $1}' | sort -un | tr '\n' ' '; }
+before="$(kvnos /tmp/kt1.keytab)"
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt6.keytab --rotate-keep-previous; then
+  after="$(kvnos /tmp/kt6.keytab)"
+  if [ "$(echo "$after" | wc -w)" -eq 2 ] && [ "$after" != "$before" ]; then
+    pass "keep-previous: two KVNOs ($after, before: $before)"
+  else
+    bad "keep-previous: KVNOs '$after' (before '$before')"
+  fi
+else
+  bad "--rotate-keep-previous failed"
+fi
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt7.keytab --rotate; then
+  only="$(kvnos /tmp/kt7.keytab)"
+  if [ "$(echo "$only" | wc -w)" -eq 1 ]; then pass "--rotate: one KVNO ($only)"; else bad "--rotate: KVNOs '$only'"; fi
+  if dcx $KRB sh -c 'kinit -kt /tmp/kt7.keytab ktsvc1 && kdestroy' >/dev/null 2>&1; then
+    pass "the rotated keytab gets a ticket"
+  else
+    bad "the rotated keytab gets no ticket"
+  fi
+  if dcx $KRB sh -c 'kinit -kt /tmp/kt1.keytab ktsvc1 && kdestroy' >/dev/null 2>&1; then
+    bad "the keytab from before the rotation still gets a ticket"
+  else
+    pass "the keytab from before the rotation gets no ticket any more"
+  fi
+else
+  bad "--rotate failed"
+fi
+if dcx bash /tmp/pk.sh "$FQDN" ktsvc1 /tmp/kt8.keytab --bogus; then bad "unknown option accepted"; else pass "unknown option refused"; fi
+
+echo "== J: rotation sets AES only; the keytab has AES keys; service tickets are AES =="
+if dcx sh -c 'ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=ktsvc1)" msDS-SupportedEncryptionTypes' 2>/dev/null \
+     | grep -qx 'msDS-SupportedEncryptionTypes: 24'; then
+  pass "msDS-SupportedEncryptionTypes: 24 on ktsvc1"
+else
+  bad "msDS-SupportedEncryptionTypes not 24 on ktsvc1"
+fi
+if dcx sh -c 'klist -ke /tmp/kt7.keytab' 2>/dev/null | grep -q 'aes256-cts'; then
+  pass "keytab holds aes256 keys"
+else
+  bad "keytab without aes256"
+fi
+tkt="$(dcx $KRB sh -c "export KRB5CCNAME=/tmp/cc-j; echo '$PW' | kinit ktsvc2 >/dev/null 2>&1 && kvno HTTP/$FQDN >/dev/null 2>&1; klist -e; kdestroy >/dev/null 2>&1" 2>/dev/null)"
+if printf '%s\n' "$tkt" | grep -A1 "HTTP/$FQDN" | grep -q 'aes256-cts'; then
+  pass "service ticket for HTTP/$FQDN is aes256"
+else
+  bad "service ticket for HTTP/$FQDN not aes256: $(printf '%s' "$tkt" | grep -A1 "HTTP/" | tr '\n' ' ')"
+fi
+
 echo "== provision-keytab smoke: $fail errors =="
 exit "$fail"

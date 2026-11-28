@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The plugin build (webui/build_plugin.py): bundle, locale, ES5 guard, translations."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import WEBUI
+
+sys.path.insert(0, str(WEBUI))
+import build_plugin  # noqa: E402
+
+PLUGIN = WEBUI / "lmn_squid"
+
+
+def test_build_produces_what_the_webui_serves(tmp_path: Path) -> None:
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
+    assert files == [
+        "__init__.py",
+        "client.py",
+        "connections.py",
+        "jobs.py",
+        "keytab.py",
+        "locale/de/LC_MESSAGES/app.js",
+        "locale/de/LC_MESSAGES/app.po",
+        "main.py",
+        "permissions.yml",
+        "plugin.yml",
+        "precheck.py",
+        "resources/build/all.css",
+        "resources/build/all.js",
+        "resources/build/all.vendor.css",
+        "resources/build/all.vendor.js",
+        "resources/css/dialogs.css",
+        "resources/js/controllers/index.controller.es",
+        "resources/js/module.es",
+        "resources/js/routing.es",
+        "resources/partial/index.html",
+        "runtime.py",
+        "setup_runner.py",
+        "sitefacts.py",
+        "sshsetup.py",
+        "views.py",
+    ]
+    bundle = (dest / "resources/build/all.js").read_text()
+    # plugin.yml order: the module is declared before anything registers on it
+    assert (
+        bundle.index("angular.module('lmn.squid', [")
+        < bundle.index(".config(")
+        < bundle.index(".controller('LMNSquidIndexController'")
+    )
+    locale = json.loads((dest / "locale/de/LC_MESSAGES/app.js").read_text())
+    assert locale["Squid proxy"] == "Squid-Proxy"
+    assert all(p.stat().st_mode & 0o777 == 0o644 for p in dest.rglob("*") if p.is_file())
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node missing (optional parse check)")
+def test_bundle_parses_as_javascript(tmp_path: Path) -> None:
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    subprocess.run(["node", "--check", str(dest / "resources/build/all.js")], check=True)
+
+
+def test_es2015_syntax_is_refused() -> None:
+    assert build_plugin.es2015_problems("var f = function () { return 1; };") == []
+    assert build_plugin.es2015_problems("var u = 'https://x/=>'; // don't => `x`") == []
+    for bad in ("x.then((r) => r)", "var s = `a`;", "let a = 1;", "const a = 1;", "f(...a)"):
+        assert build_plugin.es2015_problems(bad), bad
+
+
+def test_po_parser() -> None:
+    po = 'msgid ""\nmsgstr ""\n"Language: de\\n"\n\nmsgid "A \\"q\\""\nmsgstr ""\n"B "\n"C"\n'
+    assert build_plugin.parse_po(po) == {"": "Language: de\n", 'A "q"': "B C"}
+
+
+def msgids() -> set[str]:
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    ids = {
+        " ".join(m.group(2).split())
+        for m in re.finditer(r"<(\w+)[^>]*\stranslate(?:\s[^>]*)?>(.*?)</\1>", html, re.S)
+    }
+    # expressions: title="{{'Edit instance' | translate}}"
+    ids |= {
+        m.group(1).replace("\\'", "'")
+        for m in re.finditer(r"'((?:\\.|[^'\\])*)'\s*\|\s*translate", html)
+    }
+    for es in (PLUGIN / "resources/js").rglob("*.es"):
+        ids |= {
+            m.group(1).replace("\\'", "'")
+            for m in re.finditer(r"gettext\('((?:\\.|[^'\\])*)'\)", es.read_text())
+        }
+    return ids
+
+
+def test_every_text_has_a_german_translation() -> None:
+    de = build_plugin.parse_po((PLUGIN / "locale/de/LC_MESSAGES/app.po").read_text())
+    missing = sorted(i for i in msgids() if not de.get(i))
+    assert not missing
+    assert len(msgids()) > 50
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node missing (controller checks)")
+def test_controller_logic_in_node(tmp_path: Path) -> None:
+    """Views, school grouping, defaults on server choice: webui/tests/js/controller_check.js."""
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    check = WEBUI / "tests" / "js" / "controller_check.js"
+    out = subprocess.run(
+        ["node", str(check), str(dest / "resources/build/all.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr + out.stdout
+
+
+def test_no_assignment_in_template_event_handlers() -> None:
+    """`ng:click="detail = null"` inside a <dialog> sets a property of the dialog's own scope,
+    and the dialog never closed (webui7 7.3.44). Handlers call controller functions instead."""
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    handlers = re.findall(r'ng[:-](?:click|submit|change|dblclick)="([^"]*)"', html)
+    assert handlers
+    bad = [h for h in handlers if re.search(r"(?<![=!<>])=(?!=)", h)]
+    assert not bad, bad
+
+
+def _dialogs(html: str) -> list[tuple[dict[str, str], list[str]]]:
+    """Every <dialog> of the partial: its attributes and the classes of its direct children."""
+    from html.parser import HTMLParser
+
+    found: list[tuple[dict[str, str], list[str]]] = []
+    stack: list[str] = []
+    void = {"br", "input", "img", "hr", "meta", "link", "col", "area", "base", "source", "wbr"}
+
+    class Parser(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "dialog":
+                found.append(({k: v or "" for k, v in attrs}, []))
+            elif found and stack and stack[-1] == "dialog":
+                found[-1][1].append(dict(attrs).get("class") or tag)
+            if tag not in void:
+                stack.append(tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag in void:  # <input .../> ends here too: nothing was pushed for it
+                return
+            while stack:
+                if stack.pop() == tag:
+                    break
+
+    Parser().feed(html)
+    return found
+
+
+def test_every_dialog_scrolls_inside_the_window(tmp_path: Path) -> None:
+    """A dialog longer than the window could not be scrolled (Ajenti's <dialog> renders a
+    Bootstrap .modal with overflow hidden). Every dialog uses the plugin's scrollable layout:
+    class lmn-squid-dialog and exactly header, body, footer as children."""
+    html = (PLUGIN / "resources/partial/index.html").read_text()
+    dialogs = _dialogs(html)
+    assert len(dialogs) == html.count("<dialog") >= 8
+    for attrs, children in dialogs:
+        assert "lmn-squid-dialog" in attrs.get("class", "").split(), attrs
+        assert children == ["modal-header", "modal-body", "modal-footer"], (attrs, children)
+    css = (PLUGIN / "resources/css/dialogs.css").read_text()
+    for rule in ("max-height: calc(100vh", "overflow-y: auto", "flex-direction: column"):
+        assert rule in css
+    dest = tmp_path / "lmn_squid"
+    build_plugin.build(PLUGIN, dest)
+    assert "dialog.lmn-squid-dialog .modal-body" in (dest / "resources/build/all.css").read_text()
+
+
+def test_less_resources_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="plain CSS"):
+        build_plugin.build_css(tmp_path, ["resources/x.less"])

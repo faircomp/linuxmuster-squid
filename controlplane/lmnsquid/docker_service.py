@@ -8,18 +8,61 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import time
 from typing import Any, Optional
 
 import docker
 from docker.errors import APIError, ImageNotFound, NotFound
 from docker.models.containers import Container
-from docker.types import LogConfig
+from docker.types import LogConfig, Mount
 
 from .blocklist import CONTAINER_DIR, Blocklist, noauth_list
 from .models import KRB5_CLOCKSKEW_DEFAULT, Instance
 
 logger = logging.getLogger("lmnsquid.docker")
+
+
+class KeytabMissing(Exception):
+    """The keytab an instance names is not a usable file in secrets_dir: no container is made.
+
+    The API answers 409 with the reason; the instance definition stays stored, so the admin
+    can provision the keytab and start the instance (docs/keytab-and-dns.md).
+    """
+
+
+def keytab_problem(secrets_dir: str, keytab_secret: str) -> Optional[str]:
+    """Why ``keytab_secret`` cannot be mounted, or ``None`` when it is a regular, non-empty file.
+
+    Checked before any container is created: a bind mount of a missing source makes Docker
+    create a root-owned DIRECTORY there, squid then fails and the error says only "not
+    healthy". A symlink is refused too (it could point anywhere on the host).
+    """
+    path = os.path.join(secrets_dir, keytab_secret)
+    hint = "provision it first, see docs/keytab-and-dns.md"
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return f"keytab secret {keytab_secret!r} missing in {secrets_dir}: {hint}"
+    except OSError as exc:
+        return f"keytab secret {keytab_secret!r} in {secrets_dir} cannot be checked: {exc.strerror}"
+    if stat.S_ISLNK(st.st_mode):
+        return f"keytab secret {keytab_secret!r} in {secrets_dir} is a symlink: put the file itself there"
+    if not stat.S_ISREG(st.st_mode):
+        return (
+            f"keytab secret {keytab_secret!r} in {secrets_dir} is not a regular file (a "
+            f"directory?): remove it and {hint}"
+        )
+    if st.st_size == 0:
+        return f"keytab secret {keytab_secret!r} in {secrets_dir} is empty: {hint}"
+    if st.st_mode & 0o077:
+        logger.warning(
+            "keytab %s is group/world accessible (mode %o): chmod 600",
+            path,
+            st.st_mode & 0o777,
+        )
+    return None
+
 
 # The config entrypoint.sh renders and starts squid with (`squid -k` must read the same
 # file to find pid_filename).
@@ -195,6 +238,9 @@ class DockerService:
         one restarted, and a ``RuntimeError`` says so. Only a healthy replacement
         removes the previous container.
         """
+        problem = keytab_problem(self.secrets_dir, inst.keytab_secret)
+        if problem is not None:
+            raise KeytabMissing(problem)
         try:
             self._pull(inst.image)
         except (ImageNotFound, APIError):
@@ -224,6 +270,12 @@ class DockerService:
             if stale is not None:
                 stale.remove(force=True)
 
+        # The keytab as a Mount, not a volume bind: a bind of a missing source path makes
+        # Docker create a directory there, a Mount fails instead. The spec (and so the
+        # fingerprint of running containers) keeps the volume form.
+        keytab_target = spec["environment"]["KEYTAB"]
+        volumes = {k: v for k, v in spec["volumes"].items() if v["bind"] != keytab_target}
+        keytab_source = next(k for k, v in spec["volumes"].items() if v["bind"] == keytab_target)
         # Create first: an unpullable image, a full disk or a daemon error leaves the
         # old container untouched and still serving.
         new = self.client.containers.create(
@@ -238,7 +290,8 @@ class DockerService:
             cap_add=spec["cap_add"],
             security_opt=spec["security_opt"],
             log_config=LogConfig(type="json-file", config=spec["log_config"]),
-            volumes=spec["volumes"],
+            volumes=volumes,
+            mounts=[Mount(keytab_target, keytab_source, type="bind", read_only=True)],
             ports={k: tuple(v) for k, v in spec["ports"].items()},
             labels={SPEC_LABEL: digest},
         )

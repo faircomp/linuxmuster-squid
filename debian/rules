@@ -12,6 +12,10 @@ include /usr/share/dpkg/pkg-info.mk
 PKG  := linuxmuster-squid
 DEST := /opt/$(PKG)/venv
 ROOT := $(CURDIR)/debian/$(PKG)
+# The WebUI plugin package (Architecture: all): files assembled by webui/build_plugin.py.
+WEBUI_PLUGIN := $(CURDIR)/debian/$(PKG)-webui/usr/lib/linuxmuster-webui/plugins/lmn_squid
+WEBUI_SHARE  := $(CURDIR)/debian/$(PKG)-webui/usr/share/$(PKG)-webui
+BUNDLED      := $(PKG)_$(DEB_VERSION)_amd64.deb
 
 # make splits paths at whitespace, and build-venv.sh starts with `rm -rf` on the venv path: a
 # build directory containing a space (a TMPDIR like "/work/odd dir") would turn part of it into
@@ -28,12 +32,18 @@ endif
 override_dh_auto_configure override_dh_auto_build override_dh_auto_test:
 	@:
 
-override_dh_auto_install:
+override_dh_auto_install-arch:
 	bash packaging/build-venv.sh "$(ROOT)$(DEST)"
 	debian/venv-relocate "$(ROOT)" "$(DEST)"
 
+# The bundle and locale files the WebUI serves are built here, from the ES5 sources and .po
+# files (webui7 commits them, made by ajenti-dev-multitool with babel; see build_plugin.py).
+override_dh_auto_install-indep:
+	/usr/bin/python3 -I webui/build_plugin.py webui/lmn_squid "$(WEBUI_PLUGIN)"
+
 override_dh_auto_clean:
 	rm -rf controlplane/build controlplane/*.egg-info
+	find webui -name __pycache__ -prune -exec rm -rf {} +
 
 # Stripping, dwz and strip-nondeterminism would change files pip recorded in RECORD;
 # dh_makeshlibs must not publish the wheels' private libraries as shlibs.
@@ -49,5 +59,16 @@ override_dh_installsystemd:
 override_dh_fixperms:
 	dh_fixperms -X$(DEST)
 
-execute_before_dh_builddeb:
+execute_before_dh_builddeb-arch:
 	debian/venv-relocate --verify "$(ROOT)" "$(DEST)"
+
+# The setup of a new proxy host from the WebUI (ADR-021) installs exactly this build's control
+# plane: its .deb, made from the finished arch tree of this same run, goes into the plugin
+# package with its sha256, so it works without any download (the lab has no release).
+execute_before_dh_builddeb-indep:
+	@test -f "$(ROOT)/DEBIAN/control" || { echo "linuxmuster-squid-webui needs linuxmuster-squid from the same run (build both)" >&2; exit 1; }
+	mkdir -p "$(WEBUI_SHARE)"
+	dpkg-deb --root-owner-group --build "$(ROOT)" "$(WEBUI_SHARE)/$(BUNDLED)"
+	cd "$(WEBUI_SHARE)" && sha256sum "$(BUNDLED)" > "$(BUNDLED).sha256"
+	chmod 0644 "$(WEBUI_SHARE)/$(BUNDLED)" "$(WEBUI_SHARE)/$(BUNDLED).sha256"
+	dh_md5sums -p$(PKG)-webui

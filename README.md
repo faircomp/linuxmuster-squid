@@ -48,6 +48,18 @@ the same AD/Kerberos infrastructure the school already operates.
   **updates digest-pinned with health-check auto-rollback**. Shipped as a
   signed `.deb`.
 
+- **WebUI plugin (optional):** `linuxmuster-squid-webui` adds the page *Squid proxy* to the
+  linuxmuster.net 7.3 WebUI for global administrators; it manages one or more proxy hosts over
+  their opt-in TLS listener with a pinned certificate.
+
+| Package | Install on | What |
+|---|---|---|
+| `linuxmuster-squid` (amd64) | the proxy host (Docker VM) | control plane, CLI, service |
+| `linuxmuster-squid-webui` (all) | the linuxmuster server (WebUI) | the WebUI plugin `lmn_squid` |
+
+Both come from this repository with the same version; they talk over HTTPS, neither depends on
+the other being installed on the same host.
+
 Details: [`docs/architecture.md`](docs/architecture.md).
 
 ## Usage
@@ -132,7 +144,9 @@ Docker**. Aggregator:
 Keytabs are domain credentials (secret/tmpfs, least-privilege). **No
 HTTPS decryption** (privacy-friendly, no client CA rollout). Control-plane
 Docker socket access is **root-equivalent** — API only on
-localhost/mgmt network, token/TLS, behind a socket proxy. More:
+localhost, or the opt-in TLS listener on the management network (pinned certificate, client
+allowlist), token, behind a socket proxy. The WebUI plugin holds those tokens: global
+administrators only. More:
 [`docs/threat-model.md`](docs/threat-model.md) · [`docs/keytab-and-dns.md`](docs/keytab-and-dns.md).
 
 ## License

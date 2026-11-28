@@ -10,12 +10,28 @@
 # LDAP group helper); the same key decrypts HTTP/<fqdn> tickets, because
 # Squid works with -s GSS_C_NO_NAME. Then place the keytab as secret <keytab_secret>
 # in the control plane's secrets_dir (see docs/keytab-and-dns.md).
+#
+# Exporting alone does not change the key (same KVNO): an old copy of the keytab stays valid.
+# To revoke it, rotate:
+#   --rotate                 new random password (new KVNO), the keytab holds only the new key
+#   --rotate-keep-previous   the same, but the keytab also holds the current key, so service
+#                            tickets clients already have stay usable until they expire
+# Both rotate modes first set msDS-SupportedEncryptionTypes = 24 (AES128 + AES256 only) on the
+# account, so the KDC no longer issues RC4 service tickets for it; the new password then gives
+# fresh AES keys. Without a rotate mode the account is left as it is (set it by hand and
+# rotate, docs/keytab-and-dns.md: an old password may have no AES keys).
 set -euo pipefail
 umask 077                                    # Keytab is created with 0600 (no 0644 window)
 
-FQDN="${1:?Usage: provision-keytab.sh <proxy-fqdn> <service-account> <out.keytab>}"
+USAGE="Usage: provision-keytab.sh <proxy-fqdn> <service-account> <out.keytab> [--rotate|--rotate-keep-previous]"
+FQDN="${1:?${USAGE}}"
 ACCOUNT="${2:?service account (kinit-capable, existing)}"
 OUT="${3:?output keytab path}"
+MODE="${4:-}"
+case "${MODE}" in
+    ""|--rotate|--rotate-keep-previous) ;;
+    *) echo "FATAL: unknown option '${MODE}'. ${USAGE}" >&2; exit 1 ;;
+esac
 
 # The FQDN goes into an LDAP filter and an SPN: a host name and nothing else.
 if ! printf '%s' "${FQDN}" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+'; then
@@ -84,7 +100,30 @@ fi
 
 echo "== export keytab for ${ACCOUNT} -> ${OUT} =="
 rm -f "${OUT}"                                # fresh keytab (exportkeytab APPENDS otherwise)
-samba-tool domain exportkeytab "${OUT}" --principal="${ACCOUNT}"
+if [ "${MODE}" = "--rotate-keep-previous" ]; then
+    echo "   current key first: tickets already issued stay valid until they expire"
+    samba-tool domain exportkeytab "${OUT}" --principal="${ACCOUNT}"
+fi
+if [ -n "${MODE}" ]; then
+    echo "== AES only for ${ACCOUNT} (msDS-SupportedEncryptionTypes: 24) =="
+    if ! printf '%s' "${ACCOUNT}" | grep -Eqx '[A-Za-z0-9._-]+\$?'; then
+        echo "FATAL: '${ACCOUNT}' is not an account name." >&2
+        exit 1
+    fi
+    # LDIF folds long lines (leading space): joined before the dn is read
+    dn=$(ldbsearch -H "${SAM_LDB}" "(sAMAccountName=${ACCOUNT})" dn \
+        | awk '/^ /{printf "%s", substr($0,2); next} {printf "\n%s", $0} END {print ""}' \
+        | sed -n 's/^dn: //p' | head -n 1)
+    if [ -z "${dn}" ]; then
+        echo "FATAL: account ${ACCOUNT} not found in ${SAM_LDB}." >&2
+        exit 1
+    fi
+    printf 'dn: %s\nchangetype: modify\nreplace: msDS-SupportedEncryptionTypes\nmsDS-SupportedEncryptionTypes: 24\n' "${dn}" \
+        | ldbmodify -H "${SAM_LDB}" >/dev/null
+    echo "== new random password for ${ACCOUNT} (new KVNO: older keytabs get no tickets) =="
+    samba-tool user setpassword "${ACCOUNT}" --random-password
+fi
+samba-tool domain exportkeytab "${OUT}" --principal="${ACCOUNT}"   # appends after the old key
 chmod 0600 "${OUT}"
 
 echo "== done. Place ${OUT} as secret in the control plane's secrets_dir. =="

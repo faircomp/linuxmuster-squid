@@ -1,3 +1,103 @@
+linuxmuster-squid (7.3.11) lmn73; urgency=medium
+
+  * New package linuxmuster-squid-webui (same version, from this source):
+    the page "Squid proxy" in the linuxmuster.net 7.3 WebUI on the school
+    server, for global administrators only. It manages one or more proxy
+    hosts: instances with their state, create/edit/delete, start/stop/
+    restart, update/rollback, update-all, reconcile, logs, blocklist and
+    noauth list. Install it on the linuxmuster server, not on the proxy
+    host; log out and in again after installing (docs/install.md, 9a).
+  * Optional TLS listener of the control plane for the WebUI plugin: with
+    tls_bind_host (an address of the proxy host, never 0.0.0.0) in
+    config.yml the API is also served over TLS on that address (port 8443),
+    optionally only to the addresses in tls_allowed_clients. The plain
+    listener on 127.0.0.1:8080 and the CLI stay as they are; nothing
+    changes until you set tls_bind_host. The package makes a self-signed
+    certificate once (/etc/linuxmuster-squid/tls/); "lmnsquid tls
+    fingerprint" prints the fingerprint to enter in the plugin.
+  * New API endpoints for clients: GET /v1/status (state of all instances)
+    and GET /v1/schema (fields and defaults of an instance).
+  * An instance whose keytab is missing in /etc/linuxmuster-squid/secrets
+    (or is a directory, empty or a symlink) no longer gets a container:
+    create, edit, update and start answer 409 with the reason, the
+    definition is kept and "lmnsquid status" shows "problem": "keytab".
+    Before, Docker created an empty directory with the keytab's name and
+    the container failed as "not healthy"; remove such a directory, put the
+    keytab there and run "lmnsquid start <name>".
+  * "lmnsquid start" and "restart" of an instance without a container now
+    create it from its definition (health-gated) instead of doing nothing.
+  * WebUI plugin: "Add proxy server → Set up a new VM (SSH)" turns a fresh
+    Ubuntu 24.04 VM into a connected proxy server. It first checks on the
+    school server (read only) that the proxy is in devices.csv with a role
+    without computer account and was imported; then it asks you to confirm
+    the VM's SSH host key, installs docker.io and linuxmuster-squid of this
+    release (shipped in the plugin package), turns the TLS listener on for
+    the school server only, creates the connection and the keytab. The
+    password is used once and not stored. A "Keytab" button creates and
+    sends the keytab of an existing host and restarts its instances. The
+    plugin package now contains the linuxmuster-squid .deb (about 16 MB).
+  * New write-only API endpoint PUT /v1/secrets/<name> for keytabs (0600,
+    replaced atomically, never readable; GET only says whether it exists),
+    used by the WebUI plugin to deliver keytabs. "lmnsquid tls enable
+    --bind-host <ip> --allow <school server>" turns the TLS listener on in
+    config.yml without hand editing.
+  * WebUI plugin, keytab button: for an existing service account it now
+    sets a new random password before the export (new key version), so a
+    leaked copy of the old keytab gets no tickets any more. The new keytab
+    keeps the previous key until issued tickets expire; tick "invalidate
+    the previous key at once" after a compromise. Instances are restarted
+    one after another and count only when healthy. An existing account
+    squid-<host> is used only if the plugin created it and it is not
+    privileged. Removing a connection can disable the account in AD
+    (optional); accounts and SPNs are never deleted automatically. A new
+    key re-enables a disabled account (samba-tool does that); the job says
+    so.
+    Before anything changes in AD the button checks that the host name is
+    the proxy of the chosen connection (A record on its address, PTR,
+    inside the domain, no computer account or foreign SPN) and that the
+    proxy answers and can receive keytabs (control plane 7.3.11 or newer;
+    an older one is reported as "zu alt"). The transfer is retried; if it
+    still fails, the job says that the key was changed and the button must
+    be pressed again. The service account gets AES only
+    (msDS-SupportedEncryptionTypes 24): before, its service tickets were
+    RC4. provision-keytab.sh --rotate/--rotate-keep-previous do the same.
+  * WebUI plugin, setup of a new VM: waits for cloud-init and finishes an
+    interrupted dpkg run first, retries apt-get update while apt is busy,
+    keeps an existing Docker (docker-ce or docker.io) instead of replacing
+    it, runs the package steps as systemd units on the VM so a dropped SSH
+    session never leaves dpkg half done, keeps changed config files, keeps
+    the host name against cloud-init, checks that the address is on the
+    VM, and says why the TLS listener did not start. Release candidates
+    (7.3.N~rcM) no longer fail the version check. A newer linuxmuster-squid
+    on the VM stops the setup before apt (no downgrade). Starting the setup
+    again after any failure is safe; temporary files on the VM, also those
+    of earlier killed runs, are removed after every run.
+  * WebUI plugin, jobs: setup and keytab jobs run outside the WebUI's
+    service (systemd-run), so restarting or upgrading the WebUI no longer
+    kills them; a job whose process died is shown as failed instead of
+    running forever; one job per proxy host at a time, and a page reloaded
+    during a job finds it again ("Show progress").
+  * WebUI plugin, security: requests that change something must come from
+    the plugin's own page (JSON content type, same origin), since the
+    WebUI core has no CSRF protection. Changing the address or the
+    certificate fingerprint of a connection needs the token again.
+  * WebUI plugin: a damaged connection file gives a German message with
+    file and line instead of an error page; one invalid entry no longer
+    blocks the others and can be removed from the page. The file now
+    carries a format version. Editing a connection no longer clears its
+    proxy host name (FQDN); the form has a field for it.
+  * WebUI plugin: long dialogs (instance details with block lists, the
+    instance form, the setup wizard, ...) can be scrolled again: the
+    dialog fits the window, its buttons stay visible and only its content
+    scrolls. The package depends on samba-common-bin and
+    ldb-tools (samba-tool, ldbsearch; present on every linuxmuster server)
+    and warns when the WebUI does not come back after its restart.
+  * Control plane: a TLS listener that cannot start (address gone, port
+    taken) no longer stops the service; the loopback API keeps running and
+    "lmnsquid health" shows "tls": "failed: <reason>". PUT /v1/secrets
+    enforces its 64 KiB limit while reading the body.
+
+ -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium
 
   * Fix the rotation of the access and cache log, which never worked in the

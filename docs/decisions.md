@@ -94,7 +94,8 @@ simplest DNS/keytab maintenance; each instance still enforces its group.
 firewall separation) — on demand.
 
 ### ADR-009 — Keytabs supplied by the AD admin (default)
-**Status:** Accepted (default 2026-07-02; changeable at any time). **Decision:** the control plane consumes externally supplied
+**Status:** Superseded for the WebUI path by ADR-020 (2026-11-23); the manual path stays as
+described (default 2026-07-02). **Decision:** the control plane consumes externally supplied
 keytabs (secret mount). Auto-provisioning (`msktutil`/`samba-tool`) remains a
 **disabled** optional feature. **Why:** fewer privileges/attack surface,
 safer MVP.
@@ -133,8 +134,8 @@ run instances — with that a compromised caller can create a container **with a
 host bind mount** = still host root. The proxy **reduces the surface,
 but does not downgrade below root**; the real answer is **rootless Docker**. Moreover
 the proxy listens on `127.0.0.1:2375` without auth → any local process has the same
-access (like the `docker` group with the direct socket). In-app TLS is NOT implemented;
-off-host only via an operator-owned TLS reverse proxy. The host is the
+access (like the `docker` group with the direct socket). Off-host access only over the
+optional in-app TLS listener on the management address (ADR-018). The host is the
 trust boundary. **Side effect:** `access-logs` (historical) uses `docker exec` →
 does **not** work behind the proxy with `EXEC:0`, and neither does `blocklist reload`
 (`squid -k reconfigure` via exec, ADR-014); the live `logs` path (container.logs) does.
@@ -301,6 +302,185 @@ the replay cache (in the container's tmpfs, entries kept for the same skew) does
 **Rollout:** the entrypoint change is in the data-plane image; until `DEFAULT_IMAGE` points at
 the CI image built after the merge, the setting is accepted and stored but has no effect on
 instances running the pinned image.
+
+### ADR-018 — Optional TLS listener in the control plane for off-host clients
+**Status:** Proposed (2026-11-23, Kevin: the linuxmuster WebUI on the school server is to manage
+the proxies over the management network, with TLS in uvicorn, no reverse proxy, no SSH tunnel).
+Replaces the earlier statement "in-app TLS is not implemented; off-host only through an
+operator-owned TLS reverse proxy" (ADR-012, T5). **Decision:** `config.yml` may name
+`tls_bind_host` (an IP address of this host, the management address); then a **second** uvicorn
+server serves the same app over TLS on `tls_bind_host:tls_bind_port` (default 8443) with
+`tls_cert_file`/`tls_key_file` (default `/etc/linuxmuster-squid/tls/api.{crt,key}`), next to the
+plain listener on `bind_host:bind_port`, which stays as it is (127.0.0.1:8080; the CLI and the
+maintainer scripts keep using it). Without `tls_bind_host` the service starts exactly as before
+(`uvicorn.run` on `bind_host`), so an upgrade changes nothing until the admin turns TLS on.
+**Bind rules:** `tls_bind_host` must be an IP literal and must not be `0.0.0.0`/`::` (the
+service refuses to start with a sentence in the journal, exit 2): the listener is pinned to one
+network on purpose. The plain listener keeps its old rule (a non-loopback `bind_host` only
+warns), so existing configurations do not stop. Missing/unreadable certificate or key, a bad
+port, a clash with the plain listener or a bad allowlist entry also refuse the start; a
+group/world-readable key warns. **Amendment (2026-11-24):** a TLS listener that passes these checks
+but cannot start at run time (its address is no longer on the host after a renumbering, the
+port is taken, the key does not load) no longer stops the service: the error goes to the
+journal, `/v1/health` reports `"tls": "failed: <reason>"` (else `"ok"`), and the loopback
+listener keeps the CLI and the package scripts working. **Certificate:** self-signed (EC P-256, 10 years, CN/SAN = the
+host's FQDN), made **once** by the postinst on every installation (`openssl`, already a
+dependency), key 0600, never overwritten; clients pin its SHA-256 fingerprint, printed by
+`lmnsquid tls fingerprint` (= `openssl x509 -noout -fingerprint -sha256`). A CA-issued
+certificate works too (replace both files; a client then may verify against its CAs instead of
+pinning). Renewal = new files + restart + new fingerprint in every client (docs/install.md).
+**Optional source allowlist:** `tls_allowed_clients` (addresses/CIDRs) answers 403 to every
+other peer of the TLS listener (ASGI middleware on that listener only). It complements, not
+replaces, a host/network firewall rule. **Token:** unchanged, one bearer token
+(`compare_digest`); whoever holds it — now also the WebUI server — has full control of the
+control plane, which is root-equivalent on the proxy host (Docker socket, ADR-012). No
+per-client tokens or scopes in v1 (the API has one role). **Why not a reverse proxy:** one
+more service to install, configure and keep patched on every proxy host, for the same
+transport; **why not SSH tunnels:** the WebUI would need SSH keys into the proxy hosts and a
+tunnel manager. **Price:** the API is reachable from the management network (threat model T5,
+T18): the token, the allowlist and a firewall rule "only the school server" are the gates.
+
+### ADR-019 — WebUI plugin as a second binary package of this repository
+**Status:** Proposed (2026-11-23, Kevin). **Decision:** the plugin `lmn_squid` for
+linuxmuster-webui7 (lmn73) lives in `webui/` and ships as `linuxmuster-squid-webui`
+(Architecture: all) from the same source package, same version, same tag. It depends on
+`linuxmuster-webui7 (>= 7.3), (<< 7.4)` and NOT on `linuxmuster-squid` (other host). It manages
+a **list of control-plane connections** (name, display name, URL, token, pinned fingerprint,
+optional school tags for filtering) in `/etc/linuxmuster-squid-webui/config.yml` (0600 root,
+written atomically under a lock); every plugin endpoint names its connection in the path, an
+unknown one is 404. Tokens are never sent back to the browser. **Access:** global
+administrators only, twice: the WebUI permissions `lm:squid:list`/`lm:squid:change` and the
+sidebar entry are `true` for `globaladministrator` only (permissions.yml, merged by the
+postinst with the WebUI's `merge-permissions.py` and written to LDAP by `sophomorix-ui`, which
+the WebUI reads the permissions from), and every endpoint checks the session's
+`sophomorixRole` on the server again, so a permission granted to another role by hand still
+gets 403. **Client:** standard library only (`http.client`, `ssl`): with a fingerprint the
+TLS handshake trusts no CA and the certificate hash must equal the pin before the request and
+its token are sent; without one the certificate must verify against the system CAs; plain
+http only to a loopback address. No new Python dependency inside the WebUI's venv.
+**Frontend build:** webui7 commits `resources/build/all.js` made by `ajenti-dev-multitool`
+(babel, node). Here the `.es` sources are ES5 and `webui/build_plugin.py` makes the bundle and
+the locale JSON at package build time (no node, no npm in the build: ADR-015); it refuses
+ES2015 syntax instead of shipping it untranspiled. **Why one repo:** plugin and API change
+together (the plugin uses `/v1/status` and `/v1/schema`, added for it); one version says which
+plugin matches which control plane. A third package can join the same way (`debian/<pkg>.*`,
+a directory beside `controlplane/` and `webui/`).
+
+### ADR-020 — Keytab from the WebUI: made on the DC, sent write-only over the pinned connection
+**Status:** Proposed (2026-11-23, Kevin: "Keytab per Knopf"). Supersedes ADR-009 for hosts
+managed from the WebUI. **Decision:** the plugin (running as root on the school server, which
+is the Samba AD DC) creates one service account per proxy host, `squid-<short host name>`
+(AD's 20-character sAMAccountName limit: longer names keep 9 characters plus 4 hex digits of a
+hash of the FQDN; unique because the short host name is unique in the domain's DNS), with a
+random password nobody knows (`samba-tool user create --random-password`) and no expiry
+(`setexpiry --noexpiry`, KDC_ERR_KEY_EXP otherwise). The keytab is exported by the same
+`provision-keytab.sh` the manual path uses (SPN conflict checks incl. the `host/` alias,
+idempotent SPN add, fresh export), shipped in the plugin package and called with an argument
+list (no shell), into a private directory on `/run` (tmpfs), read into memory and deleted.
+It goes to the control plane with `PUT /v1/secrets/<name>`: write-only (name checked like
+`keytab_secret`, at most 64 KiB, `0600` as `lmnsquid`, atomic replace, audit log with name and
+size only; `GET` answers only `exists` and `mtime`, there is no read path). It is written under
+every keytab name the host's instances use (default `proxy.keytab`), and the instances of the
+host are restarted **one after another**, each counted only when its status is healthy within
+180 s (missing containers are created, see the start rule of 7.3.11); the job names every
+instance that did not come back. **Rotation (2026-11-24):** an export alone changes nothing in
+AD (same key, same KVNO; `keytab-and-dns.md`), so a leaked keytab could never be revoked. For an
+account that exists already the button therefore sets a new random password first
+(`samba-tool user setpassword --random-password`, KVNO + 1, `provision-keytab.sh
+--rotate-keep-previous`): older keytabs get no tickets any more; the new keytab also carries the
+previous key so service tickets clients already hold keep working until they expire. The
+option "invalidate the previous key at once" (`--rotate`) leaves it out, for a suspected
+compromise (clients with a ticket must log in again). **Account reuse:** an existing
+`squid-<host>` account is used only if its description is the plugin's marker and it is not
+privileged (adminCount, membership in an admin/operator group); otherwise the job refuses, so
+no foreign or privileged account's key ends up in a container. **Remove:** deleting a
+connection can disable the account (optional, default off, again only the plugin's account);
+accounts and SPNs are never deleted automatically and survive `apt-get purge` of the plugin.
+`samba-tool user setpassword` enables a disabled account as a side effect (Samba's
+`samdb.setpassword` calls `enable_account`, python3-samba 4.19): a keytab job or a re-setup on a
+disabled plugin account therefore re-enables it and says so in its output ("war deaktiviert und
+wurde wieder aktiviert"); the admin started it on purpose. **Before anything in AD changes
+(2026-11-24, cold verification):** the FQDN must belong to the proxy of the chosen connection
+(its A record points to the connection's address, and it equals the connection's stored FQDN if
+there is one) and pass the setup's rules (inside the AD DNS domain, matching PTR, no computer
+account, no foreign `HTTP/`/`host/` SPN), checked in the endpoint and again in the job; then the
+control plane is asked over the pinned connection (version with the token, instances, `GET
+/v1/secrets/<name>`, which an older control plane without the secrets endpoint answers 404:
+"Control Plane zu alt"). Only then the key is rotated; the PUT is retried three times, and a
+transfer that still fails says that the key in AD changed, what that means for the instances
+(issued tickets work until they expire, new logins get 407) and that the button must be pressed
+again on this proxy's connection. A free write test of `secrets_dir` does not exist (the API
+has no delete), so a full disk on the proxy is found only by the PUT itself. **AES only:** the
+plugin sets `msDS-SupportedEncryptionTypes = 24` (AES128 + AES256) on a new account,
+`provision-keytab.sh` does it in its rotate modes before the new password; without it the KDC
+issued RC4 service tickets for the account (seen in the e2e Samba DC: `tkt: arcfour-hmac`). An
+exported keytab without AES keys is not sent. **Why:** the key leaves the DC only over the TLS connection whose
+certificate the admin pinned, never via a workstation, a shell history or an SSH copy; the
+token holder could already replace the whole host, so a write-only secret path adds no power.
+**Price:** the WebUI process creates AD accounts and SPNs; that is the global administrator's
+right anyway (threat model T18, T20).
+
+### ADR-021 — Set up a new proxy host over SSH from the WebUI (paramiko, once)
+**Status:** Proposed (2026-11-23, Kevin: both stages, paramiko, this PR). **Decision:** the
+plugin turns a fresh Ubuntu 24.04 VM into a connected proxy host. **Precheck first (D0),
+read-only:** the proxy's row in the school's `devices.csv` (path as sophomorix names it), its
+role without a computer account (`COMPUTER_ACCOUNT` of `sophomorix.ini`), A/PTR records, no
+computer account and no foreign `HTTP/`/`host/` SPN, the target is not the DC and not yet a
+connection. `devices.csv` is never written by the plugin (Kevin): a failed check names the fix.
+**Trust on first use with confirmation:** step 1 fetches the SSH host key and shows its
+SHA256 fingerprint; step 2 runs only after the admin confirmed it (compared on the VM's
+console), with that key as the only known host key and `RejectPolicy` (never
+`AutoAddPolicy`), `allow_agent=False`, `look_for_keys=False`, timeouts; the key stays on the
+server, the browser only confirms the fingerprint, and a confirmation is used once within 15
+minutes. **Credentials:** root or a sudo user with a password; the password reaches the job
+process on stdin only and `sudo -S -k -p ''` reads it from the SSH channel; never in a
+command line, a file, the environment, a log or an answer to the browser (aj does not log
+request bodies, see "Logging" below; they pass gate → worker in memory). The job's progress file is scrubbed of
+the passwords and the API token as a second line of defence. **Fixed steps** in the package,
+every input checked against a pattern and passed through `shlex.quote`: preflight (Ubuntu
+24.04, amd64, RAM ≥ 2 GB, disk ≥ 3 GB, clock), time from the DC (timesyncd or chrony), DNS on
+the DC if the DC's name does not resolve, host name, `/etc/hosts` and the cloud-init template
+(install.md), `docker.io`, the `linuxmuster-squid` .deb **bundled in the plugin package from the
+same build** (no download; sha256 checked on the DC and on the target, version must equal the
+plugin's), `lmnsquid tls enable` with the school server as the only client, the token and
+certificate fingerprint read over the same SSH session, the connection created and tested,
+the keytab (ADR-020). Every step is idempotent, so a failed setup is simply started again.
+**No residual access:** no key is generated or copied, temp files are removed, `sudo -K` drops
+a cached credential, the SSH session is closed; afterwards only the token and the pinned TLS
+connection remain (as for a host connected by hand). **Jobs** run detached from the WebUI
+worker, progress in `/run/lmn_squid/jobs/<id>.json` (0600). **Hardening (2026-11-24):** the
+runner is started with `systemd-run --pipe --collect` as the transient unit
+`lmn-squid-job-<id>` outside the WebUI's cgroup (fallback without systemd: a child in its own
+session), so a WebUI restart or upgrade does not kill a setup; SIGTERM and an overall limit of
+90 min end a job cleanly (running step failed with the reason); a job whose state says
+`running` while its locks are free lost its process and is shown as failed ("abgebrochen").
+One flock per host key (address and FQDN), shared by setup and keytab jobs; the lock file names
+the job, a refused start answers 409 with that job's id and the page shows its progress again
+(`GET /jobs` after a reload). On the target a `settle` step waits for cloud-init and finishes an
+interrupted dpkg run; `settle`, `docker` and `package` run as transient units
+`lmn-squid-setup-<step>` polled over SSH, so a dropped session never leaves dpkg half done and
+a new run waits for a unit still working; `apt-get update` is retried while the lists lock is
+held; dpkg keeps changed conffiles (`--force-confdef --force-confold`); a working Docker
+(docker-ce or docker.io) is left alone and apt never removes packages (`--no-remove`); the .deb
+is copied into a root-only directory and checked and installed from there; cloud-init keeps the
+host name (`preserve_hostname`); the preflight refuses an address that is not on the target;
+the `tls` step checks the listener itself and shows the journal on failure; a
+`linuxmuster-squid` on the VM newer than the bundled one stops the `package` step before
+apt with a German sentence (no downgrade); the status files of the detached steps are root-only
+(0700/0600) and, like the staged .deb, removed after every job, successful or failed, unless a
+step of it still works; a dropped SSH session is reported in German with "start again"; every SSH channel
+has a read timeout, the transport a keepalive, SFTP a timeout; the script's stdin is
+`/dev/null`, so a password sudo did not read cannot reach a command. The pre-release version of
+the API (`7.3.11rc1`) is compared with the package's (`7.3.11~rc1`) by the rule of
+`controlplane/setup.py`. **Browser requests:** aj has no CSRF protection (verified in aj 2.2.16
+on the lab server: no token, session cookie without SameSite, JSON parsed whatever the
+Content-Type, no CORS headers), so every state-changing endpoint of the plugin requires
+`Content-Type: application/json` and a same-origin `Origin`/`Referer` when the browser sends
+one (aj's `trusted_domains` are accepted as well). **Logging (verified 2026-11-24, aj 2.2.16 on
+the lab server):** aj logs per request only method, path, status and size, never the body, so
+the passwords of `setup/start` do not reach a log. **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
+memory; Ansible would need ansible-core and sshpass on the DC and the password in a file or
+the environment. **Price:** threat model T19 (password over the network, TOFU) and T20.
 
 ---
 

@@ -4,7 +4,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import json
+import os
+import stat
+import tempfile
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -12,6 +18,7 @@ import httpx
 import typer
 
 from .config import load_settings
+from .tls import fingerprint_sha256
 
 app = typer.Typer(
     help="linuxmuster-squid control-plane CLI (thin REST client).",
@@ -429,6 +436,82 @@ def reconcile() -> None:
         resp = c.post("/v1/reconcile")
     _emit(resp)
     _fail_if(resp.json().get("failed", []), "reconcile")
+
+
+tls_app = typer.Typer(
+    help="The optional TLS listener for off-host clients such as the WebUI plugin (ADR-018).",
+    no_args_is_help=True,
+)
+app.add_typer(tls_app, name="tls")
+
+
+@tls_app.command("fingerprint")
+def tls_fingerprint() -> None:
+    """Print the SHA-256 fingerprint of the API certificate (tls_cert_file) to pin in a client."""
+    settings = load_settings()
+    try:
+        typer.echo(fingerprint_sha256(settings.tls_cert_file))
+    except (OSError, ValueError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+
+
+_TLS_KEYS = ("tls_bind_host", "tls_bind_port", "tls_allowed_clients")
+
+
+def set_tls_config(path: str, bind_host: str, port: int, allow: list[str]) -> None:
+    """Set the three TLS listener keys in ``path``, keeping every other line and comment.
+
+    Lines of an earlier ``tls_*`` setting are replaced; the file keeps its mode and owner and
+    is replaced atomically.
+    """
+    addr = ipaddress.ip_address(bind_host)
+    if addr.is_unspecified:
+        raise ValueError("the TLS listener needs the management address, not 0.0.0.0/::")
+    if not 1 <= port <= 65535:
+        raise ValueError(f"port {port} out of range")
+    clients = [str(ipaddress.ip_network(a, strict=False)) for a in allow]
+    cfg = Path(path)
+    st = cfg.stat()
+    kept = [
+        line
+        for line in cfg.read_text(encoding="utf-8").splitlines()
+        if line.split(":", 1)[0].strip() not in _TLS_KEYS  # comments keep their "# " prefix
+    ]
+    kept += [
+        f"tls_bind_host: {addr}",
+        f"tls_bind_port: {port}",
+        f"tls_allowed_clients: {json.dumps(clients)}",
+    ]
+    fd, tmp = tempfile.mkstemp(dir=cfg.parent, prefix=".config.", suffix=".tmp")
+    try:
+        os.fchmod(fd, stat.S_IMODE(st.st_mode))
+        os.fchown(fd, st.st_uid, st.st_gid)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(kept) + "\n")
+        os.replace(tmp, cfg)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
+@tls_app.command("enable")
+def tls_enable(
+    bind_host: str = typer.Option(..., help="management address of this host (never 0.0.0.0)"),
+    port: int = typer.Option(8443, help="port of the TLS listener"),
+    allow: list[str] = typer.Option(
+        [], "--allow", help="client address/CIDR allowed on the TLS listener; repeat"
+    ),
+) -> None:
+    """Turn the TLS listener on in config.yml; restart the service afterwards."""
+    path = os.environ.get("LMNSQUID_CONFIG", "/etc/linuxmuster-squid/config.yml")
+    try:
+        set_tls_config(path, bind_host, port, allow)
+    except (OSError, ValueError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"TLS listener set in {path}: systemctl restart linuxmuster-squid")
 
 
 def main() -> None:

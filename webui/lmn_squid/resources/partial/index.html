@@ -1,0 +1,650 @@
+<!--
+SPDX-FileCopyrightText: Kevin Stenzel
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Markup follows the linuxmuster-webui7 (lmn73) plugins: btn-lmn for primary actions, btn-default
+for secondary ones, btn-default btn-flat to close a dialog, btn-danger for destructive actions,
+uib-dropdown button groups. Message ids are specific on purpose ("Container state", "Update
+image"): all plugins share one translation catalogue, so a bare "State" got another plugin's
+German ("Bundesland").
+-->
+<br/>
+<progress-spinner ng:show="!loaded"></progress-spinner>
+<div class="alert alert-danger" ng:show="loadError">{{loadError}}</div>
+
+<div ng:show="loaded">
+    <!-- one row at 1366 px: filters and view on the left, actions on the right -->
+    <form class="form-inline clearfix" style="margin-bottom: 15px;">
+        <div class="form-group">
+            <label translate>Proxy server</label>
+            <select class="form-control" style="width: 150px;" ng:model="filter.server">
+                <option value="" translate>all proxy servers</option>
+                <option ng:repeat="c in connections" value="{{c.name}}">{{c.display_name}}</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label translate>School</label>
+            <select class="form-control" style="width: 150px;" ng:model="filter.school">
+                <option value="" translate>all schools</option>
+                <option ng:repeat="s in schools()" value="{{s}}">{{s}}</option>
+            </select>
+        </div>
+        <div class="btn-group" title="{{'Group the page by proxy server or by school' | translate}}">
+            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'server'}" ng:click="setView('server')"><i class="fas fa-server"></i> <span translate>by server</span></button>
+            <button type="button" class="btn btn-default" ng:class="{active: view.mode == 'school'}" ng:click="setView('school')"><i class="fas fa-school"></i> <span translate>by school</span></button>
+        </div>
+        <div class="pull-right">
+            <button type="button" class="btn btn-default" title="{{'Reload page data' | translate}}" ng:click="load()"><i class="fas fa-sync"></i></button>
+            <div uib-dropdown class="btn-group">
+                <button uib-dropdown-toggle type="button" class="btn btn-lmn"><i class="fas fa-plus"></i> <span translate>Add proxy server</span> <span class="caret"></span></button>
+                <ul uib-dropdown-menu class="dropdown-menu-right">
+                    <li><a ng:click="openWizard()"><i class="fas fa-magic"></i> <span translate>Set up a new VM (SSH)</span></a></li>
+                    <li><a ng:click="addConnection()"><i class="fas fa-link"></i> <span translate>Connect an existing host</span></a></li>
+                </ul>
+            </div>
+            <button type="button" class="btn btn-lmn" ng:show="connections.length" ng:click="createInstance(filter.server)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+        </div>
+    </form>
+
+    <div class="alert alert-info clearfix" ng:repeat="job in runningJobs">
+        <i class="fas fa-spinner fa-spin"></i> <span translate>A job is running:</span> {{job.kind}} {{job.target}}
+        <button type="button" class="btn btn-default btn-sm pull-right" ng:click="showJob(job.id)"><i class="fas fa-list"></i> <span translate>Show progress</span></button>
+    </div>
+
+    <div class="alert alert-danger clearfix" ng:repeat="conn in brokenConnections">
+        <strong translate>Invalid entry in the connection file:</strong> {{conn.display_name}} – {{conn.problem}}
+        <button type="button" class="btn btn-default btn-sm pull-right" ng:click="removeConnection(conn)"><i class="fas fa-trash"></i> <span translate>Remove entry</span></button>
+    </div>
+
+    <div class="alert alert-info" ng:show="loaded && !loadError && !connections.length && !brokenConnections.length" translate>No proxy server connected yet. Enable the TLS listener on the proxy host (docs/install.md), then add it here with its URL, token and certificate fingerprint.</div>
+
+    <!-- view "by proxy server": one panel per server; each loads on its own request -->
+    <div ng:show="view.mode == 'server'">
+    <div class="panel panel-default" ng:repeat="conn in connections" ng:show="serverVisible(conn)">
+        <div class="panel-heading clearfix">
+            <strong>{{conn.display_name}}</strong>
+            <span class="text-muted">{{conn.url}}</span>
+            <span class="label label-info" ng:repeat="s in conn.schools">{{s}}</span>
+            <span class="label label-success" ng:show="servers[conn.name].version">{{servers[conn.name].version}}</span>
+            <span class="label label-danger" ng:show="servers[conn.name].error" translate>not reachable</span>
+            <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].loading"></i>
+            <div class="btn-group pull-right">
+                <button type="button" class="btn btn-default btn-sm" ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></button>
+                <button type="button" class="btn btn-default btn-sm" title="{{'Create the keytab of this host on the school server and send it' | translate}}" ng:click="openKeytab(conn)"><i class="fas fa-key"></i> <span translate>Keytab</span></button>
+                <button type="button" class="btn btn-default btn-sm" title="{{'Edit connection' | translate}}" ng:click="editConnection(conn)"><i class="fas fa-pen"></i></button>
+                <button type="button" class="btn btn-default btn-sm" title="{{'Remove connection' | translate}}" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i></button>
+            </div>
+        </div>
+        <div class="panel-body">
+            <div class="alert alert-danger" ng:show="servers[conn.name].error">{{servers[conn.name].error}}</div>
+            <div ng:show="!servers[conn.name].error && !servers[conn.name].loading">
+                <p>
+                    <span>{{(servers[conn.name].instances || []).length}}</span> <span translate>proxy instance(s)</span>
+                    <button type="button" class="btn btn-lmn btn-sm" ng:click="createInstance(conn.name)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+                    <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy" ng:click="serverOp(conn, 'update-all')" title="{{'Update every instance to the maintained image' | translate}}" translate>Update all images</button>
+                    <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy" ng:click="serverOp(conn, 'reconcile')" title="{{'Re-apply every instance definition' | translate}}" translate>Reconcile instances</button>
+                    <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].busy"></i>
+                </p>
+                <table class="table table-condensed" ng:show="(servers[conn.name].instances || []).length">
+                    <tr>
+                        <th translate>Instance</th>
+                        <th translate>School</th>
+                        <th translate>Role</th>
+                        <th translate>Port</th>
+                        <th translate>Container state</th>
+                        <th></th>
+                    </tr>
+                    <tr ng:repeat="inst in servers[conn.name].instances" ng:show="instanceVisible(inst)">
+                        <td><a ng:click="openDetail(conn, inst, 'status')">{{inst.name}}</a></td>
+                        <td>{{inst.school}}</td>
+                        <td>{{inst.role}}</td>
+                        <td>{{inst.http_port}}</td>
+                        <td><span class="label label-{{stateClass(inst)}}">{{stateText(inst)}}</span></td>
+                        <td class="text-right" style="white-space: nowrap;">
+                            <i class="fas fa-spinner fa-spin" ng:show="inst.busy"></i>
+                            <div uib-dropdown class="btn-group">
+                                <button uib-dropdown-toggle type="button" class="btn btn-default btn-sm" ng:disabled="inst.busy">
+                                    <i class="fas fa-cogs"></i> <span translate>Container actions</span> <span class="caret"></span>
+                                </button>
+                                <ul uib-dropdown-menu class="dropdown-menu-right">
+                                    <li><a ng:click="action(conn, inst, 'start')"><i class="fas fa-play"></i> <span translate>Start container</span></a></li>
+                                    <li><a ng:click="action(conn, inst, 'stop')"><i class="fas fa-stop"></i> <span translate>Stop container</span></a></li>
+                                    <li><a ng:click="action(conn, inst, 'restart')"><i class="fas fa-redo"></i> <span translate>Restart container</span></a></li>
+                                    <li class="divider"></li>
+                                    <li><a ng:click="action(conn, inst, 'update')" title="{{'Update to the maintained image; rolls back if it does not come up' | translate}}"><i class="fas fa-download"></i> <span translate>Update image</span></a></li>
+                                    <li><a ng:click="action(conn, inst, 'rollback')" title="{{'Back to the image before the last update' | translate}}"><i class="fas fa-undo"></i> <span translate>Roll back image</span></a></li>
+                                </ul>
+                            </div>
+                            <div class="btn-group">
+                                <button type="button" class="btn btn-default btn-sm" title="{{'Logs' | translate}}" ng:click="openDetail(conn, inst, 'logs')"><i class="fas fa-file-alt"></i></button>
+                                <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(conn, inst, 'blocklist')"><i class="fas fa-ban"></i> <span translate>Blocklist</span></button>
+                                <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(conn, inst, 'noauth')"><i class="fas fa-lock-open"></i> <span translate>Without proxy login</span></button>
+                                <button type="button" class="btn btn-default btn-sm" title="{{'Edit instance' | translate}}" ng:click="editInstance(conn, inst)"><i class="fas fa-pen"></i></button>
+                            </div>
+                            <button type="button" class="btn btn-danger btn-sm" title="{{'Delete instance' | translate}}" ng:click="deleteInstance(conn, inst)"><i class="fas fa-trash"></i></button>
+                        </td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+    </div>
+    </div>
+
+    <!-- view "by school": servers in a compact list (their own actions), then one panel per
+         school with that school's instances from every server -->
+    <div ng:show="view.mode == 'school' && connections.length">
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong translate>Proxy servers</strong></div>
+            <table class="table table-condensed" style="margin-bottom: 0;">
+                <tr ng:repeat="conn in connections" ng:show="!filter.server || filter.server == conn.name">
+                    <td><strong>{{conn.display_name}}</strong> <span class="text-muted">{{conn.url}}</span></td>
+                    <td><span class="label label-info" ng:repeat="s in conn.schools">{{s}}</span></td>
+                    <td>
+                        <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].loading"></i>
+                        <span class="label label-success" ng:show="servers[conn.name].version">{{servers[conn.name].version}}</span>
+                        <span class="label label-danger" ng:show="servers[conn.name].error" translate>not reachable</span>
+                    </td>
+                    <td>{{(servers[conn.name].instances || []).length}} <span translate>proxy instance(s)</span></td>
+                    <td class="text-right" style="white-space: nowrap;">
+                        <i class="fas fa-spinner fa-spin" ng:show="servers[conn.name].busy"></i>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-default btn-sm" ng:click="testConnection(conn)"><i class="fas fa-plug"></i> <span translate>Test connection</span></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'update-all')" title="{{'Update every instance to the maintained image' | translate}}" translate>Update all images</button>
+                            <button type="button" class="btn btn-default btn-sm" ng:disabled="servers[conn.name].busy || servers[conn.name].error" ng:click="serverOp(conn, 'reconcile')" title="{{'Re-apply every instance definition' | translate}}" translate>Reconcile instances</button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Create the keytab of this host on the school server and send it' | translate}}" ng:click="openKeytab(conn)"><i class="fas fa-key"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Edit connection' | translate}}" ng:click="editConnection(conn)"><i class="fas fa-pen"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Remove connection' | translate}}" ng:click="removeConnection(conn)"><i class="fas fa-unlink"></i></button>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <div class="alert alert-warning" ng:repeat="conn in downServers">
+            <strong>{{conn.display_name}}</strong>: <span translate>not reachable, its instances are missing in this view.</span> {{servers[conn.name].error}}
+        </div>
+
+        <div class="alert alert-info" ng:show="!groups.length" translate>No school with a proxy instance yet.</div>
+
+        <div class="panel panel-default" ng:repeat="g in groups track by g.school">
+            <div class="panel-heading clearfix">
+                <strong><span translate>School</span> {{g.school}}</strong>
+                <span class="text-muted">{{g.rows.length}} <span translate>proxy instance(s)</span></span>
+                <button type="button" class="btn btn-lmn btn-sm pull-right" ng:click="createInstance('', g.school)"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+            </div>
+            <div class="panel-body" ng:show="!g.rows.length">
+                <span class="text-muted" translate>No proxy instance for this school yet.</span>
+            </div>
+            <table class="table table-condensed" ng:show="g.rows.length" style="margin-bottom: 0;">
+                <tr>
+                    <th translate>Instance</th>
+                    <th translate>Proxy server</th>
+                    <th translate>Role</th>
+                    <th translate>Port</th>
+                    <th translate>Container state</th>
+                    <th></th>
+                </tr>
+                <!-- the actions cell is the same as in the server view, with row.conn/row.inst -->
+                <tr ng:repeat="row in g.rows track by row.key">
+                    <td><a ng:click="openDetail(row.conn, row.inst, 'status')">{{row.inst.name}}</a></td>
+                    <td>{{row.conn.display_name}}</td>
+                    <td>{{row.inst.role}}</td>
+                    <td>{{row.inst.http_port}}</td>
+                    <td><span class="label label-{{stateClass(row.inst)}}">{{stateText(row.inst)}}</span></td>
+                    <td class="text-right" style="white-space: nowrap;">
+                        <i class="fas fa-spinner fa-spin" ng:show="row.inst.busy"></i>
+                        <div uib-dropdown class="btn-group">
+                            <button uib-dropdown-toggle type="button" class="btn btn-default btn-sm" ng:disabled="row.inst.busy">
+                                <i class="fas fa-cogs"></i> <span translate>Container actions</span> <span class="caret"></span>
+                            </button>
+                            <ul uib-dropdown-menu class="dropdown-menu-right">
+                                <li><a ng:click="action(row.conn, row.inst, 'start')"><i class="fas fa-play"></i> <span translate>Start container</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'stop')"><i class="fas fa-stop"></i> <span translate>Stop container</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'restart')"><i class="fas fa-redo"></i> <span translate>Restart container</span></a></li>
+                                <li class="divider"></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'update')" title="{{'Update to the maintained image; rolls back if it does not come up' | translate}}"><i class="fas fa-download"></i> <span translate>Update image</span></a></li>
+                                <li><a ng:click="action(row.conn, row.inst, 'rollback')" title="{{'Back to the image before the last update' | translate}}"><i class="fas fa-undo"></i> <span translate>Roll back image</span></a></li>
+                            </ul>
+                        </div>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Logs' | translate}}" ng:click="openDetail(row.conn, row.inst, 'logs')"><i class="fas fa-file-alt"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'blocklist')"><i class="fas fa-ban"></i> <span translate>Blocklist</span></button>
+                            <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'noauth')"><i class="fas fa-lock-open"></i> <span translate>Without proxy login</span></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Edit instance' | translate}}" ng:click="editInstance(row.conn, row.inst)"><i class="fas fa-pen"></i></button>
+                        </div>
+                        <button type="button" class="btn btn-danger btn-sm" title="{{'Delete instance' | translate}}" ng:click="deleteInstance(row.conn, row.inst)"><i class="fas fa-trash"></i></button>
+                    </td>
+                </tr>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- set up a new proxy host: precheck on the DC, host key, then the fixed steps over SSH -->
+<dialog class="lmn-squid-dialog" ng:show="wizard" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4 translate>Set up a new proxy server</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="wizard.error">{{wizard.error}}</div>
+        <div ng:show="wizard.step != 'run'">
+            <p class="text-muted" translate>A fresh Ubuntu 24.04 VM becomes a connected proxy server. First the proxy needs a row in devices.csv with the role iponly and an import (the plugin does not change devices.csv); the precheck says what is missing.</p>
+            <div class="row">
+                <div class="col-md-4 form-group">
+                    <label translate>School (devices.csv)</label>
+                    <select class="form-control" ng:model="wizard.data.school" ng:change="wizardInputChanged()">
+                        <option ng:repeat="s in site.schools" value="{{s}}">{{s}}</option>
+                    </select>
+                </div>
+                <div class="col-md-4 form-group">
+                    <label translate>Host name (FQDN)</label>
+                    <input class="form-control" ng:model="wizard.data.fqdn" ng:change="wizardFqdnChanged()" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+                </div>
+                <div class="col-md-4 form-group">
+                    <label translate>IP address</label>
+                    <input class="form-control" ng:model="wizard.data.ip" ng:change="wizardInputChanged()" placeholder="{{'e.g. 10.0.0.5' | translate}}"/>
+                </div>
+            </div>
+            <button type="button" class="btn btn-lmn" ng:disabled="wizard.busy || !wizard.data.fqdn || !wizard.data.ip" ng:click="wizardPrecheck()"><i class="fas fa-clipboard-check"></i> <span translate>Run the precheck</span></button>
+            <i class="fas fa-spinner fa-spin" ng:show="wizard.busy"></i>
+
+            <table class="table table-condensed" ng:show="wizard.precheck" style="margin-top: 10px;">
+                <tr ng:repeat="c in wizard.precheck.checks">
+                    <td style="width: 1%;"><i class="fas" ng:class="{'fa-check text-success': c.status == 'ok', 'fa-times text-danger': c.status == 'error', 'fa-info-circle text-info': c.status == 'hint'}"></i></td>
+                    <td ng:class="{'text-danger': c.status == 'error'}">{{c.message}}</td>
+                </tr>
+            </table>
+
+            <div ng:show="wizard.precheck.ok">
+                <hr/>
+                <div class="row">
+                    <div class="col-md-4 form-group">
+                        <label translate>SSH user (root or with sudo)</label>
+                        <input class="form-control" ng:model="wizard.data.user" autocomplete="off"/>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <label translate>SSH password</label>
+                        <input class="form-control" type="password" autocomplete="new-password" ng:model="wizard.data.password"/>
+                    </div>
+                    <div class="col-md-4 form-group" ng:show="wizard.data.user != 'root'">
+                        <label translate>sudo password (empty: the same)</label>
+                        <input class="form-control" type="password" autocomplete="new-password" ng:model="wizard.data.sudo_password"/>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-md-4 form-group">
+                        <label translate>Connection name</label>
+                        <input class="form-control" ng:model="wizard.data.name" ng:change="wizardNameTouched()"/>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <label translate>Display name</label>
+                        <input class="form-control" ng:model="wizard.data.display_name" placeholder="{{'e.g. Proxy School A' | translate}}"/>
+                    </div>
+                    <div class="col-md-4">
+                        <label style="margin-top: 28px;"><input type="checkbox" ng:model="wizard.data.keytab"/> <span translate>Create and send the keytab too</span></label>
+                    </div>
+                </div>
+                <p class="text-muted" translate>The passwords are only used for this setup: never stored, never logged, no key is left on the VM.</p>
+                <button type="button" class="btn btn-default" ng:disabled="wizard.busy" ng:click="wizardHostkey()"><i class="fas fa-fingerprint"></i> <span translate>Fetch the SSH host key</span></button>
+                <div class="alert alert-warning" ng:show="wizard.hostkey" style="margin-top: 10px;">
+                    <p><strong translate>Compare the host key before you continue:</strong></p>
+                    <p><code>{{wizard.hostkey.keytype}}</code> <code style="word-break: break-all;">{{wizard.hostkey.fingerprint}}</code></p>
+                    <p translate>On the VM's console: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (or the file of the key type shown). Only if both are the same is there nobody in between.</p>
+                    <label><input type="checkbox" ng:model="wizard.confirmed"/> <span translate>The fingerprint is the same as on the VM's console</span></label>
+                </div>
+            </div>
+        </div>
+
+        <div ng:show="wizard.step == 'run'">
+            <p><strong>{{wizard.data.fqdn}}</strong> ({{wizard.data.ip}}) – <span class="label label-{{wizard.job.status == 'ok' ? 'success' : (wizard.job.status == 'failed' ? 'danger' : 'info')}}">{{stepText(wizard.job.status == 'failed' ? 'failed' : (wizard.job.status == 'ok' ? 'ok' : 'running'))}}</span></p>
+            <div class="alert alert-danger" ng:show="wizard.job.error">{{wizard.job.error}}</div>
+            <p class="text-muted" ng:show="wizard.job.status == 'running'" translate>The setup runs on the school server; closing this dialog does not stop it.</p>
+            <table class="table table-condensed">
+                <tr ng:repeat="step in wizard.job.steps">
+                    <td style="width: 32%;">{{step.label}}</td>
+                    <td style="width: 18%;"><span class="label label-{{stepClass(step.status)}}">{{stepText(step.status)}}</span> <i class="fas fa-spinner fa-spin" ng:show="step.status == 'running'"></i></td>
+                    <td><pre ng:show="step.detail" style="max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0;">{{step.detail}}</pre></td>
+                </tr>
+            </table>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="wizard.busy"></i>
+        <button type="button" class="btn btn-success" ng:show="wizard.step != 'run'" ng:disabled="wizard.busy || !wizard.precheck.ok || !wizard.hostkey || !wizard.confirmed || !wizard.data.password" ng:click="wizardStart()"><i class="fas fa-play"></i> <span translate>Start the setup</span></button>
+        <button type="button" class="btn btn-lmn" ng:show="wizard.job.status == 'ok'" ng:click="wizardCreateInstance()"><i class="fas fa-plus"></i> <span translate>New proxy instance</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeWizard()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- keytab of an existing host (D2) -->
+<dialog class="lmn-squid-dialog" ng:show="keytabForm">
+    <div class="modal-header">
+        <h4><span translate>Keytab for</span> {{keytabForm.conn.display_name}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="keytabForm.error">{{keytabForm.error}}
+            <ul ng:show="keytabForm.precheck"><li ng:repeat="c in keytabForm.precheck.checks" ng:show="c.status == 'error'">{{c.message}}</li></ul>
+        </div>
+        <div ng:show="!keytabForm.jobId">
+            <p translate>Creates the service account of this host on the school server if needed, gives it a new random key (the key version goes up, an older copy of the keytab no longer gets tickets), sends the keytab over the pinned connection and restarts the instances of the host one after another, each until it is healthy.</p>
+            <div class="form-group">
+                <label translate>Host name (FQDN) of the proxy</label>
+                <input class="form-control" ng:model="keytabForm.fqdn" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+            </div>
+            <label><input type="checkbox" ng:model="keytabForm.dropOld"/> <span translate>Make the previous key invalid at once (after a compromise; clients holding a ticket must log in again)</span></label>
+            <p class="text-muted" translate>Without this the keytab also keeps the previous key, so tickets the clients already hold keep working until they expire.</p>
+        </div>
+            <table class="table table-condensed">
+                <tr ng:repeat="step in keytabForm.job.steps">
+                    <td style="width: 32%;">{{step.label}}</td>
+                    <td style="width: 18%;"><span class="label label-{{stepClass(step.status)}}">{{stepText(step.status)}}</span> <i class="fas fa-spinner fa-spin" ng:show="step.status == 'running'"></i></td>
+                    <td><pre ng:show="step.detail" style="max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0;">{{step.detail}}</pre></td>
+                </tr>
+            </table>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="keytabForm.busy"></i>
+        <button type="button" class="btn btn-lmn" ng:show="!keytabForm.jobId" ng:disabled="keytabForm.busy || !keytabForm.fqdn" ng:click="startKeytab()"><i class="fas fa-key"></i> <span translate>Create and send the keytab</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeKeytab()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- remove a connection, optionally disable the host's service account -->
+<dialog class="lmn-squid-dialog" ng:show="removeConnDialog">
+    <div class="modal-header">
+        <h4><span translate>Remove connection</span> {{removeConnDialog.conn.display_name}}</h4>
+    </div>
+    <div class="modal-body">
+        <p translate>Removes the connection from this list. The proxy server and its instances are not changed.</p>
+        <div ng:show="!removeConnDialog.conn.broken">
+            <label><input type="checkbox" ng:model="removeConnDialog.disable.account"/> <span translate>Disable the service account in AD</span></label>
+            <p class="text-muted" translate>Only the account this plugin created for the host (squid-&lt;host&gt;); its keytab then stops working. Account and SPN stay in AD until you delete them (samba-tool user delete).</p>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-danger" ng:click="confirmRemoveConnection()"><i class="fas fa-unlink"></i> <span translate>Remove connection</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeRemoveConn()" translate>Cancel</button>
+    </div>
+</dialog>
+
+<!-- progress of a running job, found again after a reload -->
+<dialog class="lmn-squid-dialog" ng:show="jobView">
+    <div class="modal-header">
+        <h4><span translate>Job</span> {{jobView.job.kind}} {{jobView.job.target}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="jobView.job.error">{{jobView.job.error}}</div>
+        <div class="alert alert-danger" ng:show="jobView.error">{{jobView.error}}</div>
+        <table class="table table-condensed">
+            <tr ng:repeat="step in jobView.job.steps">
+                <td style="width: 32%;">{{step.label}}</td>
+                <td style="width: 18%;"><span class="label label-{{stepClass(step.status)}}">{{stepText(step.status)}}</span> <i class="fas fa-spinner fa-spin" ng:show="step.status == 'running'"></i></td>
+                <td><pre ng:show="step.detail" style="max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0;">{{step.detail}}</pre></td>
+            </tr>
+        </table>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeJob()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- connection form -->
+<dialog class="lmn-squid-dialog" ng:show="connForm">
+    <div class="modal-header">
+        <h4 ng:show="connForm.mode == 'add'" translate>Add proxy server</h4>
+        <h4 ng:show="connForm.mode == 'edit'" translate>Edit proxy server</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="connForm.error">{{connForm.error}}</div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.name}">
+            <label translate>Name (identifier)</label>
+            <p class="form-control-static" ng:show="connForm.mode == 'edit'"><strong>{{connForm.data.name}}</strong> <span class="text-muted" translate>(cannot be changed)</span></p>
+            <input class="form-control" ng:show="connForm.mode == 'add'" ng:model="connForm.data.name" placeholder="{{'e.g. school-a' | translate}}"/>
+            <span class="help-block">{{connForm.errors.name || ('Lower-case letters, digits and hyphens, at most 32 characters.' | translate)}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.display_name}">
+            <label translate>Display name</label>
+            <input class="form-control" ng:model="connForm.data.display_name" placeholder="{{'e.g. Proxy School A' | translate}}"/>
+            <span class="help-block">{{connForm.errors.display_name}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.url}">
+            <label translate>API URL</label>
+            <input class="form-control" ng:model="connForm.data.url" placeholder="{{'e.g. https://10.0.0.5:8443' | translate}}"/>
+            <span class="help-block">{{connForm.errors.url || ('https:// with the address and port of the TLS listener (tls_bind_host, tls_bind_port).' | translate)}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.token}">
+            <label translate>API token</label>
+            <input class="form-control" type="password" autocomplete="new-password" ng:model="connForm.data.token"/>
+            <span class="help-block" ng:show="!connForm.errors.token && connForm.mode == 'edit' && connForm.data.token_set" translate>A token is set. Leave empty to keep it.</span>
+            <span class="help-block" ng:show="!connForm.errors.token && connForm.mode == 'add'" translate>api_token from /etc/linuxmuster-squid/config.yml on the proxy host.</span>
+            <span class="help-block">{{connForm.errors.token}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.fingerprint}">
+            <label translate>Certificate fingerprint (SHA-256)</label>
+            <input class="form-control" ng:model="connForm.data.fingerprint" placeholder="{{'e.g. AB:CD:EF:...' | translate}}"/>
+            <span class="help-block">{{connForm.errors.fingerprint || ('Output of "lmnsquid tls fingerprint" on the proxy host. Empty: the certificate must be trusted by the system CAs.' | translate)}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.schools}">
+            <label translate>Schools (optional, for filtering only)</label>
+            <input class="form-control" ng:model="connForm.data.schools" placeholder="{{'e.g. default-school, one' | translate}}"/>
+            <span class="help-block">{{connForm.errors.schools}}</span>
+        </div>
+        <div class="form-group" ng:class="{'has-error': connForm.errors.fqdn}">
+            <label translate>Host name (FQDN) of the proxy</label>
+            <input class="form-control" ng:model="connForm.data.fqdn" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+            <span class="help-block">{{connForm.errors.fqdn || ('Optional: the keytab, new instances and disabling the service account use it.' | translate)}}</span>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="connForm.busy"></i>
+        <button type="button" class="btn btn-lmn" ng:disabled="connForm.busy" ng:click="saveConnection()" translate>Save</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeConnForm()" translate>Cancel</button>
+    </div>
+</dialog>
+
+<!-- instance form (create / edit) -->
+<dialog class="lmn-squid-dialog" ng:show="instForm">
+    <div class="modal-header">
+        <h4 ng:show="instForm.mode == 'create'" translate>New proxy instance</h4>
+        <h4 ng:show="instForm.mode == 'edit'"><span translate>Edit instance</span> {{instForm.data.name}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="instForm.error">{{instForm.error}}</div>
+        <div class="form-group" ng:class="{'has-error': instForm.errors._conn}">
+            <label translate>Proxy server</label>
+            <p class="form-control-static" ng:show="instForm.mode == 'edit'"><strong>{{connLabel(instForm.conn)}}</strong> <span class="text-muted" translate>(cannot be changed)</span></p>
+            <select class="form-control" ng:show="instForm.mode == 'create'" ng:model="instForm.conn" ng:change="changeTarget()">
+                <option value="" translate>-- choose the proxy server --</option>
+                <option ng:repeat="c in connections" value="{{c.name}}">{{c.display_name}} ({{c.url}})</option>
+            </select>
+            <span class="help-block">{{instForm.errors._conn}}</span>
+        </div>
+        <div class="alert alert-info" ng:show="instForm.mode == 'create' && !instForm.conn" translate>Choose the proxy server first; its defaults (port, cache, log retention, clock skew) are then filled in.</div>
+        <fieldset ng:disabled="instForm.mode == 'create' && !instForm.conn">
+        <div class="row">
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.school}">
+                <label translate>School</label>
+                <p class="form-control-static" ng:show="instForm.mode == 'edit'"><strong>{{instForm.data.school}}</strong> <span class="text-muted" translate>(cannot be changed)</span></p>
+                <input class="form-control" ng:show="instForm.mode == 'create'" ng:model="instForm.data.school" placeholder="{{'e.g. default-school' | translate}}"/>
+                <span class="help-block">{{instForm.errors.school}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.role}">
+                <label translate>Role</label>
+                <p class="form-control-static" ng:show="instForm.mode == 'edit'"><strong>{{instForm.data.role}}</strong> <span class="text-muted" translate>(cannot be changed)</span></p>
+                <input class="form-control" ng:show="instForm.mode == 'create'" ng:model="instForm.data.role" placeholder="{{'e.g. teachers' | translate}}"/>
+                <span class="help-block">{{instForm.errors.role}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.ad_group}">
+                <label translate>AD group</label>
+                <input class="form-control" ng:model="instForm.data.ad_group" placeholder="{{'e.g. role-teacher' | translate}}"/>
+                <span class="help-block">{{instForm.errors.ad_group}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.internet_group}">
+                <label translate>Internet group(s), colon-separated (optional)</label>
+                <input class="form-control" ng:model="instForm.data.internet_group" placeholder="{{'e.g. internet:one-internet' | translate}}"/>
+                <span class="help-block">{{instForm.errors.internet_group}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.realm}">
+                <label translate>Kerberos realm</label>
+                <input class="form-control" ng:model="instForm.data.realm" placeholder="{{'e.g. SCHOOL.EXAMPLE' | translate}}"/>
+                <span class="help-block">{{instForm.errors.realm}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.visible_hostname}">
+                <label translate>Proxy host name (FQDN of the SPN)</label>
+                <input class="form-control" ng:model="instForm.data.visible_hostname" placeholder="{{'e.g. proxy.school.example' | translate}}"/>
+                <span class="help-block">{{instForm.errors.visible_hostname}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.keytab_secret}">
+                <label translate>Keytab file name</label>
+                <input class="form-control" ng:model="instForm.data.keytab_secret" placeholder="{{'e.g. proxy.keytab' | translate}}"/>
+                <span class="help-block">{{instForm.errors.keytab_secret}}</span>
+            </div>
+            <div class="col-md-6 form-group" ng:class="{'has-error': instForm.errors.http_port}">
+                <label translate>Proxy port</label>
+                <input class="form-control" type="number" ng:model="instForm.data.http_port"/>
+                <span class="help-block">{{instForm.errors.http_port}}</span>
+            </div>
+            <div class="col-md-12 form-group" ng:class="{'has-error': instForm.errors.school_subnets}">
+                <label translate>Client subnets (CIDR, space-separated)</label>
+                <input class="form-control" ng:model="instForm.data.school_subnets" placeholder="{{'e.g. 10.0.0.0/16 10.1.0.0/16' | translate}}"/>
+                <span class="help-block">{{instForm.errors.school_subnets || ('The networks of this school. Empty: every address that reaches the proxy port (0.0.0.0/0).' | translate)}}</span>
+            </div>
+            <div class="col-md-4 form-group" ng:class="{'has-error': instForm.errors.cache_size_mb}">
+                <label translate>Cache size (MB)</label>
+                <input class="form-control" type="number" ng:model="instForm.data.cache_size_mb"/>
+                <span class="help-block">{{instForm.errors.cache_size_mb}}</span>
+            </div>
+            <div class="col-md-4 form-group" ng:class="{'has-error': instForm.errors.log_retention_days}">
+                <label translate>Log retention (days)</label>
+                <input class="form-control" type="number" ng:model="instForm.data.log_retention_days"/>
+                <span class="help-block">{{instForm.errors.log_retention_days}}</span>
+            </div>
+            <div class="col-md-4 form-group" ng:class="{'has-error': instForm.errors.krb5_clockskew_seconds}">
+                <label translate>Kerberos clock skew (s)</label>
+                <input class="form-control" type="number" ng:model="instForm.data.krb5_clockskew_seconds"/>
+                <span class="help-block">{{instForm.errors.krb5_clockskew_seconds}}</span>
+            </div>
+            <div class="col-md-12 form-group" ng:class="{'has-error': instForm.errors.image}">
+                <label translate>Data-plane image (optional)</label>
+                <input class="form-control" ng:model="instForm.data.image"/>
+                <span class="help-block" ng:show="!instForm.errors.image"><span translate>Empty: the maintained image of this release:</span> <code style="word-break: break-all;">{{defaultImage()}}</code></span>
+                <span class="help-block">{{instForm.errors.image}}</span>
+            </div>
+            <div class="col-md-12">
+                <label><input type="checkbox" ng:model="instForm.data.access_log_enabled"/> <span translate>Access log (personal data, retention above)</span></label>
+            </div>
+        </div>
+        </fieldset>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="instForm.busy"></i>
+        <button type="button" class="btn btn-lmn" ng:show="instForm.mode == 'edit'" ng:disabled="instForm.busy" ng:click="saveInstance()" translate>Save</button>
+        <button type="button" class="btn btn-success" ng:show="instForm.mode == 'create'" ng:disabled="instForm.busy || !instForm.conn" ng:click="saveInstance()"><i class="fas fa-plus"></i> <span translate>Create instance</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeInstForm()" translate>Cancel</button>
+    </div>
+</dialog>
+
+<!-- delete confirmation with "keep logs" -->
+<dialog class="lmn-squid-dialog" ng:show="deleteDialog">
+    <div class="modal-header">
+        <h4><span translate>Delete instance</span> {{deleteDialog.inst.name}} ({{deleteDialog.conn.display_name}})</h4>
+    </div>
+    <div class="modal-body">
+        <p translate>Removes the container, its cache, its lists and its definition.</p>
+        <label><input type="checkbox" ng:model="deleteDialog.keep.logs"/> <span translate>Keep the access logs</span></label>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-danger" ng:click="confirmDelete()"><i class="fas fa-trash"></i> <span translate>Delete instance</span></button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDelete()" translate>Cancel</button>
+    </div>
+</dialog>
+
+<!-- details of one instance -->
+<dialog class="lmn-squid-dialog" ng:show="detail" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4>{{detail.conn.display_name}} / {{detail.inst.name}}</h4>
+        <ul class="nav nav-tabs">
+            <li ng:class="{active: detail.tab == 'status'}"><a ng:click="loadTab('status')" translate>Container state</a></li>
+            <li ng:class="{active: detail.tab == 'logs'}"><a ng:click="loadTab('logs')" translate>Container log</a></li>
+            <li ng:class="{active: detail.tab == 'access'}"><a ng:click="loadTab('access')" translate>Access log</a></li>
+            <li ng:class="{active: detail.tab == 'blocklist'}"><a ng:click="loadTab('blocklist')" translate>Blocklist</a></li>
+            <li ng:class="{active: detail.tab == 'noauth'}"><a ng:click="loadTab('noauth')" translate>Without proxy login</a></li>
+        </ul>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="detail.error">{{detail.error}}</div>
+        <progress-spinner ng:show="detail.loading"></progress-spinner>
+
+        <table class="table" ng:show="detail.tab == 'status' && detail.data">
+            <tr><th style="width: 30%;" translate>Container exists</th><td>{{yesNo(detail.data.exists)}}</td></tr>
+            <tr ng:show="detail.data.problem"><th translate>Problem</th><td><span class="text-danger">{{problemText(detail.data.problem)}}</span><br/><small class="text-muted">{{detail.data.problem_detail}}</small></td></tr>
+            <tr><th translate>Container running</th><td>{{yesNo(detail.data.running)}}</td></tr>
+            <tr><th translate>Health check</th><td><span class="label label-{{stateClass({state: detail.data})}}">{{detail.data.health || '–'}}</span></td></tr>
+            <tr><th translate>Running image</th><td><code style="word-break: break-all;">{{detail.data.image || '–'}}</code></td></tr>
+            <tr><th translate>Configured image</th><td><code style="word-break: break-all;">{{detail.inst.image || '–'}}</code></td></tr>
+        </table>
+
+        <div ng:show="detail.tab == 'logs' || detail.tab == 'access'">
+            <form ng:submit="loadTab(detail.tab)" style="margin-bottom: 10px;">
+                <div class="row">
+                    <div class="col-xs-4">
+                        <div class="input-group">
+                            <span class="input-group-addon" translate>Lines</span>
+                            <input class="form-control" type="number" min="1" max="10000" ng:model="detail.logQuery.tail"/>
+                        </div>
+                    </div>
+                    <div class="col-xs-8">
+                        <div class="input-group">
+                            <span class="input-group-addon" translate>Search text</span>
+                            <input class="form-control" ng:model="detail.logQuery.grep" placeholder="{{'e.g. teacher1' | translate}}"/>
+                            <span class="input-group-btn">
+                                <button type="submit" class="btn btn-lmn"><i class="fas fa-search"></i> <span translate>Show log</span></button>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </form>
+            <div class="alert alert-info" ng:show="detail.data && !detail.data.logs" translate>No entries.</div>
+            <pre ng:show="detail.data.logs" style="max-height: 450px; overflow: auto; white-space: pre; font-family: monospace; font-size: 12px;">{{detail.data.logs}}</pre>
+        </div>
+
+        <div ng:show="detail.tab == 'blocklist' || detail.tab == 'noauth'">
+            <div class="alert alert-warning" ng:show="detail.tab == 'noauth'">
+                <strong translate>Read before adding anything:</strong>
+                <ul>
+                    <li translate>Exam mode: exam accounts (and every other device in the school subnets) reach a listed domain without a ticket during an exam.</li>
+                    <li translate>Internetsperre does not apply to listed domains: a user removed from the internet group still reaches them.</li>
+                    <li translate>These requests appear without a user in the access log.</li>
+                    <li translate>Only from the instance's client subnets. With the default 0.0.0.0/0 that is everyone who reaches the proxy port: set the real client subnets first.</li>
+                </ul>
+            </div>
+            <p class="text-muted" ng:show="detail.tab == 'blocklist'" translate>A domain blocks itself and all subdomains. HTTPS shows a certificate warning, not a block page.</p>
+            <form ng:submit="addDomain()" style="margin-bottom: 10px;">
+                <div class="row">
+                    <div class="col-xs-7">
+                        <div class="input-group">
+                            <input class="form-control" ng:model="detail.newDomain" placeholder="{{'e.g. example.org' | translate}}"/>
+                            <span class="input-group-btn">
+                                <button type="submit" class="btn btn-default"><i class="fas fa-plus"></i> <span translate>Add domain</span></button>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-xs-5 text-right">
+                        <span class="label label-warning" ng:show="detail.dirty" translate>Changed: reload to apply</span>
+                        <button type="button" class="btn btn-lmn" ng:click="reloadList()"><i class="fas fa-sync"></i> <span translate>Reload list on the proxy</span></button>
+                    </div>
+                </div>
+            </form>
+            <div class="alert alert-info" ng:show="detail.data && !(detail.data.domains || []).length" translate>The list is empty.</div>
+            <table class="table table-condensed" ng:show="(detail.data.domains || []).length">
+                <tr ng:repeat="domain in detail.data.domains">
+                    <td>{{domain}}</td>
+                    <td class="text-right"><button type="button" class="btn btn-default btn-sm" title="{{'Remove domain' | translate}}" ng:click="removeDomain(domain)"><i class="fas fa-trash"></i></button></td>
+                </tr>
+            </table>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeDetail()" translate>Close</button>
+    </div>
+</dialog>
