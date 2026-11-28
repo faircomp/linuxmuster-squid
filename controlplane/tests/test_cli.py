@@ -191,3 +191,141 @@ def test_cli_edit_and_version(patch_client: None, instance_data: dict[str, Any])
 
     v = runner.invoke(cli.app, ["version"])
     assert v.exit_code == 0 and "version" in v.output
+
+
+def test_cli_filter_catalog_and_allowlist(
+    patch_client: None,
+    client: Any,
+    auth_headers: dict[str, str],
+    instance_data: dict[str, Any],
+    settings: Any,
+) -> None:
+    import json as _json
+    from pathlib import Path
+
+    client.post("/v1/instances", json=instance_data, headers=auth_headers)
+    name = "default-school-teachers"
+    r = runner.invoke(cli.app, ["filter", name, "profile", "students"])
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert "porn" in data["categories"] and data["safesearch"]["youtube"] == "strict"
+    r = runner.invoke(
+        cli.app,
+        ["filter", name, "set", "--add", "games", "--remove", "dating", "--youtube", "moderate"],
+    )
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert "games" in data["categories"] and "dating" not in data["categories"]
+    assert data["safesearch"]["youtube"] == "moderate" and data["safesearch"]["google"] is True
+    r = runner.invoke(
+        cli.app,
+        [
+            "filter",
+            name,
+            "schedule",
+            "games",
+            "--days",
+            "mo,tu",
+            "--from",
+            "08:00",
+            "--to",
+            "13:00",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert data["schedules"]["games"][0]["start"] == "08:00"
+    assert runner.invoke(cli.app, ["filter", name, "unschedule", "games"]).exit_code == 0
+    r = runner.invoke(cli.app, ["filter", name, "set", "--variant", "ads=pro", "--add", "ads"])
+    assert r.exit_code == 0, r.output
+    data = _json.loads((Path(settings.blocklists_dir) / name / "filter.json").read_text())
+    assert data["variants"] == {"ads": "pro"}
+    assert runner.invoke(cli.app, ["filter", name, "set", "--variant", "ads"]).exit_code == 2
+    # profile preview: what changes, nothing written
+    before = (Path(settings.blocklists_dir) / name / "filter.json").read_text()
+    r = runner.invoke(cli.app, ["filter", name, "profile", "teachers", "--dry-run"])
+    assert r.exit_code == 0, r.output
+    diff = _json.loads(r.output)
+    assert "porn" in diff["categories_off"] and "scam" not in diff["categories_off"]
+    assert diff["safesearch"]["youtube"] == ["moderate", "off"]
+    assert (Path(settings.blocklists_dir) / name / "filter.json").read_text() == before
+    # own categories and sources
+    own = ["catalog", "own"]
+    assert (
+        runner.invoke(cli.app, [*own, "add-category", "own_x", "--label", "Eigene"]).exit_code == 0
+    )
+    r = runner.invoke(
+        cli.app, [*own, "domains", "own_x", "--add", "a.example", "--add", "b.example"]
+    )
+    assert r.exit_code == 0 and "a.example" in r.output
+    r = runner.invoke(cli.app, [*own, "domains", "own_x", "--remove", "a.example"])
+    assert '"a.example"' not in r.output
+    r = runner.invoke(
+        cli.app,
+        [
+            *own,
+            "add-source",
+            "own-l",
+            "--url",
+            "https://l.example/x",
+            "--category",
+            "own_x",
+            "--license",
+            "CC0",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    assert "own-l" in runner.invoke(cli.app, [*own, "show"]).output
+    assert runner.invoke(cli.app, [*own, "remove-source", "own-l"]).exit_code == 0
+    assert runner.invoke(cli.app, [*own, "remove-category", "own_x"]).exit_code == 0
+    r = runner.invoke(cli.app, ["catalog", "categories"])
+    assert r.exit_code == 0 and "Werbung und Tracking" in r.output and "* light" in r.output
+    assert runner.invoke(cli.app, ["filter", name, "profile", "nope"]).exit_code == 1
+    assert runner.invoke(cli.app, ["filter", name, "set", "--add", "nope"]).exit_code == 1
+    assert runner.invoke(cli.app, ["filter", name, "set", "--none"]).exit_code == 0
+    r = runner.invoke(cli.app, ["filter", name, "lookup", "example.org"])
+    assert r.exit_code == 0 and '"rule": "none"' in r.output
+    assert runner.invoke(cli.app, ["filter", name, "show"]).exit_code == 0
+    assert runner.invoke(cli.app, ["filter", name, "stats"]).exit_code == 0
+    assert runner.invoke(cli.app, ["allowlist", name, "add", "wiki.example"]).exit_code == 0
+    assert ".wiki.example" in runner.invoke(cli.app, ["allowlist", name, "list"]).output
+    assert runner.invoke(cli.app, ["allowlist", name, "reload"]).exit_code == 0
+    assert runner.invoke(cli.app, ["allowlist", name, "remove", "wiki.example"]).exit_code == 0
+    r = runner.invoke(cli.app, ["catalog", "status"])
+    assert r.exit_code == 0 and '"available": false' in r.output
+    assert runner.invoke(cli.app, ["catalog", "lookup", "a.example"]).exit_code == 0
+
+
+def test_errors_are_readable_lines() -> None:
+    pydantic = (
+        '{"detail": [{"type": "value_error", "loc": ["body", "schedules", "social", 0], '
+        '"msg": "Value error, start must be before end", "input": {}}]}'
+    )
+    assert cli.error_lines(422, pydantic) == [
+        "error 422: schedules.social.0: start must be before end"
+    ]
+    assert cli.error_lines(422, '{"detail": "unknown categories: nope"}') == [
+        "error 422: unknown categories: nope"
+    ]
+    assert cli.error_lines(502, "Bad Gateway") == ["error 502: Bad Gateway"]
+
+
+def test_cli_shows_422_without_raw_json(
+    patch_client: None, client: Any, auth_headers: dict[str, str], instance_data: dict[str, Any]
+) -> None:
+    client.post("/v1/instances", json=instance_data, headers=auth_headers)
+    r = runner.invoke(cli.app, ["filter", "default-school-teachers", "set", "--add", "nope"])
+    assert r.exit_code == 1 and "error 422: unknown categories: nope" in r.output
+    assert '{"detail"' not in r.output
+
+
+def test_cli_prints_the_warnings(
+    patch_client: None, client: Any, auth_headers: dict[str, str], instance_data: dict[str, Any]
+) -> None:
+    client.post("/v1/instances", json=instance_data, headers=auth_headers)
+    r = runner.invoke(
+        cli.app,
+        ["filter", "default-school-teachers", "set", "--add", "ads", "--variant", "ads=pro"],
+    )
+    assert r.exit_code == 0, r.output
+    assert "warning: Werbung und Tracking (Pro):" in r.output

@@ -10,6 +10,7 @@ directories under ``/etc/linuxmuster/sophomorix``.
 from __future__ import annotations
 
 import configparser
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,3 +101,18 @@ def computer_account_roles(path: str = SOPHOMORIX_INI) -> dict[str, bool]:
             if key.upper() == "COMPUTER_ACCOUNT":
                 roles[section] = value.upper() == "TRUE"
     return roles
+
+
+def local_timezone() -> str:
+    """The zone of this server (the DC), e.g. ``Europe/Berlin``; '' when unknown."""
+    try:
+        name = open("/etc/timezone", encoding="utf-8").read().strip()
+        if name:
+            return name
+    except OSError:
+        pass
+    try:
+        target = os.readlink("/etc/localtime")
+    except OSError:
+        return ""
+    return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else ""

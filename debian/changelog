@@ -96,6 +96,68 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     taken) no longer stops the service; the loopback API keeps running and
     "lmnsquid health" shows "tls": "failed: <reason>". PUT /v1/secrets
     enforces its 64 KiB limit while reading the body.
+  * Category filter per instance (ADR-022, docs/operations.md): 48
+    categories in groups (youth protection, security and scam, bypass,
+    ads, telemetry per vendor, distraction, downloads/AI/cheating, expert
+    categories, own categories), each with a description, examples and a
+    choice of lists and strictness where several exist (e.g. ads: HaGeZi
+    Light (recommended), Normal, Pro, Pro++), the recommended one marked
+    and strict ones with a warning. Lists from UT1 (CC BY-SA 4.0), HaGeZi
+    (GPL-3.0), ShadowWhisperer (Unlicense), StevenBlack extensions,
+    Sinfonietta, durablenapkin, NoCoin (MIT), dibdot (GPL-3.0) and
+    PeterDaveHello (CC BY-SA 4.0), downloaded by the proxy host into one
+    catalog: the recommended lists always, others once an instance uses
+    them (5.6 to 7.8 million domains, 240 to 330 MB, built in 1.5 to 2.5
+    minutes with under 120 MB of memory; nightly timer
+    linuxmuster-squid-catalog.timer, only while an instance uses
+    categories; "lmnsquid catalog update"). squid no longer parses large
+    lists: a helper looks names up, lists and categories change without a
+    restart. Templates (students, primary school, teachers, staff, guest
+    WLAN) with a preview of the changes, schedules per category, a
+    protected list (Windows Update, Microsoft 365, Google Workspace, ...
+    never blocked by a category), exceptions ("lmnsquid allowlist"),
+    "why is X blocked?" and anonymous statistics (day and category only,
+    filter.log). Youth protection fails closed: without a usable catalog
+    such instances refuse requests; build the catalog first. HTTP gets a
+    German block page naming the reason; HTTPS still shows a certificate
+    warning. Nothing changes for an instance until you set its filter
+    ("lmnsquid filter <name> ...", API /v1/instances/<name>/filter).
+  * A list that cannot be downloaded or fails its checks (too few entries,
+    shrinking by half) no longer stops the catalog update: it keeps its
+    last good version (or stays out) and is listed with the reason in
+    "lmnsquid catalog status" and the WebUI; after 7 days it is a warning.
+    Lists no instance uses any more leave the catalog and the download
+    cache.
+  * Own lists: own sources (https URL, checked like the packaged ones) and
+    own categories with a hand-entered domain list that applies after up
+    to about a minute ("lmnsquid catalog own ...", API /v1/catalog/custom).
+  * SafeSearch per instance without decrypting: Google search (all country
+    domains), YouTube restricted mode (strict/moderate), Bing, DuckDuckGo,
+    Ecosia, Brave Search. An engine switched on whose SafeSearch address
+    cannot be resolved (and was never resolved before) is blocked and
+    reported, not left unfiltered. "Search engines without SafeSearch"
+    also blocks Startpage, Qwant, Mojeek, MetaGer, Yahoo/AOL search, Ask,
+    Dogpile, Yandex and Kagi (packaged supplement list).
+  * Containers get the catalog directory as a read-only mount: the
+    update-all of the package upgrade that brings the data-plane image with
+    the filter replaces every container once (health-gated, as always).
+    Until that image is pinned, filter settings are stored without effect,
+    and status, API and WebUI say so (image_without_filter).
+  * A package upgrade starts one catalog update in the background (where
+    the filter is in use and the nightly timer is enabled), so lists the
+    new package brings apply at once.
+  * WebUI plugin: tab "Filter" per instance (groups to fold with "all
+    on/off" and counters, search, state on/off/time-controlled, lists per
+    category with licence, entries and date, templates with preview,
+    schedules, SafeSearch, catalog state with "update now", "why is X
+    blocked?", statistics), tab "Exceptions", "Own lists" per proxy
+    server, "apply to other instances" across proxy servers with the
+    changes per instance, and an overview "Filter per school" showing the
+    active categories of every instance. Its dialogs scroll inside the
+    window like the others; the category list, the instance list of
+    "apply to other instances" and the container log scroll on their own,
+    sized to the window so they fit into the dialog (no scroll area inside
+    a scrolling one at 125 % zoom).
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

@@ -195,6 +195,47 @@ acceptance list in `deployment-gpo.md`.
   `image/lists-sync.sh` itself (sh + awk) and `normalize_noauth_domain` on the same cases (every
   IPv4 notation, IPv6, single labels, valid names with numeric or hex-looking labels) and
   requires the same verdict; the covered-entry rule likewise against `uncovered()`.
+- **Category filter (ADR-022):** `test_catalog.py` (every list format and the normalisation incl.
+  TLD lists, UT1 archive mapping, the packaged configuration: categories, variants with one
+  default, warnings on strict levels, excluded UT1 categories, profiles, licences; only needed
+  sources downloaded; streaming build under a memory bound via tracemalloc, `min_entries`, shrink
+  per source with fallback to the last good download (the rest is built; problems with "since";
+  a source that never had data is left out and its youth category fails closed; unused sources
+  leave catalog and cache), atomic publish keeping one previous, the update run with its fallbacks, lock,
+  status with variants/sources/counts, conditional GET / 304 / cached download, http redirect
+  refused), `test_filterdecision.py` (rule order, variants choose the sources, own categories,
+  schedules in local time, fail-closed, broken `filter.json`, ignored `exam` keys of an older
+  build, image copy identical), `test_filter_helper.py` (the image's helper as squid runs it:
+  channel ids, files changing underneath incl. own lists, catalog swap, fail-closed, Latin-1
+  message, rate), `test_filter_api.py` and `test_cli.py` (settings, variants, missing sources start
+  an update, own categories and sources with validation, apply/old image/stopped, exceptions,
+  lookup, stats, catalog endpoints, profile preview, SafeSearch hosts with fallback),
+  `test_lists_sync.py` (exceptions list, hosts file), webui (`test_control_plane.py`, bulk,
+  permissions/CSRF lists incl. the own-list endpoints, node checks of groups, search, variants,
+  profile preview, bulk diff, overview, own lists). Measured in the real image with squid 6.14
+  (local Docker): block page with reason, notes in `filter.log` also for cached answers,
+  reconfigure empties the helper cache, SafeSearch CONNECT to the VIP with a valid certificate,
+  SNI terminate, fail-closed and catalog swap without reconfigure. **E2E** (`squid-filter`,
+  squid7, a small real catalog made by `scripts/tests/make_test_catalog.py` with the production
+  builder): category → 403 with the German block page and its reason, subdomain and second
+  category, not listed → 200, exception beats the category, no ticket → 407, student → 403, a
+  noauth domain in a category → 403 without ticket, HTTPS CONNECT to a category name → squid's 403
+  inside TLS, SNI in a category behind an allowed CONNECT → cut (counter-check: SNI not listed →
+  handshake); the variant of `ads` switched from light to pro (the other list's name blocked, the
+  first one free again); an own category's list changed without reconfigure; fail-closed while
+  the catalog is missing (exception still 200), back after it returns; `filter.log` holds day and
+  category only; a search engine in `safesearch_block` refused with the SafeSearch text.
+  Cold check 2026-11-24 adds: SafeSearch without an address blocks the engine and is reported,
+  last addresses kept host-wide (`test_filter_api.py`); a source refused again with the same
+  bytes builds nothing, the supplement of `nosafesearch` (`test_catalog.py`); a no-op
+  `PUT …/filter` reloads and starts nothing, a refused source is not "missing", a removed own
+  source leaves the problems at once, an image without the filter label is reported
+  (`test_filter_api.py`, `test_docker_integration.py`); templates repeat only over stable
+  collections and keep lines under lintian's 512 characters (`webui/tests/test_build.py`).
+  `scripts/tests/postinst_catalog_smoke.sh` (in a throw-away ubuntu:24.04 container, recording
+  systemctl): an upgrade starts the catalog unit without blocking, not with the timer disabled,
+  not on a new installation, and a failed start does not fail the configure.
+  Lab plan: `work/tasks/squid-filterkategorien.md`.
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke

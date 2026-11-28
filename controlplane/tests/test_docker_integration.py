@@ -41,7 +41,9 @@ def test_real_container_lifecycle(tmp_path: Path) -> None:
     (secrets / "it.keytab").write_bytes(b"dummy-keytab-not-valid")
 
     lists = tmp_path / "lists"
-    svc = DockerService(secrets_dir=str(secrets), blocklists_dir=str(lists))
+    svc = DockerService(
+        secrets_dir=str(secrets), blocklists_dir=str(lists), catalog_dir=str(tmp_path / "catalog")
+    )
     inst = Instance(
         school="it",
         role="teachers",
@@ -104,6 +106,75 @@ def test_real_container_lifecycle(tmp_path: Path) -> None:
     assert svc.status(inst.name)["exists"] is False
 
 
+def test_real_filter_mount_reload_and_stats(tmp_path: Path) -> None:
+    """ADR-022 with the real DockerService and the image under test: the catalog directory is
+    mounted, the filter is recognised, applied by reload, and the statistics read by exec."""
+    from conftest import make_catalog
+
+    from lmnsquid.docker_service import DockerService
+    from lmnsquid.filters import FilterSettings, SafeSearch
+    from lmnsquid.models import Instance
+
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "it.keytab").write_bytes(b"dummy-keytab-not-valid")
+    lists, catalog = tmp_path / "lists", tmp_path / "catalog"
+    make_catalog(catalog, {"porn": ["adult.example"]}, work=tmp_path / "work")
+    for directory in (catalog, tmp_path):
+        directory.chmod(0o755)  # squid's helper reads them as user proxy
+    svc = DockerService(
+        secrets_dir=str(secrets), blocklists_dir=str(lists), catalog_dir=str(catalog)
+    )
+    svc.filters.resolver = lambda _name: "216.239.38.120"
+    inst = Instance(
+        school="itf",
+        role="students",
+        ad_group="students",
+        realm="EXAMPLE.INTERNAL",
+        visible_hostname="squid-itf.example.internal",
+        http_port=3195,
+        keytab_secret="it.keytab",
+        cache_size_mb=100,
+        image=IMAGE,
+    )
+    svc.remove(inst.name)
+    try:
+        svc.ensure_running(inst)
+        container = svc.client.containers.get(inst.container_name)
+        mounts = {m["Destination"]: m for m in container.attrs["Mounts"]}
+        assert mounts["/etc/squid/catalog"]["RW"] is False
+        assert svc.filter_active(inst.name) is True
+        # the status tells a filtering image from an older one (cold check 2026-11-24)
+        assert svc.status(inst.name)["filter_capable"] is True
+        svc.filters.write(
+            inst.name,
+            FilterSettings(categories=["porn"], safesearch=SafeSearch(google=True)),
+            {"porn"},
+        )
+        assert svc.reload(inst.name)["reloaded"] is True
+        code, out = container.exec_run(
+            ["grep", "-c", "216.239.38.120 www.google.de", "/run/lmnsquid/hosts"]
+        )
+        assert code == 0 and out.strip() == b"1"
+        # the helper as squid runs it, inside the container, against the mounted files
+        code, out = container.exec_run(
+            [
+                "sh",
+                "-c",
+                "printf '0 www.adult.example\\n1 example.org\\n' | /usr/local/bin/lmn-filter-acl"
+                " 2>/dev/null",
+            ],
+            user="proxy",
+        )
+        assert out.decode().splitlines()[:2] == [
+            '0 OK tag=lmnfilter category=porn message="Pornografie"',
+            "1 ERR",
+        ], out
+        assert svc.filter_stats(inst.name) == ""
+    finally:
+        svc.remove(inst.name)
+
+
 def test_real_update_auto_rollback(tmp_path: Path) -> None:
     """Updating to a broken image (which crashes) must auto-roll-back to the good one."""
     from lmnsquid.docker_service import DockerService
@@ -118,7 +189,11 @@ def test_real_update_auto_rollback(tmp_path: Path) -> None:
     (secrets / "it.keytab").write_bytes(b"dummy-keytab-not-valid")
 
     store = Store(str(tmp_path / "instances"))
-    docker = DockerService(secrets_dir=str(secrets), blocklists_dir=str(tmp_path / "lists"))
+    docker = DockerService(
+        secrets_dir=str(secrets),
+        blocklists_dir=str(tmp_path / "lists"),
+        catalog_dir=str(tmp_path / "catalog"),
+    )
     reconciler = Reconciler(store, docker)
     updater = Updater(store, docker, reconciler, health_timeout=45.0, poll_interval=2.0)
 
@@ -160,7 +235,9 @@ def test_real_old_image_ignores_the_noauth_list(tmp_path: Path) -> None:
     secrets.mkdir()
     (secrets / "it.keytab").write_bytes(b"dummy-keytab-not-valid")
     lists = tmp_path / "lists"
-    svc = DockerService(secrets_dir=str(secrets), blocklists_dir=str(lists))
+    svc = DockerService(
+        secrets_dir=str(secrets), blocklists_dir=str(lists), catalog_dir=str(tmp_path / "catalog")
+    )
     inst = Instance(
         school="ito",
         role="teachers",
@@ -177,6 +254,7 @@ def test_real_old_image_ignores_the_noauth_list(tmp_path: Path) -> None:
     svc.noauth.add(inst.name, "office.com")  # a list that is there before the container
     try:
         status = svc.ensure_running(inst)  # health-gated: raises if it does not come up
+        assert svc.status(inst.name)["filter_capable"] is False
         assert status["running"] is True and status["health"] == "healthy"
         assert svc.noauth_active(inst.name) is False
         assert svc.reload(inst.name)["reloaded"] is True  # the blocklist reload still works
@@ -199,7 +277,11 @@ def _hardened(tmp_path: Path, school: str, port: int, retention: int = 2) -> tup
     secrets = tmp_path / "secrets"
     secrets.mkdir()
     (secrets / "it.keytab").write_bytes(b"dummy-keytab-not-valid")
-    svc = DockerService(secrets_dir=str(secrets), blocklists_dir=str(tmp_path / "lists"))
+    svc = DockerService(
+        secrets_dir=str(secrets),
+        blocklists_dir=str(tmp_path / "lists"),
+        catalog_dir=str(tmp_path / "catalog"),
+    )
     inst = Instance(
         school=school,
         role="teachers",
@@ -334,6 +416,8 @@ def test_log_rotation_hardened(tmp_path: Path) -> None:
             "cache.log.2.gz",
             "cache.log.3.gz",
             "cache.log.4.gz",
+            # the anonymous filter statistics (ADR-022): empty, so notifempty leaves it alone
+            "filter.log",
         ], files
         for name, stat in files.items():
             if name != ".logrotate.state":

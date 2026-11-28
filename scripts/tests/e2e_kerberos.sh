@@ -20,8 +20,27 @@ ORIGIN_IP="10.228.0.20"
 log(){ printf '\n== %s ==\n' "$1"; }
 dcx(){ $DC exec -T samba-dc "$@"; }        # exec in the DC, no TTY
 
-cleanup(){ $DC down -v --remove-orphans >/dev/null 2>&1 || true; }
+# Category filter (ADR-022): squid-filter's list directory and a small real catalog, made with the
+# production builder (needs the project venv, as the cp-docker-it does).
+FILTER_DIR="$(mktemp -d)"
+export LMNSQUID_E2E_FILTER_DIR="$FILTER_DIR"
+cleanup(){ $DC down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$FILTER_DIR"; }
 trap cleanup EXIT
+filter_json(){  # <json body of filter.json without the format key>: atomic like the control plane
+  printf '{"format": 1, "timezone": "Europe/Berlin", %s}\n' "$1" > "$FILTER_DIR/lists/.f.tmp"
+  chmod 644 "$FILTER_DIR/lists/.f.tmp"
+  mv -f "$FILTER_DIR/lists/.f.tmp" "$FILTER_DIR/lists/filter.json"
+}
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "the filter E2E needs $PY (scripts/tests/crabbox_bootstrap.sh)"; exit 1; }
+mkdir -p "$FILTER_DIR/lists"
+chmod 755 "$FILTER_DIR/lists"
+"$PY" -I "$ROOT/scripts/tests/make_test_catalog.py" "$FILTER_DIR/catalog" || exit 1
+printf '.www.secure.example.internal\n' > "$FILTER_DIR/lists/allowed.domains"
+printf '.secure2.example.internal\n.a.secure.example.internal\n' > "$FILTER_DIR/lists/noauth.domains"
+: > "$FILTER_DIR/lists/blocked.domains"
+chmod 644 "$FILTER_DIR/lists/"*.domains
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "fail_closed": ["porn"]'
 
 # squid-old: the data-plane image 7.3.7 pins, the last one without ADR-016 (lists-sync.sh,
 # noauth). A constant on purpose, not DEFAULT_IMAGE: it stands for what installed instances run
@@ -90,12 +109,20 @@ dcx samba-tool dns add 127.0.0.1 "$DLC" squid5 A 10.228.0.14    -U "Administrato
 dcx samba-tool dns add 127.0.0.1 "$DLC" www.secure A 10.228.0.21 -U "Administrator%$PW" >/dev/null 2>&1 || true
 dcx samba-tool dns add 127.0.0.1 "$DLC" secure2 A 10.228.0.21   -U "Administrator%$PW" >/dev/null 2>&1 || true
 
+# Category filter (ADR-022): squid7 = squid-filter; a name only in the catalog (chat).
+dcx samba-tool spn   add "HTTP/squid7.$DLC" squidsvc             >/dev/null 2>&1 || true
+dcx samba-tool dns add 127.0.0.1 "$DLC" squid7 A 10.228.0.16    -U "Administrator%$PW" >/dev/null 2>&1 || true
+dcx samba-tool dns add 127.0.0.1 "$DLC" chat A 10.228.0.20      -U "Administrator%$PW" >/dev/null 2>&1 || true
+for n in light pro fresh; do
+  dcx samba-tool dns add 127.0.0.1 "$DLC" "$n" A 10.228.0.20    -U "Administrator%$PW" >/dev/null 2>&1 || true
+done
+
 # Kerberos clock skew (ADR-017): squid6 = squid-skew (KRB5_CLOCKSKEW_SECONDS=5400).
 dcx samba-tool spn   add "HTTP/squid6.$DLC" squidsvc             >/dev/null 2>&1 || true
 dcx samba-tool dns add 127.0.0.1 "$DLC" squid6 A 10.228.0.15    -U "Administrator%$PW" >/dev/null 2>&1 || true
 
-log "start origin + origin-https + squid + squid2 + squid-inet + squid-noauth + squid-old + squid-skew"
-$DC up -d origin origin-https squid squid2 squid-inet squid-noauth squid-old squid-skew || exit 1
+log "start origin + origin-https + squid + squid2 + squid-inet + squid-noauth + squid-old + squid-skew + squid-filter"
+$DC up -d origin origin-https squid squid2 squid-inet squid-noauth squid-old squid-skew squid-filter || exit 1
 
 wait_healthy() {
   local svc="$1" ready=0 st=none cid
@@ -114,6 +141,7 @@ wait_healthy squid-inet || exit 1
 wait_healthy squid-noauth || exit 1
 wait_healthy squid-old || exit 1
 wait_healthy squid-skew || exit 1
+wait_healthy squid-filter || exit 1
 
 log "run assertions (test-client)"
 $DC run --rm test-client
@@ -208,6 +236,83 @@ for bad in 299 7201 abc; do
     rc=$((rc + 1))
   fi
 done
+
+# Category filter (ADR-022), the parts the test client cannot do: switching the variant, a change
+# of an own category's list without a reconfigure, the
+# block page text, fail-closed without catalog, the anonymous statistics.
+fcode(){  # <user|""> <url> [curl options...]: status code through squid-filter
+  local user="$1" url="$2"; shift 2
+  $DC run --rm --entrypoint sh test-client -c "
+    export KRB5CCNAME=FILE:/tmp/cc
+    if [ -n '$user' ]; then printf %s 'Passw0rd!' | kinit '$user@EXAMPLE.INTERNAL' >/dev/null 2>&1; fi
+    curl -sk -o /dev/null -w '%{http_code}' --proxy http://squid7.example.internal:3128 --proxy-negotiate -U : $* '$url'" \
+    2>/dev/null | tr -cd '0-9'
+}
+expect(){  # <description> <expected> <got>
+  if [ "$3" = "$2" ]; then echo "  [PASS] $1 ($3)"; else echo "  [FAIL] $1: expected $2, got '$3'"; rc=$((rc + 1)); fi
+}
+fsquid(){ $DC exec -T squid-filter "$@"; }
+log "filter: block page names the category"
+page=$($DC run --rm --entrypoint sh test-client -c '
+  export KRB5CCNAME=FILE:/tmp/cc; printf %s "Passw0rd!" | kinit teacher1@EXAMPLE.INTERNAL >/dev/null 2>&1
+  curl -s --proxy http://squid7.example.internal:3128 --proxy-negotiate -U : http://origin.example.internal/' 2>/dev/null)
+if printf '%s' "$page" | grep -q 'Grund:</b> Pornografie'; then
+  echo "  [PASS] block page: German, reason 'Pornografie'"
+else
+  echo "  [FAIL] block page without the reason: $(printf '%s' "$page" | head -c 300)"; rc=$((rc + 1))
+fi
+log "filter: variant of a category (ads light -> pro), applied by reconfigure"
+expect "ads light (default variant): light -> 403" 403 "$(fcode teacher1 http://light.example.internal/)"
+expect "ads light (default variant): pro -> 200" 200 "$(fcode teacher1 http://pro.example.internal/)"
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "variants": {"ads": "pro"}, "fail_closed": ["porn"]'
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+expect "ads pro: pro -> 403" 403 "$(fcode teacher1 http://pro.example.internal/)"
+expect "ads pro: light -> 200" 200 "$(fcode teacher1 http://light.example.internal/)"
+log "filter: SafeSearch on without an address blocks that engine (fail closed)"
+expect "bing without safesearch_block -> not refused by the filter" 1 \
+  "$(code=$(fcode teacher1 http://www.bing.com/); [ "$code" != 403 ] && echo 1 || echo "$code")"
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "variants": {"ads": "pro"}, "fail_closed": ["porn"], "safesearch_block": ["www.bing.com", "bing.com"]'
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+page=$($DC run --rm --entrypoint sh test-client -c '
+  export KRB5CCNAME=FILE:/tmp/cc; printf %s "Passw0rd!" | kinit teacher1@EXAMPLE.INTERNAL >/dev/null 2>&1
+  curl -s --proxy http://squid7.example.internal:3128 --proxy-negotiate -U : http://www.bing.com/' 2>/dev/null)
+if printf '%s' "$page" | grep -q 'SafeSearch dieser Suchmaschine'; then
+  echo "  [PASS] www.bing.com refused: SafeSearch not enforceable"
+else
+  echo "  [FAIL] www.bing.com not refused for SafeSearch: $(printf '%s' "$page" | head -c 300)"; rc=$((rc + 1))
+fi
+filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "variants": {"ads": "pro"}, "fail_closed": ["porn"]'
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+log "filter: own category list changed without reconfigure"
+expect "own category: own -> 403" 403 "$(fcode teacher1 http://own.example.internal/)"
+printf 'own.example.internal\nfresh.example.internal\n' > "$FILTER_DIR/catalog/custom/.n.tmp"
+chmod 644 "$FILTER_DIR/catalog/custom/.n.tmp"
+mv -f "$FILTER_DIR/catalog/custom/.n.tmp" "$FILTER_DIR/catalog/custom/own_e2e.domains"
+sleep 7
+expect "own category, new entry, no reconfigure: fresh -> 403" 403 "$(fcode teacher1 http://fresh.example.internal/)"
+log "filter: fail-closed while the catalog is missing"
+mv "$FILTER_DIR/catalog/current.sqlite" "$FILTER_DIR/catalog/current.off"
+sleep 7
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+expect "no catalog, porn active: secure2 (teacher) -> 403" 403 "$(fcode teacher1 http://secure2.example.internal/)"
+expect "no catalog: exception www.secure (teacher) -> 200" 200 "$(fcode teacher1 http://www.secure.example.internal/)"
+mv "$FILTER_DIR/catalog/current.off" "$FILTER_DIR/catalog/current.sqlite"
+sleep 7
+fsquid squid -k reconfigure -f /run/lmnsquid/squid.conf >/dev/null 2>&1
+sleep 3
+expect "catalog back: secure2 (teacher) -> 200" 200 "$(fcode teacher1 http://secure2.example.internal/)"
+log "filter: statistics hold day and category only"
+stats=$(fsquid sh -c 'cat /var/log/squid/filter.log' 2>/dev/null)
+if printf '%s\n' "$stats" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} (porn|ai|ads|own_e2e|catalog_unavailable|safesearch)$' \
+   && ! printf '%s' "$stats" | grep -Eq 'teacher1|10\.228\.'; then
+  echo "  [PASS] filter.log: $(printf '%s\n' "$stats" | awk '{print $2}' | sort | uniq -c | tr -s ' \n' ' ')"
+else
+  echo "  [FAIL] filter.log: $(printf '%s' "$stats" | head -5)"; rc=$((rc + 1))
+fi
 
 log "squid-noauth access.log (excerpt)"
 $DC exec -T squid-noauth sh -c 'tail -25 /var/log/squid/access.log' 2>/dev/null || true

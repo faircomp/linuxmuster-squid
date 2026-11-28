@@ -35,6 +35,7 @@ German ("Bundesland").
         </div>
         <div class="pull-right">
             <button type="button" class="btn btn-default" title="{{'Reload page data' | translate}}" ng:click="load()"><i class="fas fa-sync"></i></button>
+            <button type="button" class="btn btn-default" ng:show="connections.length" ng:click="openFilterOverview()"><i class="fas fa-filter"></i> <span translate>Filter per school</span></button>
             <div uib-dropdown class="btn-group">
                 <button uib-dropdown-toggle type="button" class="btn btn-lmn"><i class="fas fa-plus"></i> <span translate>Add proxy server</span> <span class="caret"></span></button>
                 <ul uib-dropdown-menu class="dropdown-menu-right">
@@ -99,7 +100,8 @@ German ("Bundesland").
                         <td>{{inst.school}}</td>
                         <td>{{inst.role}}</td>
                         <td>{{inst.http_port}}</td>
-                        <td><span class="label label-{{stateClass(inst)}}">{{stateText(inst)}}</span></td>
+                        <td><span class="label label-{{stateClass(inst)}}">{{stateText(inst)}}</span>
+                            <span class="label label-warning" ng:show="inst.state.filter.problem" title="{{filterProblemText(inst.state.filter.problem)}}"><i class="fas fa-filter"></i> <span translate>filter problem</span></span></td>
                         <td class="text-right" style="white-space: nowrap;">
                             <i class="fas fa-spinner fa-spin" ng:show="inst.busy"></i>
                             <div uib-dropdown class="btn-group">
@@ -117,6 +119,7 @@ German ("Bundesland").
                             </div>
                             <div class="btn-group">
                                 <button type="button" class="btn btn-default btn-sm" title="{{'Logs' | translate}}" ng:click="openDetail(conn, inst, 'logs')"><i class="fas fa-file-alt"></i></button>
+                                <button type="button" class="btn btn-default btn-sm" title="{{'Filter categories and SafeSearch' | translate}}" ng:click="openDetail(conn, inst, 'filter')"><i class="fas fa-filter"></i></button>
                                 <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(conn, inst, 'blocklist')"><i class="fas fa-ban"></i> <span translate>Blocklist</span></button>
                                 <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(conn, inst, 'noauth')"><i class="fas fa-lock-open"></i> <span translate>Without proxy login</span></button>
                                 <button type="button" class="btn btn-default btn-sm" title="{{'Edit instance' | translate}}" ng:click="editInstance(conn, inst)"><i class="fas fa-pen"></i></button>
@@ -190,7 +193,8 @@ German ("Bundesland").
                     <td>{{row.conn.display_name}}</td>
                     <td>{{row.inst.role}}</td>
                     <td>{{row.inst.http_port}}</td>
-                    <td><span class="label label-{{stateClass(row.inst)}}">{{stateText(row.inst)}}</span></td>
+                    <td><span class="label label-{{stateClass(row.inst)}}">{{stateText(row.inst)}}</span>
+                        <span class="label label-warning" ng:show="row.inst.state.filter.problem" title="{{filterProblemText(row.inst.state.filter.problem)}}"><i class="fas fa-filter"></i> <span translate>filter problem</span></span></td>
                     <td class="text-right" style="white-space: nowrap;">
                         <i class="fas fa-spinner fa-spin" ng:show="row.inst.busy"></i>
                         <div uib-dropdown class="btn-group">
@@ -208,6 +212,7 @@ German ("Bundesland").
                         </div>
                         <div class="btn-group">
                             <button type="button" class="btn btn-default btn-sm" title="{{'Logs' | translate}}" ng:click="openDetail(row.conn, row.inst, 'logs')"><i class="fas fa-file-alt"></i></button>
+                            <button type="button" class="btn btn-default btn-sm" title="{{'Filter categories and SafeSearch' | translate}}" ng:click="openDetail(row.conn, row.inst, 'filter')"><i class="fas fa-filter"></i></button>
                             <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'blocklist')"><i class="fas fa-ban"></i> <span translate>Blocklist</span></button>
                             <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'noauth')"><i class="fas fa-lock-open"></i> <span translate>Without proxy login</span></button>
                             <button type="button" class="btn btn-default btn-sm" title="{{'Edit instance' | translate}}" ng:click="editInstance(row.conn, row.inst)"><i class="fas fa-pen"></i></button>
@@ -569,6 +574,8 @@ German ("Bundesland").
             <li ng:class="{active: detail.tab == 'access'}"><a ng:click="loadTab('access')" translate>Access log</a></li>
             <li ng:class="{active: detail.tab == 'blocklist'}"><a ng:click="loadTab('blocklist')" translate>Blocklist</a></li>
             <li ng:class="{active: detail.tab == 'noauth'}"><a ng:click="loadTab('noauth')" translate>Without proxy login</a></li>
+            <li ng:class="{active: detail.tab == 'filter'}"><a ng:click="loadTab('filter')" translate>Filter</a></li>
+            <li ng:class="{active: detail.tab == 'allowlist'}"><a ng:click="loadTab('allowlist')" translate>Exceptions</a></li>
         </ul>
     </div>
     <div class="modal-body">
@@ -605,10 +612,173 @@ German ("Bundesland").
                 </div>
             </form>
             <div class="alert alert-info" ng:show="detail.data && !detail.data.logs" translate>No entries.</div>
-            <pre ng:show="detail.data.logs" style="max-height: 450px; overflow: auto; white-space: pre; font-family: monospace; font-size: 12px;">{{detail.data.logs}}</pre>
+            <pre ng:show="detail.data.logs" class="lmn-squid-scroll-log" style="white-space: pre; font-family: monospace; font-size: 12px;">{{detail.data.logs}}</pre>
         </div>
 
-        <div ng:show="detail.tab == 'blocklist' || detail.tab == 'noauth'">
+
+        <!-- category filter (ADR-022) -->
+        <div ng:show="detail.tab == 'filter' && detail.filter">
+            <div class="alert alert-info" ng:show="!detail.filter.view.configured">
+                <strong translate>Filter not set up yet.</strong> <span translate>This instance blocks only its own blocklist. Apply a profile, check it and save.</span>
+            </div>
+            <div class="alert alert-danger" ng:show="detail.filter.view.summary.problem">{{filterProblemText(detail.filter.view.summary.problem)}} <small ng:show="detail.filter.view.summary.problem_detail">({{detail.filter.view.summary.problem_detail}})</small></div>
+
+            <!-- catalog of this proxy server -->
+            <p>
+                <span class="label label-{{detail.filter.catalog.available ? (detail.filter.catalog.old ? 'warning' : 'success') : 'danger'}}">
+                    <span translate>Catalog</span>:
+                    <span ng:show="detail.filter.catalog.available">{{timeText(detail.filter.catalog.checked || detail.filter.catalog.built, detail.filter.catalog.timezone)}}, {{detail.filter.catalog.domains | number}} <span translate>domains</span></span>
+                    <span ng:show="!detail.filter.catalog.available"><span translate>not available</span><span ng:show="detail.filter.catalog.error">: {{detail.filter.catalog.error}}</span></span>
+                </span>
+                <span class="label label-info" ng:show="detail.filter.catalog.building" translate>update running</span>
+                <span class="text-danger" ng:show="detail.filter.catalog.last_run.state == 'failed'"><span translate>Last update failed:</span> {{detail.filter.catalog.last_run.error}}</span>
+                <span class="pull-right">
+                    <button type="button" class="btn btn-default btn-sm" ng:click="refreshCatalog()"><i class="fas fa-sync"></i> <span translate>Reload catalog state</span></button>
+                    <button type="button" class="btn btn-default btn-sm" ng:disabled="detail.filter.catalog.building" ng:click="catalogUpdate(detail.conn.name)"><i class="fas fa-download"></i> <span translate>Update catalog now</span></button>
+                    <button type="button" class="btn btn-default btn-sm" ng:click="openOwn(detail.conn)"><i class="fas fa-list"></i> <span translate>Own lists</span></button>
+                </span>
+            </p>
+
+            <!-- lists of this server whose current download was refused -->
+            <div class="small" ng:show="(detail.filter.catalog.problems || []).length" style="margin-bottom: 6px;">
+                <div ng:repeat="p in detail.filter.catalog.problems" ng:class="p.old ? 'text-danger' : 'text-warning'">
+                    <i class="fas fa-exclamation-triangle"></i> {{p.name}}:
+                    <span ng:show="p.state == 'stale'" translate>last good list in use</span><span ng:show="p.state != 'stale'" translate>not in the catalog</span>
+                    (<span translate>since</span> {{timeText(p.since, detail.filter.catalog.timezone)}}) – {{p.error}}
+                </div>
+            </div>
+            <div class="panel panel-info" ng:show="detail.filter.preview">
+                <div class="panel-heading"><strong><span translate>Preview of the template</span> „{{detail.filter.preview.profile.label}}“</strong> – {{detail.filter.preview.profile.description}}</div>
+                <div class="panel-body">
+                    <p ng:show="detail.filter.preview.diff.on.length"><span class="label label-success" translate>switched on</span> {{detail.filter.preview.diff.on.join(', ')}}</p>
+                    <p ng:show="detail.filter.preview.diff.off.length"><span class="label label-default" translate>switched off</span> {{detail.filter.preview.diff.off.join(', ')}}</p>
+                    <p ng:show="detail.filter.preview.diff.variants.length"><span class="label label-warning" translate>back to the recommended lists</span> {{detail.filter.preview.diff.variants.join(', ')}}</p>
+                    <p ng:show="detail.filter.preview.diff.schedules.length"><span class="label label-warning" translate>time windows removed</span> {{detail.filter.preview.diff.schedules.join(', ')}}</p>
+                    <p ng:show="detail.filter.preview.diff.safesearch.length"><span class="label label-info" translate>SafeSearch</span> <span ng:repeat="x in detail.filter.preview.diff.safesearch">{{x.key}}: {{x.from}} → {{x.to}}{{$last ? '' : ', '}}</span></p>
+                    <p ng:show="!detail.filter.preview.diff.on.length && !detail.filter.preview.diff.off.length && !detail.filter.preview.diff.variants.length && !detail.filter.preview.diff.schedules.length && !detail.filter.preview.diff.safesearch.length" translate>No changes: the settings already match the template.</p>
+                    <button type="button" class="btn btn-lmn btn-sm" ng:click="applyPreview()"><i class="fas fa-check"></i> <span translate>Apply template (then save)</span></button>
+                    <button type="button" class="btn btn-default btn-flat btn-sm" ng:click="cancelPreview()" translate>Cancel</button>
+                </div>
+            </div>
+
+            <div class="input-group" style="margin-bottom: 8px;">
+                <span class="input-group-addon"><i class="fas fa-search"></i></span>
+                <input class="form-control" ng:model="detail.filter.ui.query" placeholder="{{'Search categories, sources, example domains' | translate}}"/>
+                <span class="input-group-btn">
+                    <span uib-dropdown class="btn-group">
+                        <button uib-dropdown-toggle type="button" class="btn btn-default"><i class="fas fa-magic"></i> <span translate>Template</span> <span class="caret"></span></button>
+                        <ul uib-dropdown-menu class="dropdown-menu-right">
+                            <li ng:repeat="(id, p) in detail.filter.catalog.profiles"><a ng:click="previewProfile(id)" title="{{p.description}}"><strong ng:show="suggestedProfile(detail.inst) == id">{{p.label}} (<span translate>suggested</span>)</strong><span ng:show="suggestedProfile(detail.inst) != id">{{p.label}}</span></a></li>
+                        </ul>
+                    </span>
+                    <button type="button" class="btn btn-default" ng:click="setAllOpen(false)" title="{{'Fold all groups' | translate}}"><i class="fas fa-compress-alt"></i></button>
+                    <button type="button" class="btn btn-lmn" ng:disabled="detail.filter.busy" ng:click="saveFilter()"><i class="fas fa-save"></i> <span translate>Save filter</span></button>
+                </span>
+            </div>
+            <p class="small text-muted"><span translate>Time windows in</span> {{scheduleZone()}}. <span translate>Details of a category (description, examples, sources and licences):</span> <i class="fas fa-info-circle"></i></p>
+
+            <!-- categories by group: collapsible, counters, all on/off -->
+            <!-- a panel of its own height: a long category list scrolls, SafeSearch and the buttons stay near -->
+            <div class="lmn-squid-scroll">
+            <div class="panel panel-default" style="margin-bottom: 6px;" ng:repeat="g in detail.filter.catalog.grouped" ng:show="groupVisible(g)">
+                <div class="panel-heading" style="cursor: pointer; padding: 6px 10px;" ng:click="toggleGroup(g)">
+                    <i class="fas" ng:class="groupOpen(g) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                    <strong>{{g.group.label}}</strong>
+                    <span class="badge">{{groupActive(g)}} / {{g.categories.length}}</span>
+                    <span class="pull-right" ng:click="$event.stopPropagation()">
+                        <button type="button" class="btn btn-default btn-xs" ng:click="setGroup(g, true)" translate>all on</button>
+                        <button type="button" class="btn btn-default btn-xs" ng:click="setGroup(g, false)" translate>all off</button>
+                    </span>
+                </div>
+                <div class="panel-body" style="padding: 6px 10px;" ng:show="groupOpen(g)">
+                    <p class="text-muted small" ng:show="g.group.description">{{g.group.description}}</p>
+                    <!-- one compact row per category; description, examples, sources on demand -->
+                    <div ng:repeat="c in g.categories" ng:show="catMatches(c)" style="border-bottom: 1px solid #eee; padding: 2px 0;">
+                        <div class="clearfix">
+                            <label style="font-weight: normal; margin: 0;"><input type="checkbox" ng:model="detail.filter.checked[c.id]" ng:change="filterChanged()"/> {{c.label}}</label>
+                            <span class="label label-{{catStateClass(catState(c))}}">{{catStateText(catState(c))}}</span>
+                            <i class="fas fa-child text-danger" ng:show="c.fail_closed" title="{{'youth protection' | translate}}: {{'Requests are refused while the catalog is missing' | translate}}"></i>
+                            <i class="fas fa-exclamation-triangle text-warning" ng:show="c.warning || variantOf(c).warning" title="{{c.warning}} {{variantOf(c).warning}}"></i>
+                            <span class="pull-right">
+                                <small class="text-muted"><span ng:show="!c.own && variantOf(c).count !== null && variantOf(c).count !== undefined">{{variantOf(c).count | number}}</span><span ng:show="c.own">{{c.own_entries || 0 | number}}</span></small>
+                                <select class="input-sm" style="height: 24px; padding: 0 4px; max-width: 100%;" ng:show="c.variants.length > 1" ng:model="detail.filter.variants[c.id]" ng:change="variantChanged()" title="{{'Lists:' | translate}} {{variantOf(c).label}}">
+                                    <option ng:repeat="v in c.variants" value="{{v.id}}">{{v.label}}{{v.default ? ' – ' + ('recommended' | translate) : ''}}</option>
+                                </select>
+                                <a ng:show="detail.filter.checked[c.id]" ng:click="addWindow(c.id)" title="{{'Block only at these times' | translate}}"><i class="fas fa-clock"></i></a>
+                                <a ng:click="toggleInfo(c)" title="{{'Description, examples, sources' | translate}}"><i class="fas fa-info-circle"></i></a>
+                            </span>
+                        </div>
+                        <div class="small" ng:show="detail.filter.ui.info[c.id]" style="margin: 2px 0 4px 20px;">
+                            <div class="text-muted" ng:show="c.description">{{c.description}}</div>
+                            <div class="text-muted" ng:show="c.examples.length"><span translate>Examples:</span> <code ng:repeat="x in c.examples">{{x}}</code></div>
+                            <div class="text-warning" ng:show="c.warning"><i class="fas fa-exclamation-triangle"></i> {{c.warning}}</div>
+                            <div class="text-warning" ng:show="variantOf(c).warning"><i class="fas fa-exclamation-triangle"></i> {{variantOf(c).warning}}</div>
+                            <div class="text-muted" ng:repeat="src in variantOf(c).sources">{{src.name}} – {{src.license}}<span ng:show="src.count !== null && src.count !== undefined">, {{src.count | number}} <span translate>entries</span></span>
+                                <span ng:show="src.last_modified || src.fetched">, <span translate>as of</span> {{src.last_modified || timeText(src.fetched, detail.filter.catalog.timezone)}}</span>
+                                <span ng:show="!src.in_catalog">, <span class="text-warning" translate>not downloaded yet</span></span></div>
+                        </div>
+                        <div ng:repeat="w in detail.filter.schedules[c.id]" class="form-inline small" style="margin: 2px 0 2px 20px;">
+                            <label ng:repeat="day in dayIds" style="font-weight: normal; margin-right: 4px;"><input type="checkbox" ng:model="w.days[day]" ng:change="filterChanged()"/> {{dayNames[day] | translate}}</label>
+                            <input class="form-control input-sm" style="width: 64px;" ng:model="w.start" ng:change="filterChanged()"/> –
+                            <input class="form-control input-sm" style="width: 64px;" ng:model="w.end" ng:change="filterChanged()"/>
+                            <span class="text-muted">({{scheduleZone()}})</span>
+                            <button type="button" class="btn btn-default btn-xs" ng:click="removeWindow(c.id, $index)"><i class="fas fa-times"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            </div>
+
+            <h5><strong translate>SafeSearch</strong></h5>
+            <div class="form-inline">
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.google" ng:change="safesearchChanged()"/> <span translate>Google search</span></label>
+                <label style="font-weight: normal; margin-right: 4px;" translate>YouTube</label>
+                <select class="form-control input-sm" ng:model="detail.filter.safesearch.youtube" ng:change="safesearchChanged()" style="margin-right: 12px;">
+                    <option value="off" translate>off</option>
+                    <option value="moderate" translate>restricted (moderate)</option>
+                    <option value="strict" translate>restricted (strict)</option>
+                </select>
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.bing" ng:change="safesearchChanged()"/> <span translate>Bing</span></label>
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.duckduckgo" ng:change="safesearchChanged()"/> <span translate>DuckDuckGo</span></label>
+                <label style="font-weight: normal; margin-right: 12px;"><input type="checkbox" ng:model="detail.filter.safesearch.ecosia" ng:change="safesearchChanged()"/> <span translate>Ecosia</span></label>
+                <label style="font-weight: normal;"><input type="checkbox" ng:model="detail.filter.safesearch.brave" ng:change="safesearchChanged()"/> <span translate>Brave Search</span></label>
+            </div>
+            <p class="text-muted small" translate>The proxy connects to the SafeSearch address of the service; the certificate stays valid, nothing is decrypted. Search engines that cannot be forced are in the category "Search engines without SafeSearch".</p>
+
+            <div style="margin: 10px 0 20px 0;">
+                <span class="label label-warning" ng:show="detail.filter.dirty" translate>Changed: save to apply</span>
+                <button type="button" class="btn btn-lmn" ng:disabled="detail.filter.busy" ng:click="saveFilter()"><i class="fas fa-save"></i> <span translate>Save filter</span></button>
+                <button type="button" class="btn btn-default" ng:click="openBulk()"><i class="fas fa-copy"></i> <span translate>Apply to other instances</span></button>
+                <small class="text-muted" translate>Exceptions: tab "Exceptions". Block page for HTTP only; HTTPS shows a certificate warning.</small>
+            </div>
+
+            <h5><strong translate>Why is a site blocked?</strong></h5>
+            <form ng:submit="lookupDomain()" style="margin-bottom: 10px;">
+                <div class="input-group">
+                    <input class="form-control" ng:model="detail.filter.lookup.domain" placeholder="{{'e.g. example.org' | translate}}"/>
+                    <span class="input-group-btn"><button type="submit" class="btn btn-default"><i class="fas fa-search"></i> <span translate>Check</span></button></span>
+                </div>
+            </form>
+            <div class="alert alert-danger" ng:show="detail.filter.lookup.error">{{detail.filter.lookup.error}}</div>
+            <table class="table table-condensed" ng:show="detail.filter.lookup.result">
+                <tr><th style="width: 30%;" translate>Result</th><td><span class="label label-{{detail.filter.lookup.result.blocked ? 'danger' : 'success'}}">{{ruleText(detail.filter.lookup.result.rule)}}</span> <strong>{{detail.filter.lookup.result.category_label}}</strong></td></tr>
+                <tr ng:show="detail.filter.lookup.result.entry"><th translate>Matching entry</th><td><code>{{detail.filter.lookup.result.entry}}</code></td></tr>
+                <tr ng:show="(detail.filter.lookup.result.listed_in || []).length"><th translate>Listed in categories</th><td><span ng:repeat="l in detail.filter.lookup.result.listed_in">{{l.label}}<span ng:show="!l.active"> (<span translate>not active</span>)</span><span ng:show="l.active && !l.in_variant"> (<span translate>only listed in</span> {{variantLabels(l)}}, <span translate>not active</span>)</span>{{$last ? '' : ', '}}</span></td></tr>
+                <tr ng:show="(detail.filter.lookup.result.sources || []).length"><th translate>Sources</th><td><span ng:repeat="src in detail.filter.lookup.result.sources">{{src.name}} ({{src.license}}){{$last ? '' : ', '}}</span></td></tr>
+            </table>
+
+            <h5><strong translate>Statistics</strong> <small class="text-muted" translate>filtered requests per category, without users or addresses</small></h5>
+            <button type="button" class="btn btn-default btn-sm" ng:click="loadStats(30)"><i class="fas fa-chart-bar"></i> <span translate>Last 30 days</span></button>
+            <div class="alert alert-info" ng:show="detail.filter.stats && !detail.filter.stats.bars.length" style="margin-top: 10px;" translate>No filtered requests in this period.</div>
+            <table class="table table-condensed" ng:show="detail.filter.stats.bars.length" style="margin-top: 10px;">
+                <tr ng:repeat="b in detail.filter.stats.bars">
+                    <td style="width: 35%;">{{b.label}}</td>
+                    <td><div style="background: #337ab7; height: 14px; width: {{b.width}}%; min-width: 2px; display: inline-block;"></div> {{b.count | number}}</td>
+                </tr>
+            </table>
+        </div>
+
+        <div ng:show="detail.tab == 'blocklist' || detail.tab == 'noauth' || detail.tab == 'allowlist'">
             <div class="alert alert-warning" ng:show="detail.tab == 'noauth'">
                 <strong translate>Read before adding anything:</strong>
                 <ul>
@@ -619,6 +789,7 @@ German ("Bundesland").
                 </ul>
             </div>
             <p class="text-muted" ng:show="detail.tab == 'blocklist'" translate>A domain blocks itself and all subdomains. HTTPS shows a certificate warning, not a block page.</p>
+            <p class="text-muted" ng:show="detail.tab == 'allowlist'" translate>A domain listed here and its subdomains are reachable although the blocklist or a filter category names them.</p>
             <form ng:submit="addDomain()" style="margin-bottom: 10px;">
                 <div class="row">
                     <div class="col-xs-7">
@@ -646,5 +817,148 @@ German ("Bundesland").
     </div>
     <div class="modal-footer">
         <button type="button" class="btn btn-default btn-flat" ng:click="closeDetail()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- the same filter settings on several instances (ADR-022) -->
+<dialog class="lmn-squid-dialog" ng:show="bulk" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4 translate>Apply the filter to other instances</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="bulk.error">{{bulk.error}}</div>
+        <p><strong translate>Settings to apply:</strong></p>
+        <p ng:repeat="g in bulk.summary" style="margin-bottom: 2px;"><strong>{{g.group.label}}:</strong> <span ng:repeat="i in g.items">{{i.label}}<span ng:show="i.variant"> ({{i.variant}})</span><span ng:show="i.scheduled"> <i class="fas fa-clock" title="{{'time-controlled' | translate}}"></i></span>{{$last ? '' : ', '}}</span></p>
+        <p ng:show="!bulk.summary.length" class="text-muted" translate>No category: the chosen instances will block only their own blocklist.</p>
+        <p><span translate>SafeSearch</span>: {{yesNo(safesearchOn(bulk.settings.safesearch))}}</p>
+        <div class="form-inline" style="margin-bottom: 10px;">
+            <input class="form-control input-sm" ng:model="bulk.query" placeholder="{{'Filter: school, role, server' | translate}}"/>
+            <button type="button" class="btn btn-default btn-sm" ng:click="bulkSelectVisible(true)" translate>choose shown</button>
+            <button type="button" class="btn btn-default btn-sm" ng:click="bulkSelectVisible(false)" translate>clear shown</button>
+            <label translate>Role</label>
+            <input class="form-control input-sm" style="width: 110px;" ng:model="bulk.role"/>
+            <button type="button" class="btn btn-default btn-sm" ng:click="bulkSelectRole()"><i class="fas fa-check-double"></i> <span translate>Choose every instance with this role</span></button>
+        </div>
+        <div class="lmn-squid-scroll">
+        <table class="table table-condensed">
+            <tr><th></th><th translate>Instance</th><th translate>Proxy server</th><th translate>Change</th><th translate>Result</th></tr>
+            <tr ng:repeat="r in bulk.rows" ng:show="bulkRowVisible(r)">
+                <td><input type="checkbox" ng:model="r.selected"/></td>
+                <td>{{r.inst.name}}</td>
+                <td>{{r.conn.display_name}}</td>
+                <td><small><span class="text-success">+{{r.diff.on}}</span> / <span class="text-muted">−{{r.diff.off}}</span> <span class="text-muted">(<span translate>now</span> {{r.diff.now}})</span></small></td>
+                <td><span ng:repeat="res in bulk.results" ng:show="res.conn == r.conn.name && res.name == r.inst.name" class="label label-{{res.ok ? (res.applied ? 'success' : 'warning') : 'danger'}}">{{bulkResultText(res)}}</span></td>
+            </tr>
+        </table>
+        </div>
+    </div>
+    <div class="modal-footer">
+        <i class="fas fa-spinner fa-spin" ng:show="bulk.busy"></i>
+        <button type="button" class="btn btn-lmn" ng:disabled="bulk.busy || !bulkSelected()" ng:click="runBulk()"><i class="fas fa-copy"></i> <span translate>Apply</span> ({{bulkSelected()}})</button>
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeBulk()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- filter per school / group -->
+<dialog class="lmn-squid-dialog" ng:show="filterOverview" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4 translate>Filter per school and group</h4>
+    </div>
+    <div class="modal-body">
+        <table class="table table-condensed">
+            <tr><th translate>School</th><th translate>Role</th><th translate>Proxy server</th><th translate>Active categories</th><th translate>SafeSearch</th><th translate>Catalog</th><th></th></tr>
+            <tr ng:repeat="row in filterOverview.rows">
+                <td>{{row.inst.school}}</td>
+                <td>{{row.inst.role}}</td>
+                <td>{{row.conn.display_name}}</td>
+                <td>
+                    <span ng:show="!row.filter.configured" class="text-muted">{{filterText(row.inst)}}</span>
+                    <!-- row.groups is computed once per catalog load (openFilterOverview): a function
+                         returning new objects inside ng:repeat breaks the digest -->
+                    <div ng:repeat="g in row.groups" class="small"><strong>{{g.group.label}}</strong> <span ng:bind="'(' + g.items.length + '/' + g.total + ')'"></span>:
+                        <span ng:repeat="i in g.items" class="label label-{{i.scheduled ? 'info' : 'success'}}" style="display: inline-block; margin: 1px;" title="{{i.variant}}">{{i.label}}<span ng:show="i.variant"> *</span><span ng:show="i.scheduled"> <i class="fas fa-clock"></i></span></span></div>
+                    <span class="label label-warning" ng:show="row.filter.problem" title="{{filterProblemText(row.filter.problem)}}" translate>problem</span>
+                </td>
+                <td>{{yesNo(safesearchOn(row.filter.safesearch))}}</td>
+                <td><span ng:show="catalogs[row.conn.name]" class="label label-{{catalogs[row.conn.name].available ? (catalogs[row.conn.name].old ? 'warning' : 'success') : 'danger'}}">{{catalogs[row.conn.name].available ? timeText(catalogs[row.conn.name].checked || catalogs[row.conn.name].built, catalogs[row.conn.name].timezone) : ('missing' | translate)}}</span></td>
+                <td class="text-right"><button type="button" class="btn btn-default btn-sm" ng:click="openFilterFromOverview(row)"><i class="fas fa-filter"></i> <span translate>Filter</span></button></td>
+            </tr>
+        </table>
+        <p class="small text-muted"><span class="label label-success" translate>on</span> <span class="label label-info"><i class="fas fa-clock"></i> <span translate>time-controlled</span></span> <span translate>* = other lists than recommended</span></p>
+        <div class="alert alert-info" ng:show="!filterOverview.rows.length" translate>No proxy instances.</div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeFilterOverview()" translate>Close</button>
+    </div>
+</dialog>
+
+<!-- own categories and sources of one proxy server -->
+<dialog class="lmn-squid-dialog" ng:show="own" dialog-class="modal-lg">
+    <div class="modal-header">
+        <h4><span translate>Own lists</span> – {{own.conn.display_name}}</h4>
+    </div>
+    <div class="modal-body">
+        <div class="alert alert-danger" ng:show="own.error">{{own.error}}</div>
+        <h5><strong translate>Own categories</strong> <small class="text-muted" translate>a domain list of the school IT, effective within about a minute, usable like any category</small></h5>
+        <table class="table table-condensed" ng:show="(own.data.categories || []).length">
+            <tr ng:repeat="c in own.data.categories">
+                <td><strong>{{c.label}}</strong> <code>{{c.id}}</code><br/><small class="text-muted">{{c.description}}</small></td>
+                <td>{{c.domains | number}} <span translate>domains</span></td>
+                <td class="text-right">
+                    <button type="button" class="btn btn-default btn-sm" ng:click="editOwnDomains(c)"><i class="fas fa-pen"></i> <span translate>Edit domains</span></button>
+                    <button type="button" class="btn btn-danger btn-sm" ng:click="removeOwn('categories', c.id)"><i class="fas fa-trash"></i></button>
+                </td>
+            </tr>
+        </table>
+        <div ng:show="own.edit" class="panel panel-default">
+            <div class="panel-heading">{{own.edit.label}}: <span translate>one domain per line (with all subdomains)</span></div>
+            <div class="panel-body">
+                <textarea class="form-control" rows="8" ng:model="own.edit.text"></textarea>
+                <button type="button" class="btn btn-lmn btn-sm" style="margin-top: 5px;" ng:click="saveOwnDomains()"><i class="fas fa-save"></i> <span translate>Save list</span></button>
+            </div>
+        </div>
+        <form class="form-inline" ng:submit="addOwn('categories')" style="margin-bottom: 15px;">
+            <input class="form-control input-sm" ng:model="own.newCat.id" placeholder="own_name" style="width: 140px;"/>
+            <input class="form-control input-sm" ng:model="own.newCat.label" placeholder="{{'Name' | translate}}"/>
+            <input class="form-control input-sm" ng:model="own.newCat.description" placeholder="{{'Description (optional)' | translate}}" style="width: 260px;"/>
+            <button type="submit" class="btn btn-default btn-sm"><i class="fas fa-plus"></i> <span translate>Create category</span></button>
+        </form>
+
+        <h5><strong translate>Own sources</strong> <small class="text-muted" translate>a list on the internet (https only), downloaded and checked like the packaged ones at every catalog update</small></h5>
+        <table class="table table-condensed" ng:show="(own.data.sources || []).length">
+            <tr ng:repeat="s in own.data.sources">
+                <td><strong>{{s.name}}</strong> <code>{{s.id}}</code><br/><small class="text-muted" style="word-break: break-all;">{{s.url}}</small></td>
+                <td>{{catalogs[own.conn.name].byId[s.category].label || s.category}}</td>
+                <td><small>{{s.license}}</small></td>
+                <td class="text-right"><button type="button" class="btn btn-danger btn-sm" ng:click="removeOwn('sources', s.id)"><i class="fas fa-trash"></i></button></td>
+            </tr>
+        </table>
+        <form ng:submit="addOwn('sources')">
+            <div class="row">
+                <div class="col-xs-3 form-group" ng:class="{'has-error': own.errors.id}"><label translate>Id</label><input class="form-control input-sm" ng:model="own.newSrc.id"/></div>
+                <div class="col-xs-4 form-group" ng:class="{'has-error': own.errors.name}"><label translate>Name</label><input class="form-control input-sm" ng:model="own.newSrc.name"/></div>
+                <div class="col-xs-5 form-group" ng:class="{'has-error': own.errors.license}"><label translate>Licence of the list</label><input class="form-control input-sm" ng:model="own.newSrc.license" placeholder="{{'e.g. CC BY-SA 4.0' | translate}}"/></div>
+                <div class="col-xs-12 form-group" ng:class="{'has-error': own.errors.url}"><label translate>URL (https)</label><input class="form-control input-sm" ng:model="own.newSrc.url"/></div>
+                <div class="col-xs-3 form-group"><label translate>Format</label>
+                    <select class="form-control input-sm" ng:model="own.newSrc.format">
+                        <option value="domains" translate>one domain per line</option>
+                        <option value="hosts" translate>hosts file</option>
+                        <option value="wildcard" translate>wildcard (*.example.org)</option>
+                        <option value="adblock" translate>adblock (||example.org^)</option>
+                        <option value="rpz">RPZ</option>
+                    </select></div>
+                <div class="col-xs-5 form-group" ng:class="{'has-error': own.errors.category}"><label translate>Category</label>
+                    <select class="form-control input-sm" ng:model="own.newSrc.category">
+                        <option ng:repeat="c in catalogs[own.conn.name].categories" value="{{c.id}}">{{c.label}}</option>
+                    </select></div>
+                <div class="col-xs-2 form-group" ng:class="{'has-error': own.errors.min_entries}"><label translate>Min. entries</label><input class="form-control input-sm" type="number" ng:model="own.newSrc.min_entries"/></div>
+                <div class="col-xs-2 form-group" ng:class="{'has-error': own.errors.max_mb}"><label translate>Max. MB</label><input class="form-control input-sm" type="number" ng:model="own.newSrc.max_mb"/></div>
+            </div>
+            <button type="submit" class="btn btn-default btn-sm"><i class="fas fa-plus"></i> <span translate>Add source</span></button>
+            <small class="text-muted" translate>Only lists whose licence allows automated use by the school; a download with fewer than the minimum entries or a list that shrinks by half is refused and the old catalog stays.</small>
+        </form>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-default btn-flat" ng:click="closeOwn()" translate>Close</button>
     </div>
 </dialog>

@@ -13,7 +13,11 @@ if getent group docker >/dev/null 2>&1; then
 fi
 
 mkdir -p /etc/linuxmuster-squid/secrets /etc/linuxmuster-squid/blocklists \
-         /var/lib/linuxmuster-squid/instances
+         /var/lib/linuxmuster-squid/instances \
+         /var/lib/linuxmuster-squid/catalog /var/lib/linuxmuster-squid/catalog-cache
+# The catalog directory is mounted read-only into every container, where squid's helper reads
+# it as user proxy (ADR-022).
+chmod 755 /var/lib/linuxmuster-squid /var/lib/linuxmuster-squid/catalog
 
 # Config with a random API token (only if it does not exist yet)
 CFG=/etc/linuxmuster-squid/config.yml
@@ -164,8 +168,21 @@ else
     deb-systemd-helper update-state "$UNIT" >/dev/null || true
 fi
 
+# The nightly catalog timer (ADR-022), by the same rules: enabled on a new installation, the
+# admin's decision kept afterwards. It downloads nothing while no instance uses categories.
+TIMER=linuxmuster-squid-catalog.timer
+deb-systemd-helper unmask "$TIMER" >/dev/null || true
+if deb-systemd-helper --quiet was-enabled "$TIMER"; then
+    deb-systemd-helper enable "$TIMER" >/dev/null || true
+else
+    deb-systemd-helper update-state "$TIMER" >/dev/null || true
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
+    if [ "$(systemctl is-enabled "$TIMER" 2>/dev/null)" = enabled ]; then
+        deb-systemd-invoke start "$TIMER" || true
+    fi
     # Enabled: restart on an upgrade (loads the new code, starts a stopped service), start on
     # a new installation. Disabled or masked: only try-restart, so a service that still runs
     # gets the new code and a stopped one stays stopped (restart would do the same for a
@@ -220,6 +237,15 @@ if [ -d /run/systemd/system ]; then
         if dpkg --compare-versions "$2" lt 7.3.1; then
             lmn_step reconcile
         fi
+    fi
+    # On upgrade, build the category catalog once in the background, so lists this package
+    # brings or changes apply now, not only after the next filter change or the nightly run.
+    # The unit builds only where a catalog exists or an instance uses categories (--if-needed)
+    # and skips unchanged input; started only while the nightly timer is enabled (an admin who
+    # turned it off wants no downloads). Never fails the install.
+    if [ -n "${2:-}" ] && [ "$(systemctl is-enabled "$TIMER" 2>/dev/null)" = enabled ]; then
+        systemctl start --no-block linuxmuster-squid-catalog.service >/dev/null 2>&1 ||
+            echo "linuxmuster-squid: catalog update not started; the nightly timer runs it"
     fi
 fi
 

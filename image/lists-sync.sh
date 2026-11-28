@@ -82,3 +82,23 @@ sync_list() {
 
 sync_list blocked.domains blocklist
 sync_list noauth.domains noauth
+sync_list allowed.domains blocklist
+
+# SafeSearch (ADR-022): squid's hosts_file = the container's /etc/hosts (localhost, its own FQDN)
+# plus the instance's safesearch.hosts (written by the control plane: "<IPv4> <name>" lines).
+# Anything else in that file is dropped, so a hand edit cannot break squid's start.
+HOSTS_DST="$(dirname "${DST}")/hosts"   # /run/lmnsquid/hosts
+HOSTS_SRC="${LISTS_SYNC_ETC_HOSTS:-/etc/hosts}"
+{
+    cat "${HOSTS_SRC}" 2>/dev/null || true
+    if [ -f "${SRC}/safesearch.hosts" ]; then
+        echo "# SafeSearch (linuxmuster-squid)"
+        sed -e 's/#.*//' "${SRC}/safesearch.hosts" | awk '
+            NF == 2 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ \
+                && tolower($2) ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ \
+                { print $1, tolower($2); next }
+            NF > 0 { print "linuxmuster-squid: safesearch.hosts: ignored: " $0 > "/dev/stderr" }'
+    fi
+} > "${HOSTS_DST}.tmp"
+chmod 0644 "${HOSTS_DST}.tmp"
+mv -f "${HOSTS_DST}.tmp" "${HOSTS_DST}"

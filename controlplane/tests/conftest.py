@@ -120,6 +120,19 @@ class FakeDockerService:
             raise LookupError(f"instance {name!r} is not running")
         return bool(container["noauth_active"])
 
+    def filter_active(self, name: str) -> bool:
+        container = self.containers.get(name)
+        if container is None or not container["running"]:
+            raise LookupError(f"instance {name!r} is not running")
+        # An image tagged "old" also stands for one from before the category filter (ADR-022).
+        return bool(container["noauth_active"])
+
+    def filter_stats(self, name: str) -> str:
+        container = self.containers.get(name)
+        if container is None or not container["running"]:
+            raise LookupError(f"instance {name!r} is not running")
+        return str(container.get("filter_stats", ""))
+
     def reload(self, name: str) -> dict[str, Any]:
         container = self.containers.get(name)
         if container is None or not container["running"]:
@@ -143,6 +156,8 @@ class FakeDockerService:
             "running": bool(container["running"]),
             "health": container["health"],
             "image": container["image"],
+            # an image tagged "old" stands for one without the category filter (ADR-022)
+            "filter_capable": "old" not in container["image"],
         }
 
     def logs(
@@ -190,6 +205,12 @@ def settings(tmp_path: Any, token: str) -> Settings:
         instances_dir=str(tmp_path / "instances"),
         secrets_dir=str(tmp_path / "secrets"),
         blocklists_dir=str(tmp_path / "blocklists"),
+        catalog_dir=str(tmp_path / "catalog"),
+        catalog_cache_dir=str(tmp_path / "catalog-cache"),
+        catalog_config=str(tmp_path / "catalog.yml"),
+        catalog_custom=str(tmp_path / "catalog-custom.yml"),
+        protected_file=str(tmp_path / "protected.domains"),
+        filter_timezone="Europe/Berlin",
     )
 
 
@@ -256,3 +277,36 @@ def instance_data() -> dict[str, Any]:
 @pytest.fixture
 def instance(instance_data: dict[str, Any]) -> Instance:
     return Instance(**instance_data)
+
+
+def make_catalog(catalog_dir: Any, entries: dict[str, list[str]], work: Any = None) -> Any:
+    """Build and publish a real catalog from ``{category id: [domain, ...]}`` (one local source
+    per category) into ``catalog_dir``; return the path of current.sqlite."""
+    from pathlib import Path
+
+    from lmnsquid import catalog as catalog_mod
+
+    catalog_dir = Path(catalog_dir)
+    work = Path(work or catalog_dir.parent / "catalog-work")
+    work.mkdir(parents=True, exist_ok=True)
+    catalog_dir.mkdir(parents=True, exist_ok=True)
+    config = catalog_mod.load_config()
+    inputs = []
+    for cat_id, names in entries.items():
+        path = work / f"{cat_id}.domains"
+        with open(path, "w", encoding="utf-8") as fh:
+            for n in names:
+                fh.write(f"{n}\n")
+        src = {
+            "id": f"src-{cat_id.replace('_', '-')}",
+            "name": f"Source {cat_id}",
+            "license": "CC0",
+            "path": str(path),
+            "format": "domains",
+            "category": cat_id,
+        }
+        inputs.append((src, str(path)))
+    target = work / "catalog.sqlite"
+    catalog_mod.build_file(config, inputs, target, work)
+    catalog_mod.publish(catalog_dir, target)
+    return catalog_dir / catalog_mod.CURRENT

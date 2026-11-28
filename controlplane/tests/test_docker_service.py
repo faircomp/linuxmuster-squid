@@ -14,6 +14,7 @@ from docker.errors import APIError, NotFound
 
 from lmnsquid.blocklist import Blocklist, noauth_list
 from lmnsquid.docker_service import SPEC_LABEL, DockerService
+from lmnsquid.filters import FilterStore
 from lmnsquid.models import Instance
 
 
@@ -27,6 +28,8 @@ def _service(tmp_path: Path) -> DockerService:
     (tmp_path / "secrets" / "proxy.keytab").chmod(0o600)
     ds.blocklist = Blocklist(str(tmp_path / "blocklists"))
     ds.noauth = noauth_list(str(tmp_path / "blocklists"))
+    ds.filters = FilterStore(str(tmp_path / "blocklists"))
+    ds.catalog_dir = str(tmp_path / "catalog")
     ds.container_bind_ip = "0.0.0.0"
     ds.log_max_size = "20m"
     ds.log_max_file = 5
@@ -79,9 +82,14 @@ def test_fingerprint_is_stable_and_sensitive(tmp_path: Path) -> None:
     spec = ds.spec_for(_inst())
     blocklist_dir = str(tmp_path / "blocklists" / "s-teachers")
     assert spec["volumes"][blocklist_dir]["bind"] == "/etc/squid/lists"
-    # The noauth list lives in the same mounted directory: no mount of its own, so the
-    # spec (and with it every container an upgrade would otherwise replace) is unchanged.
-    assert len(spec["volumes"]) == 4
+    # The noauth list lives in the same mounted directory: no mount of its own. The category
+    # catalog (ADR-022) is the fifth mount: one replacement per container, done by the
+    # update-all of the release that pins the image with the filter.
+    assert len(spec["volumes"]) == 5
+    assert spec["volumes"][str(tmp_path / "catalog")] == {
+        "bind": "/etc/squid/catalog",
+        "mode": "ro",
+    }
     assert not any("noauth" in str(k) or "noauth" in str(v) for k, v in spec.items())
 
 

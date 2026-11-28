@@ -147,6 +147,26 @@ check_via    "old image + noauth.domains: no ticket -> 407"       "" "$PROXY5" "
 check_via    "old image + noauth.domains: teacher -> 200"         teacher1 "$PROXY5" "http://secure.example.internal/" 200
 check_via    "old image + noauth.domains: student -> 403"         student1 "$PROXY5" "$ALLOWED" 403
 
+echo "-- Category filter (ADR-022, squid7: porn + ai active; exception www.secure; noauth secure2, a.secure) --"
+P7="http://squid7.example.internal:3128"
+P7_HOST="squid7.example.internal:3128"
+check_via    "filter: category (teacher) -> 403"                      teacher1 "$P7" "$ALLOWED" 403
+check_via    "filter: category, subdomain (teacher) -> 403"           teacher1 "$P7" "http://b.secure.example.internal/" 403
+check_via    "filter: second category ai (teacher) -> 403"            teacher1 "$P7" "http://chat.example.internal/" 403
+check_via    "filter: not listed (teacher) -> 200"                    teacher1 "$P7" "http://secure2.example.internal/" 200
+check_via    "filter: exception beats the category (teacher) -> 200"  teacher1 "$P7" "http://www.secure.example.internal/" 200
+check_via    "filter: still no ticket -> 407"                         ""       "$P7" "http://www.secure.example.internal/" 407
+check_via    "filter: still student -> 403"                           student1 "$P7" "http://www.secure.example.internal/" 403
+check_via    "filter: noauth listed but in a category, no ticket -> 403" ""   "$P7" "http://a.secure.example.internal/" 403
+check_via    "filter: noauth listed, no category, no ticket -> 200"   ""       "$P7" "http://secure2.example.internal/" 200
+check_tunnel "filter: HTTPS CONNECT to a category name (teacher)"     teacher1 "$P7" "https://secure.example.internal/" "200 403"
+check_tunnel "filter: HTTPS not listed (teacher) -> tunnel"           teacher1 "$P7" "https://secure2.example.internal/" "200 200"
+check_tls_sni "filter: SNI not listed -> ok"                          "$P7_HOST" "secure2.example.internal:443" "secure2.example.internal" ok
+# a.secure is on the noauth list too, so only the category can cut it
+check_tls_sni "filter: SNI in a category behind an allowed CONNECT -> cut" "$P7_HOST" "secure2.example.internal:443" "a.secure.example.internal" cut
+echo "-- the same name through the instance without filter --"
+check_via    "no filter (squid): teacher -> 200"                      teacher1 "$PROXY" "$ALLOWED" 200
+
 # Kerberos clock skew (ADR-017): the tickets are fetched with the true time (as a Windows
 # client holds them when its clock jumps), then curl runs with the client clock <offset>
 # ahead, so every authenticator it builds carries that time. The proxy's own clock is true.

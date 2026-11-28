@@ -610,6 +610,13 @@ def test_time_summary_is_readable() -> None:
     assert "server=" in sshsetup.time_script(
         "10.250.0.10"
     ) and "date +%s" not in sshsetup.time_script("x")
+    # the school server's zone is set on the VM (filter schedules are local time), idempotent
+    script = sshsetup.time_script("10.250.0.10", "Europe/Berlin")
+    assert "timedatectl set-timezone Europe/Berlin" in script and "!= Europe/Berlin" in script
+    assert "set-timezone" not in sshsetup.time_script("10.250.0.10", "Europe/Berlin; reboot")
+    assert "set-timezone" not in sshsetup.time_script("10.250.0.10", "")
+    status, text = sshsetup.time_summary("server=x\nsynced=yes\ntimezone=Europe/Berlin\n")
+    assert text.endswith("Zeitzone Europe/Berlin")
 
 
 def test_preflight_findings() -> None:

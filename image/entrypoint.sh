@@ -170,6 +170,19 @@ fi
 }
 EOF
     fi
+    # The anonymous filter statistics (day + category, ADR-022), kept as long as the access log.
+    cat <<EOF
+/var/log/squid/filter.log {
+    daily
+    rotate ${LOG_RETENTION_DAYS}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su proxy proxy
+}
+EOF
     cat <<EOF
 /var/log/squid/cache.log {
     weekly

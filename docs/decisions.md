@@ -261,7 +261,10 @@ connections and asks to exempt its required endpoints; a client-side bypass (pro
 + firewall rules) was not wanted, the traffic should still pass the proxy's domain filter.
 **Price (threat model T16):** a listed domain is reachable by everyone in the school subnets
 without identity: exam accounts reach it in exam mode, the Internetsperre does not apply to it,
-and the access log shows `-` instead of a user for it. **Rollout:** the template is in the
+and the access log shows `-` instead of a user for it. **Amendment (2026-11-24, ADR-022):** the category filter applies to listed domains too
+(`deny noauth_domains filter_blocked` before the allow line): a noauth domain in an active
+category is refused like any other request.
+**Rollout:** the template is in the
 data-plane image; `DEFAULT_IMAGE` must point at an image built with it before the release
 that ships the control plane is tagged (RELEASE.md). Until then the list is
 ignored and `lmnsquid noauth <name> reload` answers 409 instead of reporting a reload that
@@ -481,6 +484,147 @@ the lab server):** aj logs per request only method, path, status and size, never
 the passwords of `setup/start` do not reach a log. **Why paramiko:** already in the WebUI's Python (5.0.0), the password stays in
 memory; Ansible would need ansible-core and sshpass on the DC and the password in a file or
 the environment. **Price:** threat model T19 (password over the network, TOFU) and T20.
+
+### ADR-022 — Category filter: host-wide SQLite catalog, external ACL helper, settings per instance
+**Status:** Proposed (2026-11-24, Kevin: "bau das ein"; revised the same day: "remove the exam mode
+again, but extend and improve the selection of the lists and add more lists"; task
+`work/tasks/squid-filterkategorien.md`, research `work/linuxmuster-squid/recherche-filterlisten.md`
+incl. section 7). **Decision:** category lists are not squid lists any more.
+`lmnsquid-catalog update` (nightly systemd timer as `lmnsquid`, or `POST /v1/catalog/update`)
+downloads the sources of the packaged `sources.yml` with conditional GETs and builds **one SQLite
+file** per proxy host, `/var/lib/linuxmuster-squid/catalog/current.sqlite` (symlink, switched
+atomically; one previous version kept): domain → bit mask of **feeds**, one feed = one source for
+one category (catalog format 2). Each category has **variants** (which sources, how strict), one
+of them the recommended default; the catalog carries them (`vars`), so the helper needs nothing
+else. A source no variant names (an admin's own) counts in every variant.
+**Sources** (licences read at the primary source, research §1 and §7): UT1 (CC BY-SA 4.0, one
+archive for all its categories), HaGeZi (GPL-3.0: NSFW, Gambling medium/full, TIF mini/medium/full,
+Fake, Bypass, DoH, Safesearch-not-supported, Multi Light/Normal/Pro/Pro++, native trackers of ten
+vendors, Social, Anti-Piracy, Pop-up Ads, DynDNS, Most Abused TLDs, URL Shortener), ShadowWhisperer
+(Unlicense), StevenBlack's extension-only files gambling/social/fakenews (MIT, all their
+sources MIT), Sinfonietta (MIT), durablenapkin scam list (MIT), dibdot DoH (GPL-3.0),
+PeterDaveHello url-shorteners (CC BY-SA 4.0), NoCoin (MIT), and a small package list of AI host
+names. Not used, with the reasons in the research: OISD, URLhaus, Phishing Army, Block List
+Project, StevenBlack porn and base, 1Hosts, AdGuard DNS filter, AdAway, Phishing.Database,
+WindowsSpyBlocker, KADhosts, GoodbyeAds, Clefspeare13.
+**What is downloaded:** the default variant of every category outside the expert group, every
+source an instance on the host uses (its variant, an expert category), every own source of the
+admin, and UT1's archive (its 42 offered categories in one download). Other sources are not
+downloaded; a setting that needs one starts a catalog update in the background (`PUT …/filter`
+answers `missing_sources`, `catalog_update_started`). Measured (2026-11-24, image Python 3.12):
+defaults 28 sources, 5.65 million domains, 58 feeds, 237 MiB, 96 s; defaults plus a broad expert
+selection (every strict variant incl. TIF full and Pro++, abused TLDs, DynDNS, URL shorteners,
+pop-ups, fake news, crypto, mixed adult) 48 sources, 7.84 million domains, 78 feeds, 327 MiB,
+140 s; RSS 47–49 MiB plus 64–69 MiB for `sort` in both, and both complete under a 400 MiB memory
+limit (the unit's `MemoryMax`). The build streams (parse to a file, GNU `sort` on disk, merge,
+insert in order).
+**Categories:** 48 in groups youth protection, security (malware/phishing, scam), bypass, ads,
+telemetry per vendor, distraction, downloads/AI/cheating, **experts** (the remaining usable UT1
+categories and the stricter HaGeZi lists, each with a warning where false positives are likely)
+and **own**. Not offered (named in the UI with the reason): UT1's "DO NOT USE" lists, its allow
+lists, and categories whose block harms school use (bank, jobsearch, press, radio, translation,
+webmail, remote-control, shortener, sexual_education, cleaning and webhosting — the last two list
+apple.com, avast.com, airtable.com). Every category has a German description and example domains;
+`GET /v1/catalog` reports per variant the sources with licence, entries and last download.
+**Own lists:** an admin adds own sources (https URL, format domains/hosts/wildcard/adblock/rpz,
+target category, licence note, `min_entries`, size limit up to 200 MB; validated, then built and
+checked like the packaged ones) and own categories (`own_<name>`) with a hand-entered domain list
+(`/v1/catalog/custom…`, CLI `lmnsquid catalog own …`, WebUI "Eigene Listen"). The sources live in
+`/etc/linuxmuster-squid/catalog-custom.yml`; the hand-entered lists in `custom/` next to the
+catalog, where the helper reads them directly: effective after up to ~60 s (squid's answer cache, ttl=60), no build, no reload.
+**Profiles:** students, primary school, teachers, staff, guest WLAN; never applied automatically;
+the WebUI and `lmnsquid filter <name> profile <id> --dry-run` show the changes before applying.
+**The helper** per instance (`lmn-filter-acl`, Python stdlib, `concurrency=100`, `ttl=60`,
+children 1–4 for `%DST` and 1–2 for `%ssl::>sni`) decides with `filterdecision.py`
+(byte-identical in the control plane and the image, a test enforces it) from the instance's
+`filter.json`, `allowed.domains`, the catalog and the own lists. Order: **exceptions**
+(`allowed.domains`) → **protected list** → **categories** (in the instance's order, with their
+variant, schedules). Settings per instance in the instance's list directory (ADR-014, no mount of
+its own): `filter.json` (categories, variants, schedules, SafeSearch; written by the control plane
+only; keys of older builds such as `exam` are ignored and dropped at the next write),
+`allowed.domains`, `safesearch.hosts`. Changes are applied at once with `squid -k reconfigure`,
+which (measured with squid 6.14) also empties squid's cache of helper answers; a new catalog or an
+own list needs no reconfigure (the helper notices the file within 5 s, squid's cache ttl is 60 s).
+Without `filter.json` the helper blocks nothing: **an upgrade changes no behaviour**.
+**squid.conf (image):** `deny filter_blocked` after `deny !authenticated` and the own blocklist
+(→ 403 with a German block page via `deny_info ERR_LMN_BLOCKED`, `%o` = the helper's message,
+written in ISO-8859-1 because squid writes every byte of `%o` as `&#NNN;`, so umlauts arrive
+correctly, measured with squid 6.14; the first build sent ASCII and showed "verfuegbar"); `deny noauth_domains filter_blocked` before the
+noauth allow line, so categories apply to noauth domains too (ADR-016 amended);
+`ssl_bump terminate filter_blocked_sni`; `hosts_file /run/lmnsquid/hosts` (= the container's
+`/etc/hosts` plus `safesearch.hosts`, built by `lists-sync.sh`); the own blocklist now reads
+`deny blocked_domains !allowed_domains` (an empty exception list = the old rule).
+**Fail-closed:** while the catalog is missing or unusable (also an older format) and a category
+marked `fail_closed` (the five youth protection categories) is active, every request except
+exceptions and the protected list is refused (block page "Filterkatalog nicht
+verfügbar"); with only other categories the filter opens. A hand-broken `filter.json` also
+refuses. The helper never answers `BH` (squid would skip the deny line). **One bad source does not stop the others** (lab retest 2026-11-24: an own source with 0 entries
+failed every run): each source is parsed and checked on its own; one that cannot be downloaded,
+cannot be read, has fewer than `min_entries` or would shrink a feed by more than half is built
+from its **last good download** (kept per source in the cache), or left out if it never had one,
+and the rest of the catalog is rebuilt and activated. A refused download is forgotten, so the
+next run downloads it in full instead of getting a 304. `GET /v1/catalog`, `lmnsquid catalog
+status` and the WebUI list such sources with the reason and since when; after 7 days it is a
+warning (`problems_old`, instance problem `catalog_lists_old`). A youth protection category of
+which no list ever reached the catalog fails closed like a missing catalog. Only when no source
+at all can be used does the run fail and the active catalog stay; `status` reports its age, older
+than 7 days is a warning.
+**SafeSearch** through squid's `hosts_file`, no decryption: Google (187 country domains of
+`google.com/supported_domains`, pinned in the package, `www.`, bare and `images.`), YouTube
+restricted strict/moderate, Bing, DuckDuckGo, Ecosia, Brave Search (both by their documented DNS
+override). The control plane resolves the services' addresses at every change and every container
+creation; a failed lookup keeps the last known address, per instance and host-wide
+(Google/YouTube/Ecosia: the documented address as the last resort). Amendment after the cold
+check (2026-11-24): an engine switched on without any known address is blocked by the helper
+(fail closed, decision `safesearch_unavailable`) and reported as `safesearch_unresolved`;
+before, its lines were silently left out and the engine stayed reachable unfiltered. Engines
+with no forceable SafeSearch (Startpage, Qwant, …) are a packaged supplement feed of
+`nosafesearch`, since HaGeZi's list does not name them. An instance whose image lacks the
+filter (label `org.faircomp.linuxmuster-squid.filter`, e.g. after a rollback or the
+`update-all` to an older pinned image) reports `image_without_filter` instead of a healthy
+filter. A source refused by the last run neither counts as missing for `PUT …/filter` nor
+causes a rebuild when it brings the same bytes again (the fingerprint hashes content); a
+`PUT …/filter` without a change writes, reloads and starts nothing. Measured: CONNECT
+`www.google.de` goes to `216.239.38.120` with a valid certificate; the certificates of
+`strict.bing.com` and `safe.duckduckgo.com` verify too, whether their content is then filtered is
+not verified. Switching SafeSearch on pre-selects "search engines without SafeSearch".
+**Time zone of the schedules** (lab 2026-11-24: a VM set up from a cloud image runs in UTC, the
+windows were one or two hours off): `filter_timezone` in `config.yml`, default `Europe/Berlin`,
+written into `filter.json` and evaluated by the helper with zoneinfo (daylight saving time
+included, tested across the change of 2027-03-28); the WebUI shows it next to every time window
+and the server's times in it; the WebUI setup also sets the VM's zone to the school server's
+(`timedatectl set-timezone`, idempotent, in the time step).
+**Statistics:** `filter.log` in the log volume with only the day and the category of a filtered
+request (`logformat lmnfilter %{%Y-%m-%d}tl %{category}note`), rotated with the access log's
+retention; summed by `GET …/filter/stats`.
+**Removed again (Kevin, 2026-11-24):** the exam mode of the first version (only listed domains
+until a time). Its endpoints, CLI commands and WebUI are gone; linuxmuster's own exam mode (exam
+accounts in no role group, T12) is unaffected.
+**Deviations from the task, and why:** (1) the protected list protects against *categories*
+only, not against the instance's own blocklist: an explicit block by the admin is intent, and
+otherwise an upgrade could unblock entries of existing lists. (2) Statistics in a separate file
+instead of `%et` in `access.log`: the access log's format stays as it was, and the statistics
+file carries no person at all, also with the access log switched off. (3) The CLI help is English
+like every other command. (4) A nightly run in which every source answered 304 and the configuration and selection did not
+change builds nothing (the catalog carries a fingerprint of its inputs; measured in the lab before
+this: 80 s of work for an identical file); such a run counts as a confirmation for the age check.
+(5) Expert
+categories and strict variants are downloaded only when used (Kevin's suggestion), the defaults
+always, so a newly enabled recommended category works at once.
+**Why:** squid's `dstdomain` builds a splay tree per list and instance at every start and
+reconfigure (2 million entries: 25 s + 2 × 55 s; UT1 `adult` alone has 4.6 million), the helper
+keeps one file in the page cache per host and lets lists and categories change without a restart;
+squidGuard/ufdbGuard/e2guardian are unmaintained, unpackaged or break the Kerberos chain (research
+§4.1). **Price:** a Python helper per instance (14–17 MiB RSS each, 11 000–14 000 lookups/s per
+process against the full catalog, +1.7 ms for the first lookup of a name), the catalog directory
+as a fifth mount (one replacement of every container, done by the `update-all` of the release that
+pins the image), 0.5–0.7 GB on disk (two catalog versions plus downloads), python3 and tzdata in
+the image. HTTPS still shows no block page (ADR-002 unchanged).
+**Rollout:** the helper, template and block page are in the data-plane image: until
+`DEFAULT_IMAGE` points at an image built with them, filter settings are stored but have no effect
+(`PUT …/filter` answers `"applied": false, "reason": "image"`, the exception reload answers 409),
+as for ADR-016. A catalog of the first test build (format 1) is reported as unusable until the
+next `lmnsquid catalog update`.
 
 ---
 

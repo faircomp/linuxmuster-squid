@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=linuxmuster-squid: update the category catalog of the filter (UT1, HaGeZi)
+Documentation=https://github.com/faircomp/linuxmuster-squid
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lmnsquid
+# Only when an instance uses filter categories or a catalog exists (a fresh host downloads nothing).
+ExecStart=/opt/linuxmuster-squid/venv/bin/lmnsquid-catalog update --if-needed
+Environment=LMNSQUID_CONFIG=/etc/linuxmuster-squid/config.yml
+# Measured: about 45 MiB (Python) plus 64 MiB (sort) for 5.6 million domains (ADR-022).
+MemoryMax=400M
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/linuxmuster-squid

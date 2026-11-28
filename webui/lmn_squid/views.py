@@ -20,6 +20,7 @@ WebUI's own address (:func:`check_same_origin`).
 from __future__ import annotations
 
 import ipaddress
+import re
 import logging
 import time
 from functools import wraps
@@ -60,7 +61,11 @@ PERM_CHANGE = "lm:squid:change"
 PREFIX = r"/api/lmn/squid"
 CONN = r"(?P<conn>[^/]+)"
 NAME = r"(?P<name>[^/]+)"
-LIST_KINDS = ("blocklist", "noauth")
+LIST_KINDS = ("blocklist", "noauth", "allowlist")
+# own category (own_x) or own source (own-x) id as the control plane accepts it
+CUSTOM_ID_RE = re.compile(r"^own[_-][a-z0-9_-]{1,30}$")
+FILTER_KEYS = ("categories", "variants", "schedules", "safesearch")
+BULK_MAX = 200
 HOSTKEY_TTL = 900.0
 
 # Host keys fetched in step 1 of the setup, per target IP, kept in this worker only: the
@@ -341,6 +346,7 @@ class Handler(HttpPlugin):
                 "display_name": str(body.get("display_name") or ""),
                 "schools": [str(body.get("school"))],
                 "keytab": bool(body.get("keytab", True)),
+                "timezone": site_mod.local_timezone(),
             }
             if not sshsetup.USER_RE.match(str(payload["user"])) or not payload["password"]:
                 raise EndpointReturn(
@@ -631,7 +637,7 @@ class Handler(HttpPlugin):
         return client.request("GET", path, query=query, timeouts=(SHORT[0], 60.0))
 
     # ----------------------------------------------- blocklist and noauth list
-    @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth)")
+    @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth|allowlist)")
     @authorize(PERM_LIST)
     @endpoint(api=True)
     @global_admin_only
@@ -641,7 +647,7 @@ class Handler(HttpPlugin):
         client = self._client(conn)
         return client.request("GET", instance_path(name, kind))
 
-    @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth)")
+    @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth|allowlist)")
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
@@ -660,7 +666,7 @@ class Handler(HttpPlugin):
         + CONN
         + r"/instances/"
         + NAME
-        + r"/(?P<kind>blocklist|noauth)/(?P<domain>[^/]+)"
+        + r"/(?P<kind>blocklist|noauth|allowlist)/(?P<domain>[^/]+)"
     )
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
@@ -673,7 +679,14 @@ class Handler(HttpPlugin):
         self._audit(f"{kind} remove", conn=conn, name=name, domain=domain)
         return client.request("DELETE", path)
 
-    @post(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/(?P<kind>blocklist|noauth)/reload")
+    @post(
+        PREFIX
+        + "/"
+        + CONN
+        + r"/instances/"
+        + NAME
+        + r"/(?P<kind>blocklist|noauth|allowlist)/reload"
+    )
     @authorize(PERM_CHANGE)
     @endpoint(api=True)
     @global_admin_only
@@ -684,3 +697,191 @@ class Handler(HttpPlugin):
         path = instance_path(name, kind, "reload")
         self._audit(f"{kind} reload", conn=conn, name=name)
         return client.request("POST", path, timeouts=(SHORT[0], 60.0))
+
+    # ------------------------------------------------ category filter (ADR-022)
+    @get(PREFIX + "/" + CONN + r"/catalog")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_catalog(self, http_context: Any, conn: str = "") -> Any:
+        """Catalog of one proxy host: age, categories with groups, sources, licences, profiles."""
+        return self._client(conn).request("GET", "/v1/catalog")
+
+    @post(PREFIX + "/" + CONN + r"/catalog/update")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_catalog_update(self, http_context: Any, conn: str = "") -> Any:
+        self._audit("catalog update", conn=conn)
+        return self._client(conn).request("POST", "/v1/catalog/update")
+
+    @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_filter_get(self, http_context: Any, conn: str = "", name: str = "") -> Any:
+        return self._client(conn).request("GET", instance_path(name, "filter"))
+
+    @put(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_filter_put(self, http_context: Any, conn: str = "", name: str = "") -> Any:
+        """Categories, schedules and SafeSearch of one instance (validated by the API)."""
+        body = _filter_body(_body(http_context))
+        self._audit(
+            "filter set", conn=conn, name=name, categories=",".join(body.get("categories") or [])
+        )
+        return self._client(conn).request(
+            "PUT", instance_path(name, "filter"), body=body, timeouts=(SHORT[0], 60.0)
+        )
+
+    @post(PREFIX + r"/filter/bulk")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_filter_bulk(self, http_context: Any) -> Any:
+        """The same filter settings on several instances, on one or more proxy servers.
+
+        One request per instance, one after the other; the answer lists every instance with
+        its own result, so one server that is down does not hide the others.
+        """
+        body = _body(http_context)
+        targets = body.get("targets")
+        if not isinstance(targets, list) or not targets or len(targets) > BULK_MAX:
+            raise EndpointReturn(
+                422,
+                {
+                    "error": "invalid",
+                    "field": "targets",
+                    "message": f"1 to {BULK_MAX} instances expected",
+                },
+            )
+        settings = _filter_body(body.get("settings"))
+        results: list[dict[str, Any]] = []
+        for target in targets:
+            target = target if isinstance(target, dict) else {}
+            conn, name = str(target.get("conn") or ""), str(target.get("name") or "")
+            row: dict[str, Any] = {"conn": conn, "name": name}
+            try:
+                found = self.store.get(conn)
+                if found is None:
+                    raise ControlPlaneError("invalid", f"unknown connection {conn!r}")
+                answer = ControlPlaneClient(found).request(
+                    "PUT", instance_path(name, "filter"), body=settings, timeouts=(SHORT[0], 60.0)
+                )
+                answer = answer if isinstance(answer, dict) else {}
+                row.update(
+                    ok=True,
+                    applied=answer.get("applied"),
+                    reason=answer.get("reason"),
+                    detail=answer.get("detail"),
+                )
+            except ControlPlaneError as exc:
+                row.update(ok=False, **exc.as_dict())
+            results.append(row)
+        self._audit(
+            "filter bulk",
+            targets=",".join(f"{r['conn']}/{r['name']}" for r in results),
+            categories=",".join(settings.get("categories") or []),
+            failed=sum(1 for r in results if not r["ok"]),
+        )
+        return {"results": results}
+
+    # ------------------------------------------- own sources and categories (per server)
+    @get(PREFIX + "/" + CONN + r"/catalog/custom")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_get(self, http_context: Any, conn: str = "") -> Any:
+        return self._client(conn).request("GET", "/v1/catalog/custom")
+
+    @post(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_add(self, http_context: Any, conn: str = "", kind: str = "") -> Any:
+        """An own category or source; the control plane validates every field."""
+        body = _body(http_context)
+        keys = (
+            ("id", "label", "description")
+            if kind == "categories"
+            else ("id", "name", "url", "format", "category", "license", "min_entries", "max_mb")
+        )
+        body = {k: body[k] for k in keys if k in body}
+        self._audit(f"own {kind} add", conn=conn, id=body.get("id"), url=body.get("url"))
+        return self._client(conn).request("POST", f"/v1/catalog/custom/{kind}", body=body)
+
+    @delete(PREFIX + "/" + CONN + r"/catalog/custom/(?P<kind>categories|sources)/(?P<item>[^/]+)")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_remove(
+        self, http_context: Any, conn: str = "", kind: str = "", item: str = ""
+    ) -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        self._audit(f"own {kind} remove", conn=conn, id=item)
+        self._client(conn).request("DELETE", f"/v1/catalog/custom/{kind}/{item}")
+        return {"removed": item}
+
+    @get(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_domains_get(self, http_context: Any, conn: str = "", item: str = "") -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        return self._client(conn).request("GET", f"/v1/catalog/custom/categories/{item}/domains")
+
+    @put(PREFIX + "/" + CONN + r"/catalog/custom/categories/(?P<item>[^/]+)/domains")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_custom_domains_put(self, http_context: Any, conn: str = "", item: str = "") -> Any:
+        if not CUSTOM_ID_RE.match(item):
+            raise EndpointReturn(422, {"error": "invalid", "field": "id", "message": "id"})
+        domains = _body(http_context).get("domains") or []
+        if not isinstance(domains, list):
+            raise EndpointReturn(
+                422, {"error": "invalid", "field": "domains", "message": "a list of domains"}
+            )
+        self._audit("own category domains", conn=conn, id=item, count=len(domains))
+        return self._client(conn).request(
+            "PUT",
+            f"/v1/catalog/custom/categories/{item}/domains",
+            body={"domains": [str(d) for d in domains]},
+        )
+
+    @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter/lookup")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_filter_lookup(self, http_context: Any, conn: str = "", name: str = "") -> Any:
+        domain = str((http_context.query or {}).get("domain") or "").strip()
+        domain_segment(domain)  # no domain: refused here, nothing is sent
+        return self._client(conn).request(
+            "GET", instance_path(name, "filter", "lookup"), query={"domain": domain}
+        )
+
+    @get(PREFIX + "/" + CONN + r"/instances/" + NAME + r"/filter/stats")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_filter_stats(self, http_context: Any, conn: str = "", name: str = "") -> Any:
+        days = _int_param(http_context, "days", 30)
+        return self._client(conn).request(
+            "GET",
+            instance_path(name, "filter", "stats"),
+            query={"days": days},
+            timeouts=(SHORT[0], 60.0),
+        )
+
+
+def _filter_body(data: Any) -> dict[str, Any]:
+    """Only the keys of the API's FilterSettings go through; the API validates the values."""
+    if not isinstance(data, dict):
+        raise EndpointReturn(
+            422, {"error": "invalid", "field": "settings", "message": "settings expected"}
+        )
+    return {k: data[k] for k in FILTER_KEYS if k in data}

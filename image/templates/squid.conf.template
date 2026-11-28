@@ -62,6 +62,25 @@ acl blocked_domains dstdomain "/run/lmnsquid/lists/blocked.domains"
 # whoever owns the address and must never put an IP on this list.
 acl noauth_domains dstdomain -n "/run/lmnsquid/lists/noauth.domains"
 
+# --- Category filter and exceptions (ADR-022) ---
+# allowed.domains = the instance's exceptions: they beat its own blocklist (empty = no change).
+# The helper decides exceptions, the protected list, the catalog categories and own lists from
+# /etc/squid/lists/filter.json and /etc/squid/catalog (both read-only mounts); without a
+# filter.json it answers ERR (no match) for everything. OK = block, with the category as a
+# transaction annotation (note) for the block page and the statistics log.
+acl allowed_domains dstdomain "/run/lmnsquid/lists/allowed.domains"
+acl allowed_sni ssl::server_name "/run/lmnsquid/lists/allowed.domains"
+external_acl_type lmn_filter ttl=60 negative_ttl=60 concurrency=100 children-max=4 children-startup=1 %DST /usr/local/bin/lmn-filter-acl
+acl filter_blocked external lmn_filter
+external_acl_type lmn_filter_sni ttl=60 negative_ttl=60 concurrency=100 children-max=2 children-startup=1 %ssl::>sni /usr/local/bin/lmn-filter-acl
+acl filter_blocked_sni external lmn_filter_sni
+acl filter_categorised note category
+# HTTP: a German block page with the reason (%o = the helper's message). HTTPS: unchanged (ADR-002).
+deny_info ERR_LMN_BLOCKED filter_blocked
+# SafeSearch (ADR-022): the container's /etc/hosts plus the instance's safesearch.hosts, built by
+# lists-sync.sh; squid connects to the SafeSearch address for these names (also for CONNECT).
+hosts_file /run/lmnsquid/hosts
+
 # --- HTTPS: SNI peek + splice (NO decryption of allowed traffic) ---
 # step1 reads the TLS ClientHello (SNI); blocked SNIs are disconnected (terminate),
 # everything else is tunneled (splice, no MITM). Also catches cases where the
@@ -77,7 +96,8 @@ acl noauth_sni ssl::server_name --client-requested "/run/lmnsquid/lists/noauth.d
 external_acl_type sni_sent ttl=3600 negative_ttl=3600 children-max=2 %ssl::>sni /usr/local/bin/sni-sent.sh
 acl tls_sni_sent external sni_sent
 ssl_bump peek step1
-ssl_bump terminate blocked_sni
+ssl_bump terminate blocked_sni !allowed_sni
+ssl_bump terminate filter_blocked_sni
 ssl_bump terminate noauth_domains !noauth_sni
 ssl_bump terminate noauth_domains !tls_sni_sent
 ssl_bump splice all
@@ -99,10 +119,12 @@ http_access deny CONNECT connect_ip_literal
 http_access deny CONNECT connect_ip6_literal
 http_access allow localhost manager        # cache manager from localhost (manual debug; healthcheck uses a 407 probe)
 http_access deny manager
-http_access deny noauth_domains blocked_domains   # listed AND blocked: the blocklist wins -> 403
+http_access deny noauth_domains blocked_domains !allowed_domains   # listed AND blocked: the blocklist wins -> 403
+http_access deny noauth_domains filter_blocked    # categories apply here too (ADR-022)
 http_access allow noauth_domains school_net       # listed + school subnet -> no proxy auth (ADR-016)
 http_access deny !authenticated            # no ticket -> 407 (Negotiate challenge)
-http_access deny blocked_domains           # blocked domain -> 403 (also for teachers)
+http_access deny blocked_domains !allowed_domains   # blocked domain -> 403 (also for teachers), unless an exception
+http_access deny filter_blocked            # category -> 403 with the block page (ADR-022)
 http_access allow authenticated role_group ${INTERNET_ACL_REF} school_net   # in role (+internet) group + subnet -> 200
 http_access deny all                       # authenticated, but not in group -> 403
 
@@ -111,6 +133,10 @@ http_access deny all                       # authenticated, but not in group -> 
 # proxy, /proc/self/fd is no longer reachable -> /dev/stdout fails. The entrypoint
 # mirrors the access log via `tail -F` to the container stdout (-> docker/lmnsquid logs).
 cache_dir ufs /var/spool/squid ${CACHE_SIZE_MB} 16 256
+# Statistics without persons (ADR-022): only the day and the category of a filtered request, no
+# user, no address. Before the access log line: "access_log none" there would end the logging.
+logformat lmnfilter %{%Y-%m-%d}tl %{category}note
+access_log stdio:/var/log/squid/filter.log lmnfilter filter_categorised
 ${ACCESS_LOG_DIRECTIVE}
 cache_log /var/log/squid/cache.log
 

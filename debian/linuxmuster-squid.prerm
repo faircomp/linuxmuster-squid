@@ -9,6 +9,8 @@ set -e
 # (postrm). Up to 7.3.6 remove also disabled it.
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop linuxmuster-squid.service >/dev/null || true
+    deb-systemd-invoke stop linuxmuster-squid-catalog.timer \
+        linuxmuster-squid-catalog.service >/dev/null || true
 fi
 #DEBHELPER#
 exit 0

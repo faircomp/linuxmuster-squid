@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -42,10 +43,32 @@ def _get_client() -> httpx.Client:
     )
 
 
+def error_lines(status: int, text: str) -> list[str]:
+    """An error answer as readable lines: one per invalid field of a 422, else the sentence."""
+    try:
+        detail = json.loads(text).get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, list):
+        lines = []
+        for item in detail:
+            if not isinstance(item, dict):
+                continue
+            loc = [str(x) for x in item.get("loc") or [] if x not in ("body", "query", "path")]
+            msg = str(item.get("msg") or "invalid").removeprefix("Value error, ")
+            lines.append(f"error {status}: {'.'.join(loc) or 'input'}: {msg}")
+        if lines:
+            return lines
+    if isinstance(detail, str) and detail:
+        return [f"error {status}: {detail}"]
+    return [f"error {status}: {text.strip() or 'no details'}"]
+
+
 def _emit(resp: httpx.Response) -> None:
-    """Print the response as pretty JSON; exit non-zero on HTTP error."""
+    """Print the response as pretty JSON; exit non-zero on HTTP error (readable lines)."""
     if resp.status_code >= 400:
-        typer.secho(f"error {resp.status_code}: {resp.text}", fg=typer.colors.RED, err=True)
+        for line in error_lines(resp.status_code, resp.text):
+            typer.secho(line, fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
     if resp.status_code == 204 or not resp.content:
         typer.echo("ok")
@@ -229,6 +252,420 @@ def noauth_reload(ctx: typer.Context) -> None:
     """Apply the list without a restart; fails if the instance's image ignores the list."""
     with _get_client() as c:
         _emit(c.post(f"/v1/instances/{ctx.obj}/noauth/reload"))
+
+
+allowlist_app = typer.Typer(
+    help="Per-instance exceptions (ADR-022): a listed domain and its subdomains are let through "
+    "although the instance's blocklist or a filter category names them. "
+    "Changes take effect after `reload`.",
+    no_args_is_help=True,
+)
+app.add_typer(allowlist_app, name="allowlist")
+
+
+@allowlist_app.callback()
+def _allowlist(ctx: typer.Context, name: str = typer.Argument(..., help="instance name")) -> None:
+    """Manage the exceptions of one instance: list | add <domain> | remove <domain> | reload."""
+    ctx.obj = name
+
+
+@allowlist_app.command("list")
+def allowlist_list(ctx: typer.Context) -> None:
+    """Show the exceptions."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/allowlist"))
+
+
+@allowlist_app.command("add")
+def allowlist_add(ctx: typer.Context, domain: str) -> None:
+    """Except a domain and all its subdomains (then `reload`)."""
+    with _get_client() as c:
+        _emit(c.post(f"/v1/instances/{ctx.obj}/allowlist", json={"domain": domain}))
+
+
+@allowlist_app.command("remove")
+def allowlist_remove(ctx: typer.Context, domain: str) -> None:
+    """Remove an exception (then `reload`)."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/instances/{ctx.obj}/allowlist/{quote(domain, safe='')}"))
+
+
+@allowlist_app.command("reload")
+def allowlist_reload(ctx: typer.Context) -> None:
+    """Apply the exceptions without a restart; fails if the instance's image ignores them."""
+    with _get_client() as c:
+        _emit(c.post(f"/v1/instances/{ctx.obj}/allowlist/reload"))
+
+
+catalog_app = typer.Typer(
+    help="The host-wide category catalog of the filter (ADR-022): UT1 (CC BY-SA 4.0) and "
+    "HaGeZi (GPL-3.0) lists, downloaded on this host, rebuilt nightly by a systemd timer.",
+    no_args_is_help=True,
+)
+app.add_typer(catalog_app, name="catalog")
+
+
+@catalog_app.command("status")
+def catalog_status() -> None:
+    """Age, size, categories, sources and licences, the last update run and the profiles;
+    sources whose current download was refused are listed at the end."""
+    with _get_client() as c:
+        resp = c.get("/v1/catalog")
+    _emit(resp)
+    _print_problems(resp.json())
+
+
+def _print_problems(info: dict[str, Any]) -> None:
+    for item in info.get("problems") or []:
+        what = "last good list used" if item.get("state") == "stale" else "not in the catalog"
+        typer.secho(
+            f"warning: source {item['source']} ({what} for {item.get('age_days', 0):.1f} days): "
+            f"{item.get('error')}",
+            fg=typer.colors.RED if item.get("old") else typer.colors.YELLOW,
+            err=True,
+        )
+
+
+@catalog_app.command("update")
+def catalog_update(
+    wait: bool = typer.Option(False, "--wait", help="wait for the build and show its result"),
+) -> None:
+    """Download the sources and build a new catalog (in the background, about a minute)."""
+    with _get_client() as c:
+        resp = c.post("/v1/catalog/update")
+        if not wait or resp.status_code >= 400:
+            _emit(resp)
+            return
+        for _ in range(1800):
+            time.sleep(2)
+            info = c.get("/v1/catalog")
+            if info.status_code >= 400 or not info.json().get("building"):
+                break
+        if info.status_code >= 400:
+            _emit(info)
+        last = info.json().get("last_run", {})
+        typer.echo(json.dumps(last, indent=2, ensure_ascii=False))
+        _print_problems(info.json())
+        if last.get("state") != "ok":
+            raise typer.Exit(1)
+
+
+@catalog_app.command("categories")
+def catalog_categories() -> None:
+    """Categories by group: id, label, entries, variants (* = default), sources and licences."""
+    with _get_client() as c:
+        resp = c.get("/v1/catalog")
+        if resp.status_code >= 400:
+            _emit(resp)
+        info = resp.json()
+    labels = {g["id"]: g["label"] for g in info.get("groups", [])}
+    for group in info.get("groups", []):
+        cats = [x for x in info.get("categories", []) if x["group"] == group["id"]]
+        if not cats:
+            continue
+        typer.echo(f"\n{labels[group['id']]}")
+        for cat in cats:
+            count = cat.get("count")
+            typer.echo(f"  {cat['id']:<22} {cat['label']} ({'-' if count is None else count})")
+            for var in cat.get("variants", []):
+                srcs = ", ".join(f"{s['name']} [{s['license']}]" for s in var["sources"])
+                mark = "*" if var["default"] else " "
+                vid = var["id"] or "-"
+                typer.echo(f"     {mark} {vid:<10} {srcs}")
+
+
+custom_app = typer.Typer(
+    help="Own list sources (URL, https only, checked like the packaged ones) and own categories "
+    "with a hand-entered domain list (effective at once). Use them like any category.",
+    no_args_is_help=True,
+)
+catalog_app.add_typer(custom_app, name="own")
+
+
+@custom_app.command("show")
+def own_show() -> None:
+    """Own sources and categories."""
+    with _get_client() as c:
+        _emit(c.get("/v1/catalog/custom"))
+
+
+@custom_app.command("add-category")
+def own_add_category(
+    cat_id: str = typer.Argument(..., help="own_<name>"),
+    label: str = typer.Option(..., help="name shown in the WebUI and on the block page"),
+    description: str = typer.Option(""),
+) -> None:
+    """Create an own category."""
+    with _get_client() as c:
+        _emit(
+            c.post(
+                "/v1/catalog/custom/categories",
+                json={"id": cat_id, "label": label, "description": description},
+            )
+        )
+
+
+@custom_app.command("remove-category")
+def own_remove_category(cat_id: str) -> None:
+    """Remove an own category with its list and its own sources."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/catalog/custom/categories/{quote(cat_id, safe='')}"))
+
+
+@custom_app.command("domains")
+def own_domains(
+    cat_id: str,
+    add: list[str] = typer.Option([], "--add", help="domain (repeat)"),
+    remove: list[str] = typer.Option([], "--remove", help="domain (repeat)"),
+) -> None:
+    """Show or change the domain list of an own category (effective after up to ~60 s)."""
+    url = f"/v1/catalog/custom/categories/{quote(cat_id, safe='')}/domains"
+    with _get_client() as c:
+        resp = c.get(url)
+        if resp.status_code >= 400 or not (add or remove):
+            _emit(resp)
+            return
+        domains = [d for d in resp.json()["domains"] if d not in remove] + list(add)
+        _emit(c.put(url, json={"domains": domains}))
+
+
+@custom_app.command("add-source")
+def own_add_source(
+    src_id: str = typer.Argument(..., help="own-<name>"),
+    url: str = typer.Option(..., help="https URL of the list"),
+    category: str = typer.Option(..., help="category id (packaged or own_...)"),
+    license_: str = typer.Option(..., "--license", help="licence of the list (shown to users)"),
+    name: Optional[str] = typer.Option(None),
+    fmt: str = typer.Option(
+        "domains", "--format", help="domains | hosts | wildcard | adblock | rpz"
+    ),
+    min_entries: int = typer.Option(10, help="fewer entries = download refused"),
+    max_mb: int = typer.Option(50, help="size limit of the download"),
+) -> None:
+    """Add a list source; the catalog is updated in the background."""
+    body = {
+        "id": src_id,
+        "name": name or src_id,
+        "url": url,
+        "category": category,
+        "license": license_,
+        "format": fmt,
+        "min_entries": min_entries,
+        "max_mb": max_mb,
+    }
+    with _get_client() as c:
+        _emit(c.post("/v1/catalog/custom/sources", json=body))
+
+
+@custom_app.command("remove-source")
+def own_remove_source(src_id: str) -> None:
+    """Remove an own source (gone from the catalog at the next update)."""
+    with _get_client() as c:
+        _emit(c.delete(f"/v1/catalog/custom/sources/{quote(src_id, safe='')}"))
+
+
+@catalog_app.command("lookup")
+def catalog_lookup(domain: str) -> None:
+    """The categories and sources that list a domain (independent of an instance)."""
+    with _get_client() as c:
+        _emit(c.get("/v1/catalog/lookup", params={"domain": domain}))
+
+
+filter_app = typer.Typer(
+    help="Per-instance filter (ADR-022): categories and their variants, schedules, SafeSearch, "
+    '"why is X blocked?" and statistics. Changes apply at once to a running instance.',
+    no_args_is_help=True,
+)
+app.add_typer(filter_app, name="filter")
+
+
+@filter_app.callback()
+def _filter(ctx: typer.Context, name: str = typer.Argument(..., help="instance name")) -> None:
+    """Manage the filter of one instance."""
+    ctx.obj = name
+
+
+@filter_app.command("show")
+def filter_show(ctx: typer.Context) -> None:
+    """Show categories, variants, schedules and SafeSearch."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter"))
+
+
+def _put_settings(c: httpx.Client, name: str, settings: dict[str, Any]) -> None:
+    settings = {k: v for k, v in settings.items() if k != "timezone"}  # read-only
+    resp = c.put(f"/v1/instances/{name}/filter", json=settings)
+    _emit(resp)
+    body = resp.json()
+    for item in body.get("warnings") or []:
+        typer.secho(
+            f"warning: {item['label']}: {item['warning']}", fg=typer.colors.YELLOW, err=True
+        )
+    if body.get("missing_sources"):
+        started = "started" if body.get("catalog_update_started") else "needed"
+        typer.secho(
+            f"note: lists not in the catalog yet ({', '.join(body['missing_sources'])}): "
+            f"catalog update {started}",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
+
+
+def _current(c: httpx.Client, name: str) -> dict[str, Any]:
+    resp = c.get(f"/v1/instances/{name}/filter")
+    if resp.status_code >= 400:
+        _emit(resp)
+    return dict(resp.json()["settings"])
+
+
+@filter_app.command("set")
+def filter_set(
+    ctx: typer.Context,
+    category: list[str] = typer.Option(
+        [], "--category", help="category id (repeat); replaces the active set"
+    ),
+    add: list[str] = typer.Option([], "--add", help="activate a category (repeat)"),
+    remove: list[str] = typer.Option([], "--remove", help="deactivate a category (repeat)"),
+    none: bool = typer.Option(False, "--none", help="deactivate every category"),
+    variant: list[str] = typer.Option(
+        [],
+        "--variant",
+        help="<category>=<variant> (repeat), e.g. ads=normal; ids: `catalog categories`",
+    ),
+    google: Optional[bool] = typer.Option(None, help="SafeSearch for Google search"),
+    youtube: Optional[str] = typer.Option(
+        None, help="YouTube restricted mode: off|strict|moderate"
+    ),
+    bing: Optional[bool] = typer.Option(None, help="SafeSearch for Bing"),
+    duckduckgo: Optional[bool] = typer.Option(None, help="SafeSearch for DuckDuckGo"),
+    ecosia: Optional[bool] = typer.Option(None, help="SafeSearch for Ecosia"),
+    brave: Optional[bool] = typer.Option(None, help="SafeSearch for Brave Search"),
+) -> None:
+    """Change categories and SafeSearch; only what you pass changes. Ids: `catalog status`."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        cats: list[str] = [] if none else (list(category) or list(settings["categories"]))
+        cats += [x for x in add if x not in cats]
+        cats = [x for x in cats if x not in remove]
+        settings["categories"] = cats
+        for item in variant:
+            cat_id, sep, var_id = item.partition("=")
+            if not sep or not cat_id or not var_id:
+                typer.secho(f"--variant {item!r}: expected <category>=<variant>", err=True)
+                raise typer.Exit(2)
+            settings.setdefault("variants", {})[cat_id] = var_id
+        settings["schedules"] = {k: v for k, v in settings["schedules"].items() if k in cats}
+        safe = settings["safesearch"]
+        for key, value in (
+            ("google", google),
+            ("youtube", youtube),
+            ("bing", bing),
+            ("duckduckgo", duckduckgo),
+            ("ecosia", ecosia),
+            ("brave", brave),
+        ):
+            if value is not None:
+                safe[key] = value
+        _put_settings(c, ctx.obj, settings)
+
+
+def profile_diff(current: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
+    """What applying ``profile`` changes in ``current`` (the preview before applying)."""
+    now, new = set(current.get("categories") or []), set(profile.get("categories") or [])
+    safe_now = current.get("safesearch") or {}
+    safe_new = profile.get("safesearch") or {}
+    return {
+        "categories_on": sorted(new - now),
+        "categories_off": sorted(now - new),
+        "variants_reset": sorted((current.get("variants") or {}).keys() & new),
+        "schedules_dropped": sorted(current.get("schedules") or {}),
+        "safesearch": {
+            k: [safe_now.get(k), v] for k, v in safe_new.items() if safe_now.get(k) != v
+        },
+    }
+
+
+@filter_app.command("profile")
+def filter_profile(
+    ctx: typer.Context,
+    profile: str = typer.Argument(..., help="students | primary | teachers | staff | guests"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="only show what would change"),
+) -> None:
+    """Apply a profile: its categories (default variants) and SafeSearch replace the current
+    ones, schedules are dropped. --dry-run shows the changes first."""
+    with _get_client() as c:
+        catalog = c.get("/v1/catalog")
+        if catalog.status_code >= 400:
+            _emit(catalog)
+        profiles = catalog.json().get("profiles", {})
+        if profile not in profiles:
+            typer.secho(
+                f"unknown profile {profile!r}; known: {', '.join(profiles)}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(1)
+        chosen = profiles[profile]
+        current = _current(c, ctx.obj)
+        if dry_run:
+            typer.echo(json.dumps(profile_diff(current, chosen), indent=2, ensure_ascii=False))
+            return
+        _put_settings(
+            c,
+            ctx.obj,
+            {
+                "categories": chosen["categories"],
+                "variants": chosen.get("variants", {}),
+                "schedules": {},
+                "safesearch": chosen.get("safesearch", {}),
+            },
+        )
+
+
+@filter_app.command("schedule")
+def filter_schedule(
+    ctx: typer.Context,
+    category: str,
+    days: str = typer.Option(..., help="e.g. mo,tu,we,th,fr"),
+    start: str = typer.Option(..., "--from", help="HH:MM"),
+    end: str = typer.Option(..., "--to", help="HH:MM"),
+    replace: bool = typer.Option(False, help="replace the category's windows instead of adding"),
+) -> None:
+    """Block an active category only inside time windows, in the zone filter_timezone of
+    config.yml (default Europe/Berlin; `filter show` names it), not the host's clock zone."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        window = {
+            "days": [d.strip() for d in days.split(",") if d.strip()],
+            "start": start,
+            "end": end,
+        }
+        windows = [] if replace else list(settings["schedules"].get(category, []))
+        settings["schedules"][category] = [*windows, window]
+        _put_settings(c, ctx.obj, settings)
+
+
+@filter_app.command("unschedule")
+def filter_unschedule(ctx: typer.Context, category: str) -> None:
+    """Block the category all the time again (drop its windows)."""
+    with _get_client() as c:
+        settings = _current(c, ctx.obj)
+        settings["schedules"].pop(category, None)
+        _put_settings(c, ctx.obj, settings)
+
+
+@filter_app.command("lookup")
+def filter_lookup(ctx: typer.Context, domain: str) -> None:
+    """Why is a domain blocked (or not) for this instance: rule, category, list entry, source."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter/lookup", params={"domain": domain}))
+
+
+@filter_app.command("stats")
+def filter_stats(ctx: typer.Context, days: int = typer.Option(30)) -> None:
+    """Filtered requests per day and category (no users, no addresses)."""
+    with _get_client() as c:
+        _emit(c.get(f"/v1/instances/{ctx.obj}/filter/stats", params={"days": days}))
 
 
 @app.command()

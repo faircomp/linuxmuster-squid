@@ -12,7 +12,10 @@ if [ "$1" = "purge" ]; then
     # remove, no unmask on purge since debhelper 13.10). deb-systemd-helper comes with
     # init-system-helpers, which is Essential.
     deb-systemd-helper purge linuxmuster-squid.service >/dev/null || true
+    deb-systemd-helper purge linuxmuster-squid-catalog.timer >/dev/null || true
     rm -rf /opt/linuxmuster-squid
+    # /var/lib/linuxmuster-squid holds the instances' git log, the category catalog and its
+    # downloads (ADR-022).
     rm -rf /etc/linuxmuster-squid /var/lib/linuxmuster-squid
     # The safe.directory entry the postinst added for the instances repo.
     if command -v git >/dev/null 2>&1; then

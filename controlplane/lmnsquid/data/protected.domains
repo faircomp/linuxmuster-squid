@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Never blocked by a CATEGORY (ADR-022): a name here and its subdomains pass the category filter
+# whatever a downloaded list says. The instance's own blocklist still applies.
+# Extend it in /etc/linuxmuster-squid/protected.domains (same format); both are merged into
+# /var/lib/linuxmuster-squid/catalog/protected.domains on every catalog update and filter change.
+# Sources: Microsoft "Manage connection endpoints for Windows 11 Enterprise" (2026-06-16) and
+# "Microsoft 365 URLs and IP address ranges", Google Workspace for Education / YouTube admin help,
+# work/linuxmuster-squid/recherche-filterlisten.md section 2.3.
+
+# linuxmuster.net, edulution, IServ
+linuxmuster.net
+edulution.io
+iserv.de
+
+# Windows Update, Delivery Optimization, activation, Defender, root certificates
+update.microsoft.com
+windowsupdate.com
+delivery.mp.microsoft.com
+prod.do.dsp.mp.microsoft.com
+tsfe.trafficshaping.dsp.mp.microsoft.com
+licensing.mp.microsoft.com
+wdcp.microsoft.com
+smartscreen-prod.microsoft.com
+definitionupdates.microsoft.com
+login.live.com
+
+# Microsoft 365 / Teams (core endpoints, "Optimize" and "Allow")
+login.microsoftonline.com
+login.microsoft.com
+office.com
+office.net
+office365.com
+outlook.office.com
+outlook.office365.com
+sharepoint.com
+onedrive.com
+teams.microsoft.com
+lync.com
+microsoftonline.com
+
+# Google Workspace for Education; YouTube stays reachable (Restricted Mode through SafeSearch)
+accounts.google.com
+googleapis.com
+gstatic.com
+youtube.com
+ytimg.com
+googlevideo.com
+youtubeeducation.com
+
+# Certificate status (OCSP/CRL) of the big CAs
+ocsp.digicert.com
+crl3.digicert.com
+crl4.digicert.com
+lencr.org
+ocsp.sectigo.com
+ocsp.globalsign.com
+ocsp.pki.goog

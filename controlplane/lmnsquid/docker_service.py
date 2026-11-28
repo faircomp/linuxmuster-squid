@@ -18,6 +18,7 @@ from docker.models.containers import Container
 from docker.types import LogConfig, Mount
 
 from .blocklist import CONTAINER_DIR, Blocklist, noauth_list
+from .filters import FilterStore
 from .models import KRB5_CLOCKSKEW_DEFAULT, Instance
 
 logger = logging.getLogger("lmnsquid.docker")
@@ -81,6 +82,15 @@ _RELOAD = (
     f"exec squid -k reconfigure -f {_SQUID_CONF}"
 )
 _NOTICE_PREFIX = "linuxmuster-squid: "
+# The host-wide category catalog, mounted read-only into every container (ADR-022).
+CATALOG_CONTAINER_DIR = "/etc/squid/catalog"
+FILTER_LABEL = "org.faircomp.linuxmuster-squid.filter"
+# Anonymous filter statistics (day + category per filtered request) summed per day; the
+# category ids are the catalog's ([a-z0-9_]), nothing from a request is in this text.
+_FILTER_STATS = (
+    "zcat -f /var/log/squid/filter.log* 2>/dev/null"
+    " | awk 'NF == 2 { c[$1 \" \" $2]++ } END { for (k in c) print k, c[k] }'"
+)
 # Container label carrying the fingerprint of everything the container was created
 # from; a container whose label matches the desired spec is left alone by
 # ensure_running (reconcile is a no-op for it), one without or with another
@@ -105,6 +115,8 @@ class DockerService:
         blocklists_dir: str = "/etc/linuxmuster-squid/blocklists",
         health_timeout: float = 90.0,
         poll_interval: float = 2.0,
+        catalog_dir: str = "/var/lib/linuxmuster-squid/catalog",
+        filter_timezone: Optional[str] = None,
     ) -> None:
         self.docker_host: Optional[str] = docker_host
         self.secrets_dir: str = secrets_dir
@@ -113,6 +125,8 @@ class DockerService:
         self.log_max_file: int = log_max_file
         self.blocklist = Blocklist(blocklists_dir)
         self.noauth = noauth_list(blocklists_dir)
+        self.filters = FilterStore(blocklists_dir, filter_timezone)
+        self.catalog_dir = catalog_dir
         self.health_timeout = health_timeout
         self.poll_interval = poll_interval
         self.client: docker.DockerClient = (
@@ -214,6 +228,9 @@ class DockerService:
                     "bind": CONTAINER_DIR,
                     "mode": "ro",
                 },
+                # The category catalog (ADR-022); a directory, so the atomic switch of
+                # current.sqlite on the host reaches the container.
+                os.path.realpath(self.catalog_dir): {"bind": CATALOG_CONTAINER_DIR, "mode": "ro"},
                 f"lmnsquid-cache-{inst.name}": {"bind": "/var/spool/squid", "mode": "rw"},
                 f"lmnsquid-logs-{inst.name}": {"bind": "/var/log/squid", "mode": "rw"},
             },
@@ -255,6 +272,10 @@ class DockerService:
         # one is an empty list to lists-sync.sh, which reads it again on every reload).
         self.blocklist.ensure(inst.name)
         self.noauth.ensure(inst.name)
+        # The catalog directory must exist before Docker mounts it (else Docker creates a
+        # root-owned one); SafeSearch addresses are resolved again for a new container.
+        os.makedirs(self.catalog_dir, mode=0o755, exist_ok=True)
+        self.filters.refresh_safesearch(inst.name)
 
         cname = inst.container_name
         existing = self._get(inst.name)
@@ -437,6 +458,27 @@ class DockerService:
             raise RuntimeError(f"cannot read {_SQUID_CONF} (exit {exit_code}): {text.strip()}")
         return exit_code == 0
 
+    def filter_active(self, name: str) -> bool:
+        """Whether the running squid has the category filter (ADR-022) in its configuration.
+
+        Not so for an image from before it; same preconditions and errors as :meth:`reload`.
+        """
+        container = self._running(name)
+        exit_code, text = self._exec(
+            container, ["grep", "-qF", "external_acl_type lmn_filter ", _SQUID_CONF]
+        )
+        if exit_code not in (0, 1):
+            raise RuntimeError(f"cannot read {_SQUID_CONF} (exit {exit_code}): {text.strip()}")
+        return exit_code == 0
+
+    def filter_stats(self, name: str) -> str:
+        """``<day> <category> <count>`` lines from the filter statistics log (needs exec)."""
+        container = self._running(name)
+        exit_code, text = self._exec(container, ["sh", "-c", _FILTER_STATS])
+        if exit_code != 0:
+            raise RuntimeError(f"filter statistics exited {exit_code}: {text.strip()}")
+        return text
+
     def reload(self, name: str) -> dict[str, Any]:
         """Make the running squid re-read squid.conf and its ACL list files (both lists).
 
@@ -493,6 +535,7 @@ class DockerService:
         image_obj = container.image
         if image_obj is not None and image_obj.tags:
             image = image_obj.tags[0]
+        labels = (getattr(image_obj, "labels", None) or {}) if image_obj is not None else {}
 
         return {
             "name": name,
@@ -500,6 +543,8 @@ class DockerService:
             "running": running,
             "health": health,
             "image": image,
+            # the data-plane image has the category filter (label set by image/Dockerfile)
+            "filter_capable": bool(labels.get(FILTER_LABEL)),
         }
 
     def logs(

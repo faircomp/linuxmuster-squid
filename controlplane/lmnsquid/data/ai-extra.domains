@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Host names of AI services that UT1 `ai` does not cover as a whole domain (2026-11-24). Only
+# names: a path such as deepl.com/write cannot be filtered without decrypting HTTPS, and AI
+# features inside allowed services (Copilot in Microsoft 365, Gemini in Google Workspace,
+# AI answers in Google search) cannot be told apart by name.
+chat.openai.com
+api.openai.com
+chat.mistral.ai
+le-chat.mistral.ai
+copilot.cloud.microsoft
+gemini.google
+aistudio.google.com
+notebooklm.google.com
+meta.ai
+chat.deepseek.com
+chat.qwen.ai

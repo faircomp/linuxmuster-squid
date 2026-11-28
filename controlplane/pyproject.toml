@@ -43,9 +43,14 @@ dev = [
 [project.scripts]
 lmnsquid-api = "lmnsquid.main:main"
 lmnsquid = "lmnsquid.cli:main"
+lmnsquid-catalog = "lmnsquid.catalog:main"
 
 [tool.setuptools.packages.find]
 include = ["lmnsquid*"]
+
+[tool.setuptools.package-data]
+# Category catalog description and the packaged lists (ADR-022).
+lmnsquid = ["data/*.yml", "data/*.domains", "data/*.txt"]
 
 [tool.ruff]
 line-length = 100

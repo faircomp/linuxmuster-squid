@@ -32,6 +32,14 @@ MAX_BODY = 16 * 1024 * 1024
 # The answer of the control plane's ClientAllowlist (controlplane/lmnsquid/tls.py).
 ALLOWLIST_DETAIL = "client address not allowed"
 
+# What a control plane without the requested endpoint answers (FastAPI's default 404 body); an
+# unknown instance answers with its own sentence instead.
+NO_ROUTE = "Not Found"
+TOO_OLD = (
+    "Control Plane zu alt: der Proxy kennt diese Funktion noch nicht. Erst linuxmuster-squid "
+    "auf dem Proxy aktualisieren."
+)
+
 SHORT = (3.0, 10.0)  # connect, read: overview, status, lists -- never block the page long
 LONG = (5.0, 900.0)  # create/patch/update/rollback/reconcile: health-gated, may take minutes
 
@@ -39,7 +47,8 @@ LONG = (5.0, 900.0)  # create/patch/update/rollback/reconcile: health-gated, may
 class ControlPlaneError(Exception):
     """A request that did not succeed, in words an admin can act on.
 
-    ``kind``: ``unreachable``, ``timeout``, ``fingerprint``, ``tls``, ``auth`` (the control
+    ``kind``: ``too_old`` (the control plane lacks the endpoint, 404 without a sentence),
+    ``unreachable``, ``timeout``, ``fingerprint``, ``tls``, ``auth`` (the control
     plane refused the token), ``allowlist`` (its TLS listener refused this client's address,
     ``tls_allowed_clients``), ``http`` (any other error status) or ``invalid`` (bad input
     caught before sending).
@@ -62,6 +71,8 @@ class ControlPlaneError(Exception):
         """
         if self.kind == "invalid":
             return 422
+        if self.kind == "too_old":
+            return 409
         if self.kind == "timeout":
             return 504
         if self.kind == "http" and self.status in (400, 404, 409, 422):
@@ -224,6 +235,8 @@ class ControlPlaneClient:
                     resp.status,
                     detail,
                 )
+            if resp.status == 404 and detail == NO_ROUTE:
+                raise ControlPlaneError("too_old", TOO_OLD, resp.status)
             raise ControlPlaneError(
                 "http", f"{self.conn.url}: {resp.status} {resp.reason}", resp.status, detail
             )

@@ -122,6 +122,35 @@ services:
     cap_add: ["SETUID", "SETGID", "DAC_OVERRIDE", "CHOWN"]
     security_opt: ["no-new-privileges:true"]
 
+  # Category filter (ADR-022): the instance's list directory and a small real catalog, both made
+  # by e2e_kerberos.sh in a temporary directory (LMNSQUID_E2E_FILTER_DIR), mounted like the
+  # control plane does it.
+  squid-filter:
+    image: linuxmuster-squid:dev
+    hostname: squid7.example.internal
+    depends_on: [samba-dc, squid]
+    environment:
+      INSTANCE: "e2e-filter"
+      VISIBLE_HOSTNAME: "squid7.example.internal"
+      REALM: "EXAMPLE.INTERNAL"
+      AD_GROUP: "teachers"
+      SCHOOL_SUBNETS: "10.228.0.30/32"
+      KEYTAB: "/shared/squid.keytab"
+      CACHE_SIZE_MB: "200"
+    dns: ["10.228.0.2"]
+    networks:
+      e2e:
+        ipv4_address: 10.228.0.16
+    volumes:
+      - shared:/shared:ro
+      - ${LMNSQUID_E2E_FILTER_DIR:-./filter-not-prepared}/lists:/etc/squid/lists:ro
+      - ${LMNSQUID_E2E_FILTER_DIR:-./filter-not-prepared}/catalog:/etc/squid/catalog:ro
+    read_only: true
+    tmpfs: ["/run", "/tmp", "/var/log/squid", "/var/spool/squid"]
+    cap_drop: ["ALL"]
+    cap_add: ["SETUID", "SETGID", "DAC_OVERRIDE", "CHOWN"]
+    security_opt: ["no-new-privileges:true"]
+
   # Domains without proxy auth (ADR-016): the list directory mounted like the control plane
   # does it; school_net is the test client alone, so a request from any other container is
   # "outside the school subnets".

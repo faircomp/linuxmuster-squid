@@ -26,11 +26,14 @@ RUN apt-get update \
       libsasl2-modules-gssapi-mit \
       openssl \
       logrotate \
+      python3 \
+      tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /etc/squid/lists /etc/squid/templates /var/log/squid /var/spool/squid \
  && chown -R proxy:proxy /var/log/squid /var/spool/squid \
  && : > /etc/squid/lists/blocked.domains \
- && : > /etc/squid/lists/noauth.domains
+ && : > /etc/squid/lists/noauth.domains \
+ && mkdir -p /etc/squid/catalog
 
 # Fail the build early if a helper we rely on is missing (all verified present in
 # the noble squid-openssl / squidclient packages). NOTE: ntlm_auth (if ever needed
@@ -50,8 +53,18 @@ COPY entrypoint.sh   /usr/local/bin/entrypoint.sh
 COPY healthcheck.sh  /usr/local/bin/healthcheck.sh
 COPY sni-sent.sh     /usr/local/bin/sni-sent.sh
 COPY lists-sync.sh   /usr/local/bin/lists-sync.sh
+# Category filter (ADR-022): the external ACL helper, its decision module (a byte-identical copy
+# of controlplane/lmnsquid/filterdecision.py) and the HTTP block page. python3 brings sqlite3;
+# tzdata the zones for the schedules.
+# The control plane reads this label to tell an instance that its image cannot filter.
+LABEL org.faircomp.linuxmuster-squid.filter="2"
+COPY lmn-filter-acl  /usr/local/bin/lmn-filter-acl
+COPY lmn_filterdecision.py /usr/local/bin/lmn_filterdecision.py
+COPY errors/ERR_LMN_BLOCKED /usr/share/squid/errors/templates/ERR_LMN_BLOCKED
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/sni-sent.sh \
-      /usr/local/bin/lists-sync.sh
+      /usr/local/bin/lists-sync.sh /usr/local/bin/lmn-filter-acl \
+ && chmod 0644 /usr/local/bin/lmn_filterdecision.py \
+ && /usr/bin/python3 -I -c 'import sqlite3, zoneinfo; zoneinfo.ZoneInfo("Europe/Berlin")'
 
 EXPOSE 3128
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
