@@ -17,6 +17,7 @@ from docker.errors import APIError, ImageNotFound, NotFound
 from docker.models.containers import Container
 from docker.types import LogConfig, Mount
 
+from . import activity
 from .blocklist import CONTAINER_DIR, Blocklist, noauth_list
 from .filters import FilterStore
 from .models import KRB5_CLOCKSKEW_DEFAULT, Instance
@@ -117,6 +118,7 @@ class DockerService:
         poll_interval: float = 2.0,
         catalog_dir: str = "/var/lib/linuxmuster-squid/catalog",
         filter_timezone: Optional[str] = None,
+        activity_spool_dir: str = "/var/spool/linuxmuster-squid/activity",
     ) -> None:
         self.docker_host: Optional[str] = docker_host
         self.secrets_dir: str = secrets_dir
@@ -127,6 +129,7 @@ class DockerService:
         self.noauth = noauth_list(blocklists_dir)
         self.filters = FilterStore(blocklists_dir, filter_timezone)
         self.catalog_dir = catalog_dir
+        self.activity_spool_dir = activity_spool_dir
         self.health_timeout = health_timeout
         self.poll_interval = poll_interval
         self.client: docker.DockerClient = (
@@ -192,6 +195,9 @@ class DockerService:
         # the spec fingerprint, so instances at the default are not replaced on upgrade.
         if inst.krb5_clockskew_seconds != KRB5_CLOCKSKEW_DEFAULT:
             env["KRB5_CLOCKSKEW_SECONDS"] = str(inst.krb5_clockskew_seconds)
+        # Activity log (ADR-023): only while on, so the spec of every other instance is unchanged.
+        if inst.activity_log_enabled:
+            env["ACTIVITY_LOG_ENABLED"] = "1"
         return env
 
     def spec_for(self, inst: Instance) -> dict[str, Any]:
@@ -208,6 +214,23 @@ class DockerService:
         keytab_host_path = os.path.realpath(os.path.join(secrets_root, inst.keytab_secret))
         if os.path.commonpath([secrets_root, keytab_host_path]) != secrets_root:
             raise ValueError(f"keytab_secret escapes secrets_dir: {inst.keytab_secret!r}")
+        volumes: dict[str, dict[str, str]] = {
+            keytab_host_path: {"bind": env["KEYTAB"], "mode": "ro"},
+            # Per-instance blocklist directory (see blocklist.py for why the directory).
+            os.path.realpath(self.blocklist.dir_for(inst.name)): {
+                "bind": CONTAINER_DIR,
+                "mode": "ro",
+            },
+            # The category catalog (ADR-022); a directory, so the atomic switch of
+            # current.sqlite on the host reaches the container.
+            os.path.realpath(self.catalog_dir): {"bind": CATALOG_CONTAINER_DIR, "mode": "ro"},
+            f"lmnsquid-cache-{inst.name}": {"bind": "/var/spool/squid", "mode": "rw"},
+            f"lmnsquid-logs-{inst.name}": {"bind": "/var/log/squid", "mode": "rw"},
+        }
+        if inst.activity_log_enabled:
+            # The activity log's spool (ADR-023): mounted only while the log is on.
+            spool = os.path.realpath(activity.spool_dir(self.activity_spool_dir, inst.name))
+            volumes[spool] = {"bind": activity.SPOOL_CONTAINER_DIR, "mode": "rw"}
         return {
             "image": inst.image,
             "hostname": inst.visible_hostname,
@@ -221,19 +244,7 @@ class DockerService:
             # Docker json-log is capped (only the live view); the durable, gzip-rotated
             # history lives in the persistent log volume (logrotate, LOG_RETENTION_DAYS).
             "log_config": {"max-size": self.log_max_size, "max-file": str(self.log_max_file)},
-            "volumes": {
-                keytab_host_path: {"bind": env["KEYTAB"], "mode": "ro"},
-                # Per-instance blocklist directory (see blocklist.py for why the directory).
-                os.path.realpath(self.blocklist.dir_for(inst.name)): {
-                    "bind": CONTAINER_DIR,
-                    "mode": "ro",
-                },
-                # The category catalog (ADR-022); a directory, so the atomic switch of
-                # current.sqlite on the host reaches the container.
-                os.path.realpath(self.catalog_dir): {"bind": CATALOG_CONTAINER_DIR, "mode": "ro"},
-                f"lmnsquid-cache-{inst.name}": {"bind": "/var/spool/squid", "mode": "rw"},
-                f"lmnsquid-logs-{inst.name}": {"bind": "/var/log/squid", "mode": "rw"},
-            },
+            "volumes": volumes,
             "ports": {f"{inst.http_port}/tcp": [self.container_bind_ip, inst.http_port]},
         }
 
@@ -275,6 +286,10 @@ class DockerService:
         # The catalog directory must exist before Docker mounts it (else Docker creates a
         # root-owned one); SafeSearch addresses are resolved again for a new container.
         os.makedirs(self.catalog_dir, mode=0o755, exist_ok=True)
+        spool_repaired = False
+        if inst.activity_log_enabled:
+            spool_repaired = activity.spool_ok(self.activity_spool_dir, inst.name) is not True
+            activity.ensure_spool(self.activity_spool_dir, inst.name)
         self.filters.refresh_safesearch(inst.name)
 
         cname = inst.container_name
@@ -283,6 +298,10 @@ class DockerService:
             existing.reload()
             if not (existing.attrs.get("State") or {}).get("Running", False):
                 existing.start()
+            elif spool_repaired:
+                # the spool was missing or Docker's (root): the running container still has
+                # the old directory mounted; a restart mounts the repaired one (cold recheck N2)
+                existing.restart()
             return self.status(inst.name)
 
         # Leftovers of an interrupted replacement.
@@ -353,6 +372,16 @@ class DockerService:
         raise RuntimeError(
             f"container for {inst.name!r} did not become healthy: {reason}{restored}"
         )
+
+    def is_current(self, inst: Instance) -> bool:
+        """Whether a running container already carries the spec of ``inst`` (no pull)."""
+        existing = self._get(inst.name)
+        if existing is None or existing.labels.get(SPEC_LABEL) != self.fingerprint(
+            self.spec_for(inst)
+        ):
+            return False
+        existing.reload()
+        return bool((existing.attrs.get("State") or {}).get("Running", False))
 
     def _wait_healthy(self, container: Container) -> Optional[str]:
         """Return ``None`` once ``container`` is healthy, else why it is not.
@@ -545,7 +574,27 @@ class DockerService:
             "image": image,
             # the data-plane image has the category filter (label set by image/Dockerfile)
             "filter_capable": bool(labels.get(FILTER_LABEL)),
+            # ... and the activity log receiver (ADR-023)
+            "activity_capable": bool(labels.get(activity.ACTIVITY_LABEL)),
         }
+
+    def image_info(self, image: str, pull: bool = True) -> Optional[dict[str, Any]]:
+        """Creation time and labels of ``image`` (pulled first when missing and ``pull``);
+        ``None`` when it cannot be had. Used by update-all, before any container changes."""
+        try:
+            obj = self.client.images.get(image)
+        except ImageNotFound:
+            if not pull:
+                return None
+            try:
+                self._pull(image)
+                obj = self.client.images.get(image)
+            except (ImageNotFound, APIError):
+                return None
+        except APIError:
+            return None
+        attrs = getattr(obj, "attrs", None) or {}
+        return {"created": attrs.get("Created"), "labels": dict(obj.labels or {})}
 
     def logs(
         self,

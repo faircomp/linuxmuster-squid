@@ -53,6 +53,12 @@ class FakeDockerService:
         # Opt-in: refuse a missing keytab like the real ensure_running (most tests name
         # keytabs that do not exist on disk).
         self.check_secrets = False
+        # image -> {"created": iso, "labels": {...}} for image_info (update-all's checks);
+        # an image not listed cannot be inspected (None), as an unpullable one
+        self.images: dict[str, dict[str, Any]] = {}
+
+    def image_info(self, image: str, pull: bool = True) -> dict[str, Any] | None:
+        return self.images.get(image)
 
     def env_for(self, inst: Instance) -> dict[str, str]:
         # The real one (it touches no Docker), so API tests see the env a container gets.
@@ -87,6 +93,10 @@ class FakeDockerService:
             ),
         }
         return self.status(inst.name)
+
+    def is_current(self, inst: Instance) -> bool:
+        container = self.containers.get(inst.name)
+        return bool(container and container["running"] and container["env"] == self.env_for(inst))
 
     def start(self, name: str) -> dict[str, Any]:
         container = self.containers.get(name)
@@ -158,6 +168,7 @@ class FakeDockerService:
             "image": container["image"],
             # an image tagged "old" stands for one without the category filter (ADR-022)
             "filter_capable": "old" not in container["image"],
+            "activity_capable": "old" not in container["image"],
         }
 
     def logs(
@@ -211,6 +222,8 @@ def settings(tmp_path: Any, token: str) -> Settings:
         catalog_custom=str(tmp_path / "catalog-custom.yml"),
         protected_file=str(tmp_path / "protected.domains"),
         filter_timezone="Europe/Berlin",
+        activity_dir=str(tmp_path / "activity"),
+        activity_spool_dir=str(tmp_path / "spool" / "activity"),
     )
 
 

@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: it_auth
+author: test
+email: test@example.invalid
+url: https://example.invalid
+version: '1.0'
+title: 'Test authentication'
+icon: key
+dependencies:
+    - !PluginDependency {
+        plugin_name: core
+    }
+resources: []

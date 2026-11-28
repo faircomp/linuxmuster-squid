@@ -148,6 +148,25 @@ def test_cli_update_all(patch_client: None, instance_data: dict[str, Any]) -> No
     assert DEFAULT_IMAGE in runner.invoke(cli.app, ["show", "default-school-teachers"]).output
 
 
+def test_cli_update_all_names_kept_instances(
+    patch_client: None, instance_data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """update-all that leaves an instance on its image says so and exits 1 (the package's
+    postinst then shows the line in the apt output; cold recheck N1)."""
+    from lmnsquid.updater import Updater
+
+    def kept(self: Updater, target: str) -> list[dict[str, Any]]:
+        return [
+            {"name": "s-students", "updated": False, "kept": True, "image": "x:new",
+             "target": target, "reason": "the target image has no activity log"}
+        ]  # fmt: skip
+
+    monkeypatch.setattr(Updater, "update_all", kept)
+    r = runner.invoke(cli.app, ["update-all"])
+    assert r.exit_code == 1
+    assert "s-students kept on its image x:new: the target image has no activity log" in r.output
+
+
 def test_cli_edit_and_version(patch_client: None, instance_data: dict[str, Any]) -> None:
     runner.invoke(
         cli.app,
@@ -329,3 +348,55 @@ def test_cli_prints_the_warnings(
     )
     assert r.exit_code == 0, r.output
     assert "warning: Werbung und Tracking (Pro):" in r.output
+
+
+def test_cli_activity(
+    patch_client: None,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    instance_data: dict[str, Any],
+) -> None:
+    """Enable with the confirmation, query (audited as the CLI user), disable with deletion."""
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    name = f"{instance_data['school']}-{instance_data['role']}"
+    with cli._get_client() as c:
+        assert c.post("/v1/instances", json=instance_data).status_code == 201
+    r = runner.invoke(cli.app, ["activity", "enable", name])
+    assert r.exit_code != 0, "the confirmation is required"
+    r = runner.invoke(
+        cli.app, ["activity", "enable", name, "--ack-by", "admin", "--retention-days", "3"]
+    )
+    assert r.exit_code == 0, r.output
+    assert '"retention_days": 3' in r.output
+    r = runner.invoke(cli.app, ["activity", "users", "--range", "7d", "--scope", "check"])
+    assert r.exit_code == 0 and '"total": 0' in r.output, r.output
+    r = runner.invoke(cli.app, ["activity", "timeline", "s1", "--minute", "--range", "hour"])
+    assert r.exit_code == 0, r.output
+    r = runner.invoke(cli.app, ["activity", "day", "s1"])
+    assert r.exit_code == 0 and '"totals"' in r.output, r.output
+    r = runner.invoke(cli.app, ["activity", "blocked", "--range", "7d"])
+    assert r.exit_code == 0 and '"domains"' in r.output, r.output
+    r = runner.invoke(
+        cli.app, ["activity", "timeline", "s1", "--minute", "--range", "hour", "--domain", "a.b"]
+    )
+    assert r.exit_code == 0, r.output
+    r = runner.invoke(cli.app, ["activity", "export", "--range", "hour"])
+    assert r.exit_code == 0 and r.output.startswith("time,user,domain"), r.output
+    r = runner.invoke(cli.app, ["activity", "users", "--range", "year"])
+    assert r.exit_code != 0
+    r = runner.invoke(cli.app, ["activity", "audit"])
+    assert r.exit_code == 0 and '"scope": "check"' in r.output and '"actor": "cli:' in r.output
+    r = runner.invoke(cli.app, ["activity", "retention", name, "10"])
+    assert r.exit_code == 0 and '"retention_days": 10' in r.output
+    r = runner.invoke(cli.app, ["activity", "disable", name, "--delete-data"])
+    assert r.exit_code == 0 and '"enabled": false' in r.output
+
+
+def test_activity_range_today_starts_at_local_midnight() -> None:
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    start, end = cli.activity_range("today", None, None, "Europe/Berlin")
+    local = datetime.datetime.fromtimestamp(start, ZoneInfo("Europe/Berlin"))
+    assert (local.hour, local.minute) == (0, 0) and end > start
+    assert cli.activity_range("hour", 5, 10, "UTC") == (5, 10)

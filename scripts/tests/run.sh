@@ -130,6 +130,14 @@ e2e(){
   # same compose file, so they run one after the other, after the Kerberos suite).
   run_step "provision-keytab-smoke" docker bash scripts/tests/provision_keytab_smoke.sh
   run_step "discover-ad-facts-smoke" docker bash scripts/tests/discover_ad_facts_smoke.sh
+  # The WebUI plugin in the real WebUI core (aj 2.2.16, real lmn_common, forked workers under
+  # the teacher's and the student's UIDs, the activity bridge): needs the upstream checkouts.
+  if [ -d "$ROOT/../../upstream/linuxmuster-webui7" ]; then  # the hub layout
+    run_step "webui-ajenti-it" docker bash scripts/tests/webui_ajenti_it.sh
+    run_step "webui-ajenti-it (lmn_common broken)" docker bash scripts/tests/webui_ajenti_it.sh broken
+  else
+    skip "webui-ajenti-it" "upstream linuxmuster-webui7/-tools/sophomorix4 checkouts missing"
+  fi
   # Docker directly, or via sudo when the user is not (yet) in the docker group (crabbox).
   local asroot=(); docker info >/dev/null 2>&1 || asroot=(sudo)
   # Build broken image (FROM :dev) for the auto-rollback test.

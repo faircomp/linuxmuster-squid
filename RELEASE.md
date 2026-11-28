@@ -71,6 +71,16 @@ changed template that is not pinned never reaches an installed system. Order: me
 digest") → a PR sets `DEFAULT_IMAGE` to that `@sha256:` digest (by hand while Renovate is
 disabled) → CI green → set the changelog version and tag. The package upgrade then moves every
 instance onto the new image (`update-all` in the postinst, health-gated with rollback).
+**The pin comes before the tag, never after.** `update-all` never moves an instance onto an
+older image, nor onto one without the category filter (filter in use) or the activity log
+(log on): it keeps the instance on its image and says so (`lmnsquid update-all` exits 1, the
+postinst shows "kept on its image" in the apt output; cold check 2026-11-25, N1). A build of a
+branch whose image changed but whose `DEFAULT_IMAGE` still points at an older image therefore
+leaves the instances where they are instead of silently turning the filter or the activity
+log off; the instances reach the new image only through the pin (or `lmnsquid update NAME
+IMAGE` by hand). The category filter (`feat/filter-categories`) and the activity log
+(`feat/activity-log`) both need that pin before their release: their `DEFAULT_IMAGE` is still
+the log rotation build (`…@sha256:acf552…`) without either label.
 The release with the **category filter (ADR-022)** is one too: the helper, the template and the
 block page live in the image, and the containers get the catalog mount; the `update-all` of
 the package upgrade replaces every container once (health-gated) when it moves them onto the

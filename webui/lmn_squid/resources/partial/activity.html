@@ -1,0 +1,283 @@
+<!--
+SPDX-FileCopyrightText: Kevin Stenzel
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Internetnutzung (ADR-023): a pure view, centred on one student. One route, the page is chosen by
+the query string (?group=class:5a, ?user=x&day=YYYY-MM-DD, ?search=domain&group=...), so links
+open in a new tab and the browser's Back works. What a person may see is decided by the server
+(activity_views.py). The page scrolls with the WebUI; no dialogs. Times in the proxies' zone.
+-->
+<br/>
+<progress-spinner ng:show="!loaded"></progress-spinner>
+<div class="alert alert-danger" ng:show="loadError">{{loadError}}</div>
+
+<div ng:show="loaded && !loadError">
+    <!-- one line about proxies that delivered nothing, with the reasons on request -->
+    <div class="alert alert-warning" ng:show="failures.length" style="padding: 6px 12px;">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span>{{failures.length}}</span> <span translate>proxy server(s) delivered no data for this view.</span>
+        <a ng:click="toggleFailures()" translate>Details</a>
+        <ul ng:show="showFailures" style="margin: 6px 0 0 0;">
+            <li ng:repeat="f in failures">{{f.connection}}: {{failureText(f)}}</li>
+        </ul>
+    </div>
+
+    <!-- ===================================================================== start -->
+    <div ng:show="page == 'start'">
+        <form class="form-inline" style="margin-bottom: 12px;" ng:show="info.is_global">
+            <label translate>School</label>
+            <select class="form-control" style="width: 200px;" ng:model="sel.school" ng:change="changeSchool()">
+                <option value="" translate>-- choose a school --</option>
+                <option ng:repeat="s in info.schools" value="{{s}}">{{s}}</option>
+            </select>
+        </form>
+        <div class="alert alert-info" ng:show="info.is_global && !sel.school" translate>Choose a school to see its classes and students.</div>
+
+        <div ng:show="!info.is_global || sel.school">
+            <div class="form-group" style="max-width: 520px;">
+                <div class="input-group">
+                    <span class="input-group-addon"><i class="fas fa-search"></i></span>
+                    <input type="text" class="form-control" autofocus ng:model="people.selected"
+                           placeholder="{{'Find a student (name or login)' | translate}}"
+                           uib-typeahead="p as p.display + ' (' + p.user + ')' for p in findPeople($viewValue)"
+                           typeahead-min-length="2" typeahead-wait-ms="250" typeahead-editable="false"
+                           typeahead-on-select="openPerson($item)">
+                </div>
+            </div>
+
+            <div class="alert alert-info" ng:show="info.role == 'teacher' && !info.groups.length">
+                <span translate>You are not in any class or project with students.</span>
+                <a href="/view/lmn/groupmembership" translate>Join classes under "Einschreiben".</a>
+            </div>
+
+            <div ng:show="info.groups.length">
+                <div class="clearfix" style="margin-bottom: 8px;">
+                    <h4 style="display: inline-block; margin: 0;" ng:show="info.role == 'teacher'" translate>My classes and projects</h4>
+                    <h4 style="display: inline-block; margin: 0;" ng:show="info.role != 'teacher'" translate>Classes and projects</h4>
+                    <input type="text" class="form-control input-sm pull-right" style="width: 200px;" ng:show="info.groups.length > 12" ng:model="tiles.filter" placeholder="{{'Filter classes' | translate}}">
+                </div>
+                <div class="row">
+                    <div class="col-sm-3 col-md-2" ng:repeat="g in info.groups | filter:tileVisible" style="margin-bottom: 10px;">
+                        <a class="btn btn-default btn-block" style="text-align: left; padding: 10px;" ng:href="{{href({group: g.kind + ':' + g.name})}}">
+                            <strong>{{g.kind == 'project' ? '◆ ' : ''}}{{g.name}}</strong><br/>
+                            <span class="text-muted"><i class="fas fa-user-graduate"></i> {{g.students}}</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <p class="text-muted">
+                <span ng:show="info.role == 'teacher'" translate>Only students of your classes and projects are shown.</span>
+                <span translate>Every view of the data is recorded.</span>
+            </p>
+        </div>
+    </div>
+
+    <!-- ===================================================================== class -->
+    <div ng:show="page == 'group'">
+        <div class="clearfix" style="margin-bottom: 8px;">
+            <a class="btn btn-default btn-sm" ng:href="{{href()}}"><i class="fas fa-arrow-left"></i> <span translate>Overview</span></a>
+            <strong style="font-size: 16px; margin-left: 8px;">{{group.kind == 'project' ? ('Project' | translate) : ('Class' | translate)}} {{group.name}}</strong>
+            <span class="text-muted">({{members.length}})</span>
+            <div class="pull-right">
+                <div class="btn-group">
+                    <button type="button" class="btn btn-default btn-sm" ng:repeat="r in groupRanges" ng:class="{active: sel.range == r.id}" ng:click="setRange(r.id)">{{r.label | translate}}</button>
+                </div>
+                <label class="checkbox-inline" title="{{'Reload every 60 seconds while the page is visible' | translate}}"><input type="checkbox" ng:model="sel.live" ng:change="toggleLive()"> <span translate>Live update</span></label>
+                <button type="button" class="btn btn-default btn-sm" title="{{'Reload page data' | translate}}" ng:click="reload()"><i class="fas fa-sync" ng:class="{'fa-spin': busy}"></i></button>
+                <button type="button" class="btn btn-default btn-sm" ng:show="info.can_export" ng:click="exportCsv()"><i class="fas fa-file-csv"></i> <span translate>Export CSV</span></button>
+            </div>
+        </div>
+        <p class="text-muted">{{rangeText}}</p>
+        <div class="form-inline" style="margin-bottom: 8px;">
+            <input type="text" class="form-control input-sm" style="width: 220px;" ng:model="tableFilter.text" placeholder="{{'Filter by name' | translate}}">
+            <label class="checkbox-inline"><input type="checkbox" ng:model="tableFilter.activeOnly"> <span translate>only with activity</span></label>
+            <label class="checkbox-inline"><input type="checkbox" ng:model="tableFilter.blockedOnly"> <span translate>only with blocked attempts</span></label>
+            <label class="checkbox-inline" ng:show="info.role != 'teacher'"><input type="checkbox" ng:model="sel.teachers" ng:change="toggleTeachers()"> <span translate>Show teachers</span> <span class="text-muted" ng:show="teachersHidden && !sel.teachers">({{teachersHidden}})</span></label>
+        </div>
+        <table class="table table-condensed table-hover">
+            <thead>
+                <tr>
+                    <th style="width: 30px;"></th>
+                    <th><a ng:click="sortBy('display')" translate>Name</a></th>
+                    <th><a ng:click="sortBy('user')" translate>Login name</a></th>
+                    <th class="text-right"><a ng:click="sortBy('last')" translate>Last seen</a></th>
+                    <th class="text-right"><a ng:click="sortBy('requests')" translate>Number of requests</a></th>
+                    <th class="text-right"><a ng:click="sortBy('blocked')" translate>Blocked attempts</a></th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr ng:repeat="r in rows | filter:rowVisible | orderBy:sortKeys:sort.reverse">
+                    <td><i class="fas fa-circle" ng:style="{color: r.active_now ? '#2e9e44' : '#cccccc'}" title="{{r.active_now ? ('active in the last 5 minutes' | translate) : ''}}"></i></td>
+                    <td><a ng:href="{{href({user: r.user, group: groupKey})}}">{{r.display}}</a> <span class="label label-default" ng:show="r.role == 'teacher'" translate>Teacher</span></td>
+                    <td class="text-muted">{{r.user}}</td>
+                    <td class="text-right">{{r.last ? (r.last | lmnTime:tz:'time') : '–'}}</td>
+                    <td class="text-right">{{r.requests | lmnNum}}</td>
+                    <td class="text-right"><span class="label label-danger" ng:show="r.blocked">{{r.blocked | lmnNum}}</span><span ng:show="!r.blocked">0</span></td>
+                </tr>
+            </tbody>
+        </table>
+        <p class="text-muted" ng:show="loadedRows && !anyActivity" translate>No internet use in this class in this time range yet.</p>
+
+        <!-- aggregates, each loaded only when opened -->
+        <div class="panel panel-default">
+            <div class="panel-heading"><a ng:click="toggleAgg('blocked')"><i class="fas" ng:class="agg.blocked.open ? 'fa-caret-down' : 'fa-caret-right'"></i> <span translate>Blocked attempts of the class</span></a></div>
+            <div class="panel-body" ng:show="agg.blocked.open">
+                <progress-spinner ng:show="agg.blocked.loading"></progress-spinner>
+                <p class="text-muted" ng:show="agg.blocked.loaded && !agg.blocked.rows.length" translate>No blocked attempts in this time range.</p>
+                <table class="table table-condensed" ng:show="agg.blocked.rows.length">
+                    <tr><th translate>Domain name</th><th translate>Category</th><th class="text-right" translate>Students</th><th class="text-right" translate>Blocked attempts</th></tr>
+                    <tr ng:repeat="d in agg.blocked.rows">
+                        <td><a ng:click="searchFor(d.domain)" title="{{'Who was on this domain?' | translate}}">{{d.domain}}</a></td>
+                        <td><span class="label label-default" ng:show="d.category">{{categoryLabel(d.category)}}</span></td>
+                        <td class="text-right">{{d.users | lmnNum}}</td>
+                        <td class="text-right">{{d.blocked | lmnNum}}</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+        <div class="panel panel-default">
+            <div class="panel-heading"><a ng:click="toggleAgg('domains')"><i class="fas" ng:class="agg.domains.open ? 'fa-caret-down' : 'fa-caret-right'"></i> <span translate>Most visited domains of the class</span></a></div>
+            <div class="panel-body" ng:show="agg.domains.open">
+                <label class="checkbox-inline"><input type="checkbox" ng:model="agg.domains.background" ng:change="loadAgg('domains')"> <span translate>Show background services (ads, tracking, telemetry)</span></label>
+                <progress-spinner ng:show="agg.domains.loading"></progress-spinner>
+                <table class="table table-condensed" ng:show="agg.domains.rows.length">
+                    <tr><th translate>Domain name</th><th translate>Category</th><th class="text-right" translate>Students</th><th class="text-right" translate>Number of requests</th><th class="text-right" translate>Blocked attempts</th></tr>
+                    <tr ng:repeat="d in agg.domains.rows">
+                        <td><a ng:click="searchFor(d.domain)" title="{{'Who was on this domain?' | translate}}">{{d.domain}}</a></td>
+                        <td><span class="label label-default" ng:show="d.category || d.categories.length">{{categoryLabel(d.category || d.categories[0])}}</span></td>
+                        <td class="text-right">{{d.users | lmnNum}}</td>
+                        <td class="text-right">{{d.requests | lmnNum}}</td>
+                        <td class="text-right"><span class="label label-danger" ng:show="d.blocked">{{d.blocked | lmnNum}}</span></td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+        <div class="panel panel-default">
+            <div class="panel-heading"><a ng:click="toggleAgg('search')"><i class="fas" ng:class="agg.search.open ? 'fa-caret-down' : 'fa-caret-right'"></i> <span translate>Who was on …?</span></a></div>
+            <div class="panel-body" ng:show="agg.search.open">
+                <form class="form-inline" ng:submit="runSearch()" style="margin-bottom: 8px;">
+                    <input type="text" class="form-control" style="width: 300px;" ng:model="agg.search.domain" placeholder="{{'e.g. example.org (subdomains included)' | translate}}">
+                    <button type="submit" class="btn btn-lmn"><i class="fas fa-search"></i> <span translate>Search domain</span></button>
+                </form>
+                <progress-spinner ng:show="agg.search.loading"></progress-spinner>
+                <p class="text-muted" ng:show="agg.search.loaded && !agg.search.rows.length" translate>Nobody in your scope was on this domain in this time range.</p>
+                <table class="table table-condensed" ng:show="agg.search.rows.length">
+                    <tr><th translate>Name</th><th class="text-right" translate>Number of requests</th><th class="text-right" translate>Blocked attempts</th><th translate>First visit</th><th translate>Last visit</th><th translate>Distinct domains</th></tr>
+                    <tr ng:repeat="u in agg.search.rows">
+                        <td><a ng:href="{{href({user: u.user, group: groupKey})}}">{{u.display}}</a></td>
+                        <td class="text-right">{{u.requests | lmnNum}}</td>
+                        <td class="text-right"><span class="label label-danger" ng:show="u.blocked">{{u.blocked | lmnNum}}</span></td>
+                        <td>{{u.first | lmnTime:tz:'short'}}</td>
+                        <td>{{u.last | lmnTime:tz:'short'}}</td>
+                        <td class="text-muted">{{u.domains.join(', ')}}</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== student -->
+    <div ng:show="page == 'user'">
+        <div class="alert alert-danger" ng:show="person.denied" translate>This person does not belong to your classes.</div>
+        <div ng:show="!person.denied">
+            <div class="clearfix" style="margin-bottom: 8px;">
+                <a class="btn btn-default btn-sm" ng:href="{{groupKey ? href({group: groupKey}) : href()}}"><i class="fas fa-arrow-left"></i> <span ng:show="groupKey">{{group.name}}</span><span ng:show="!groupKey" translate>Overview</span></a>
+                <strong style="font-size: 16px; margin-left: 8px;">{{person.display}}</strong>
+                <span class="text-muted">{{person.user}}<span ng:show="person.classes.length"> · {{person.classes.join(', ')}}</span></span>
+                <button type="button" class="btn btn-default btn-sm pull-right" ng:show="info.can_export" ng:click="exportCsv()"><i class="fas fa-file-csv"></i> <span translate>Export CSV</span></button>
+            </div>
+            <div class="form-inline clearfix" style="margin-bottom: 10px;">
+                <div class="btn-group">
+                    <button type="button" class="btn btn-default btn-sm" ng:disabled="!canGoBack()" title="{{backTitle()}}" ng:click="shiftDay(-1)"><i class="fas fa-chevron-left"></i></button>
+                    <button type="button" class="btn btn-default btn-sm" style="min-width: 160px;"><strong>{{dayStartT | lmnTime:tz:'weekday'}}</strong></button>
+                    <button type="button" class="btn btn-default btn-sm" ng:disabled="sel.day >= today" ng:click="shiftDay(1)"><i class="fas fa-chevron-right"></i></button>
+                </div>
+                <button type="button" class="btn btn-default btn-sm" ng:click="goDay(today)" translate>Today so far</button>
+                <button type="button" class="btn btn-default btn-sm" ng:click="goDay(yesterday)" translate>Yesterday</button>
+                <input type="date" class="form-control input-sm" ng:model="dateInput.value" ng:change="pickDate()" max="{{today}}" style="width: 150px;">
+                <div class="btn-group" style="margin-left: 10px;">
+                    <button type="button" class="btn btn-default btn-sm" ng:repeat="r in dayParts" ng:class="{active: sel.part == r.id}" ng:click="setPart(r.id)">{{r.label | translate}}</button>
+                </div>
+                <label class="checkbox-inline" ng:show="sel.day == today" title="{{'Every 30 seconds while the page is visible, for 15 minutes' | translate}}"><input type="checkbox" ng:model="sel.live" ng:change="toggleLive()"> <span translate>Live update</span></label>
+                <span class="text-muted" ng:show="liveEnded" translate>Live update ended after 15 minutes.</span>
+            </div>
+
+            <progress-spinner ng:show="dayLoading"></progress-spinner>
+            <div class="row text-center" style="margin-bottom: 10px;" ng:show="dayData">
+                <div class="col-xs-2"><div class="text-muted" translate>Active</div><strong style="font-size: 18px;">{{durationText(dayData.totals.active_minutes)}}</strong></div>
+                <div class="col-xs-2"><div class="text-muted" translate>Sessions</div><strong style="font-size: 18px;">{{sessions.length}}</strong></div>
+                <div class="col-xs-2"><div class="text-muted" translate>Distinct domains</div><strong style="font-size: 18px;">{{dayData.totals.domains | lmnNum}}</strong></div>
+                <div class="col-xs-3"><div class="text-muted" translate>Blocked attempts</div><strong style="font-size: 18px;" ng:class="{'text-danger': dayData.totals.blocked}">{{dayData.totals.blocked | lmnNum}}</strong></div>
+                <div class="col-xs-3"><div class="text-muted" translate>Last seen</div><strong style="font-size: 18px;">{{dayData.totals.last | lmnTime:tz:'time'}}</strong></div>
+            </div>
+            <p class="text-muted" ng:show="dayData && !dayData.minutes.length"><span translate>No internet use on this day.</span></p>
+
+            <!-- the day as a bar: sessions, blocked minutes in red -->
+            <div ng:show="dayData && dayData.minutes.length" style="margin-bottom: 12px;">
+                <div style="position: relative; height: 16px; font-size: 11px;" class="text-muted">
+                    <span ng:repeat="tick in axis.ticks" ng:style="{position: 'absolute', left: tick.left + '%'}">{{tick.label}}</span>
+                </div>
+                <div style="position: relative; height: 26px; background: #f2f2f2; border-radius: 3px;">
+                    <a ng:repeat="s in sessions" ng:click="openSession(s)" title="{{s.title}}"
+                       ng:style="{position: 'absolute', top: '3px', height: '20px', left: s.left + '%', width: s.width + '%', 'min-width': '3px', background: s === chosenSession ? '#1f5f9a' : '#3a87c9', 'border-radius': '2px'}"></a>
+                    <span ng:repeat="b in blockedTicks" title="{{b.title}}"
+                          ng:style="{position: 'absolute', top: '0', height: '26px', width: '2px', left: b.left + '%', background: '#c9302c'}"></span>
+                </div>
+                <div class="text-muted" style="font-size: 12px; margin-top: 3px;">
+                    <span ng:repeat="s in sessions" style="margin-right: 12px;"><a ng:click="openSession(s)">{{s.start | lmnTime:tz:'time'}}–{{s.end | lmnTime:tz:'time'}}</a></span>
+                    <span translate>(click a session for its domains)</span>
+                </div>
+            </div>
+
+            <div class="row" ng:show="dayData && dayData.minutes.length">
+                <div class="col-md-7">
+                    <p>
+                        <strong ng:show="!chosenSession" translate>Most used domains</strong>
+                        <strong ng:show="chosenSession"><span translate>Domains of the session</span> {{chosenSession.start | lmnTime:tz:'time'}}–{{chosenSession.end | lmnTime:tz:'time'}}</strong>
+                        <a ng:show="chosenSession" ng:click="openSession(null)" translate>show the whole range</a>
+                    </p>
+                    <label class="checkbox-inline" style="margin-bottom: 6px;"><input type="checkbox" ng:model="sel.background" ng:change="refreshDomains()"> <span translate>Show background services (ads, tracking, telemetry)</span></label>
+                    <table class="table table-condensed table-hover">
+                        <tr><th translate>Domain name</th><th class="text-right" translate>Active minutes</th><th class="text-right" translate>Number of requests</th><th class="text-right" translate>Blocked attempts</th></tr>
+                        <tr ng:repeat="d in domainsShown.rows track by d.domain" ng:class="{info: d.domain == domainDetail.domain}">
+                            <td><a ng:click="openDomain(d)">{{d.domain}}</a> <span class="label" ng:class="d.blocked ? 'label-danger' : 'label-default'" ng:show="d.category || d.categories.length">{{categoryLabel(d.category || d.categories[0])}}</span></td>
+                            <td class="text-right">{{d.minutes | lmnNum}}</td>
+                            <td class="text-right">{{d.requests | lmnNum}}</td>
+                            <td class="text-right"><span class="label label-danger" ng:show="d.blocked">{{d.blocked | lmnNum}}</span></td>
+                        </tr>
+                    </table>
+                    <p class="text-muted" ng:show="domainsShown.other.count"><span translate>Further domains:</span> {{domainsShown.other.count | lmnNum}}</p>
+                </div>
+                <div class="col-md-5">
+                    <p ng:show="!domainDetail.domain" class="text-muted" translate>Click a domain: when exactly it was used.</p>
+                    <div ng:show="domainDetail.domain">
+                        <p><strong>{{domainDetail.domain}}</strong> <span class="label label-default" ng:show="domainDetail.label">{{domainDetail.label}}</span></p>
+                        <p class="text-muted">{{domainDetail.first | lmnTime:tz:'time'}}–{{domainDetail.last | lmnTime:tz:'time'}} · {{domainDetail.rows.length}} <span translate>active minutes</span></p>
+                        <progress-spinner ng:show="domainDetail.loading"></progress-spinner>
+                        <div class="lmn-squid-scroll">
+                            <table class="table table-condensed">
+                                <tr ng:repeat="m in domainDetail.rows"><td>{{m.t | lmnTime:tz:'time'}}</td><td class="text-right">{{m.requests | lmnNum}}</td><td><span class="label label-danger" ng:show="m.blocked" translate>blocked</span></td></tr>
+                            </table>
+                        </div>
+                        <p ng:show="groupKey"><a ng:click="searchFor(domainDetail.domain)"><i class="fas fa-users"></i> <span translate>Who else of the class was on this domain?</span></a></p>
+                    </div>
+                </div>
+            </div>
+
+            <h4 style="margin-top: 20px;"><span translate>Last 7 days</span> <small translate>requests per hour, red border: blocked attempts; click an hour to open it</small></h4>
+            <table style="border-collapse: separate; border-spacing: 2px; font-size: 11px;">
+                <tr>
+                    <td></td>
+                    <td ng:repeat="hh in hours" class="text-center text-muted" style="width: 26px;">{{hh}}</td>
+                </tr>
+                <tr ng:repeat="row in heat">
+                    <td class="text-muted" style="padding-right: 6px; white-space: nowrap;" ng:style="{'font-weight': row.day == sel.day ? 'bold' : 'normal'}">{{row.label}}</td>
+                    <td ng:repeat="c in row.cells">
+                        <button type="button" class="btn btn-xs" aria-label="{{c.title}}" title="{{c.title}}" ng:click="openHour(row, c)" ng:disabled="!c.requests"
+                                ng:style="{'background-color': c.color, 'border': c.blocked ? '2px solid #c9302c' : '2px solid transparent', width: '26px', height: '18px', padding: '0'}"></button>
+                    </td>
+                </tr>
+            </table>
+        </div>
+    </div>
+</div>

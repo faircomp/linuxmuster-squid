@@ -23,6 +23,7 @@ set -eu
 : "${ACCESS_LOG_ENABLED:=1}"              # 1=access log on, 0=off (data privacy)
 : "${INTERNET_GROUP:=}"                   # optional 2nd gate: linuxmuster Internetsperre (empty=off)
 : "${KRB5_CLOCKSKEW_SECONDS:=300}"        # Kerberos clock skew accepted (krb5.conf clockskew)
+: "${ACTIVITY_LOG_ENABLED:=0}"            # 1=activity log into the mounted spool (ADR-023)
 
 # Validated here because libkrb5 would not complain: a value it cannot parse silently becomes
 # its default 300. Plain decimal only (no sign, no leading zero), 300..7200 (ADR-017).
@@ -42,6 +43,21 @@ if [ "${ACCESS_LOG_ENABLED}" = "0" ]; then
     ACCESS_LOG_DIRECTIVE="access_log none"
 else
     ACCESS_LOG_DIRECTIVE="access_log stdio:/var/log/squid/access.log squid"
+fi
+
+# Activity log (ADR-023): one line per request with the epoch second, the user, the requested
+# domain, the status codes, the reply size and the filter category; never the URL or the client
+# address. squid sends each line as a UDP datagram to the receiver lmn-activity-logd (started
+# below, as proxy), which writes finished files into the spool the control plane mounts at
+# ACTIVITY_DIR while the log is on. UDP and not squid's daemon: module, because squid ends
+# itself when its log daemon dies; a lost receiver must never stop the proxy.
+ACTIVITY_DIR=/var/log/lmnsquid-activity
+ACTIVITY_ADDR=127.0.0.1:3130
+if [ "${ACTIVITY_LOG_ENABLED}" = "1" ]; then
+    ACTIVITY_LOG_DIRECTIVE="logformat lmnactivity %ts %un %>rd %>Hs %Ss %<st %{category}note
+access_log udp://${ACTIVITY_ADDR} logformat=lmnactivity buffer-size=0KB"
+else
+    ACTIVITY_LOG_DIRECTIVE=""
 fi
 
 # linuxmuster "Internetsperre": with INTERNET_GROUP set, the proxy ALSO requires membership
@@ -93,7 +109,7 @@ export KRB5_CONFIG="${RUN}/krb5.conf"
 export LDAPCONF="${RUN}/ldap.conf"
 # envsubst substitutes only EXPORTED variables (otherwise "http_port " => FATAL).
 export INSTANCE HTTP_PORT CACHE_SIZE_MB KEYTAB REALM AD_GROUP VISIBLE_HOSTNAME SCHOOL_SUBNETS
-export ACCESS_LOG_DIRECTIVE INTERNET_ACL_DEF INTERNET_ACL_REF
+export ACCESS_LOG_DIRECTIVE INTERNET_ACL_DEF INTERNET_ACL_REF ACTIVITY_LOG_DIRECTIVE
 
 # krb5.conf: rdns/canonicalize=false so that the ldap/ SPN is built from the literal DC name
 # (via SRV) and NOT via reverse DNS (-> SASL "Local error").
@@ -128,7 +144,7 @@ TEMPLATE=/etc/squid/templates/squid.conf.template
 CONF="${RUN}/squid.conf"
 
 # Only substitute OUR variables so Squid's own %-tokens survive untouched.
-envsubst '${INSTANCE} ${HTTP_PORT} ${CACHE_SIZE_MB} ${KEYTAB} ${REALM} ${AD_GROUP} ${VISIBLE_HOSTNAME} ${SCHOOL_SUBNETS} ${ACCESS_LOG_DIRECTIVE} ${INTERNET_ACL_DEF} ${INTERNET_ACL_REF}' \
+envsubst '${INSTANCE} ${HTTP_PORT} ${CACHE_SIZE_MB} ${KEYTAB} ${REALM} ${AD_GROUP} ${VISIBLE_HOSTNAME} ${SCHOOL_SUBNETS} ${ACCESS_LOG_DIRECTIVE} ${INTERNET_ACL_DEF} ${INTERNET_ACL_REF} ${ACTIVITY_LOG_DIRECTIVE}' \
     < "${TEMPLATE}" > "${CONF}"
 
 # The lists squid reads (/run/lmnsquid/lists/) from the mounted ones: without the entries
@@ -149,6 +165,19 @@ squid -N -f "${CONF}" -z || true
 # (otherwise tail block-buffers to the pipe -> lines appear late/never).
 if [ "${ACCESS_LOG_ENABLED}" != "0" ]; then
     stdbuf -oL tail -F /var/log/squid/access.log 2>/dev/null &
+fi
+
+# Activity log receiver (ADR-023) as proxy, restarted when it ends (it ends only when killed).
+if [ "${ACTIVITY_LOG_ENABLED}" = "1" ]; then
+    if [ -d "${ACTIVITY_DIR}" ]; then
+        ( while true; do
+              setpriv --reuid=proxy --regid=proxy --init-groups \
+                  /usr/local/bin/lmn-activity-logd "${ACTIVITY_ADDR}" "${ACTIVITY_DIR}" || true
+              sleep 1
+          done ) &
+    else
+        echo "linuxmuster-squid: activity log on, but ${ACTIVITY_DIR} is not mounted; nothing is logged" >&2
+    fi
 fi
 
 # logrotate: cache.log ALWAYS (it grows regardless of the access-log toggle -> would fill

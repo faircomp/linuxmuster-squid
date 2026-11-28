@@ -1164,3 +1164,565 @@ msgstr "SafeSearch ist an, aber die SafeSearch-Adresse einer Suchmaschine ist un
 
 msgid "Filter configured, but the image of this instance cannot filter: nothing is blocked by categories. Update the image (Container actions → Update image)."
 msgstr "Filter konfiguriert, aber das Image der Instanz kann nicht filtern: nach Kategorien wird nichts gesperrt. Image aktualisieren (Container-Aktionen → Image aktualisieren)."
+
+msgid "(red border: blocked attempts; click an hour for its domains)"
+msgstr "(roter Rand: gesperrte Versuche; eine Stunde anklicken zeigt ihre Domains)"
+
+msgid "7 days"
+msgstr "7 Tage"
+
+msgid "Activity log"
+msgstr "Internetprotokoll"
+
+msgid "Activity log settings"
+msgstr "Einstellungen"
+
+msgid "Activity log switched off"
+msgstr "Internetprotokoll ausgeschaltet"
+
+msgid "Activity log switched on"
+msgstr "Internetprotokoll eingeschaltet"
+
+msgid "Audit log"
+msgstr "Zugriffsprotokoll"
+
+msgid "Before switching it on: clarify the legal basis (school law, terms of use, consent or a service agreement), inform the people concerned (students, parents, staff), and for employees involve the staff council. Keep the retention as short as the purpose allows. Every access to the data is recorded in the audit log."
+msgstr "Vor dem Einschalten: Rechtsgrundlage klären (Schulgesetz, Nutzungsordnung, Einwilligung oder Dienstvereinbarung), die Betroffenen informieren (Schülerinnen und Schüler, Eltern, Beschäftigte) und bei Beschäftigten den Personalrat beteiligen. Die Aufbewahrung so kurz wählen, wie der Zweck es erlaubt. Jeder Abruf der Daten wird im Zugriffsprotokoll festgehalten."
+
+msgid "Blocked attempts"
+msgstr "Gesperrt"
+
+msgid "Class or project"
+msgstr "Klasse oder Projekt"
+
+msgid "Click an hour in the heat map."
+msgstr "Eine Stunde in der Übersicht anklicken."
+
+msgid "Confirmed by"
+msgstr "Bestätigt von"
+
+msgid "Delete the stored data now"
+msgstr "Gespeicherte Daten jetzt löschen"
+
+msgid "Distinct domains"
+msgstr "Domains"
+
+msgid "Distinct users"
+msgstr "Benutzer"
+
+msgid "Domain name"
+msgstr "Domain"
+
+msgid "Domain search"
+msgstr "Domain-Suche"
+
+msgid "Export CSV"
+msgstr "CSV exportieren"
+
+msgid "Filter by name"
+msgstr "Nach Namen filtern"
+
+msgid "First visit"
+msgstr "Erster Aufruf"
+
+msgid "I confirm that the points above are settled for this instance."
+msgstr "Ich bestätige, dass die genannten Punkte für diese Instanz geklärt sind."
+
+msgid "Internet activity log"
+msgstr "Internetprotokoll"
+
+msgid "Last 7 days, requests per hour"
+msgstr "Letzte 7 Tage, Anfragen je Stunde"
+
+msgid "Last days"
+msgstr "Letzte Tage"
+
+msgid "Last seen"
+msgstr "Zuletzt aktiv"
+
+msgid "Last visit"
+msgstr "Letzter Aufruf"
+
+msgid "Live update"
+msgstr "Live"
+
+msgid "Login name"
+msgstr "Anmeldename"
+
+msgid "Minutes of the chosen hour"
+msgstr "Minuten der gewählten Stunde"
+
+msgid "No activity in this time range."
+msgstr "Keine Aktivität in diesem Zeitraum."
+
+msgid "No new data is recorded. The stored data expire with the retention, or are deleted now."
+msgstr "Es werden keine neuen Daten erfasst. Die gespeicherten Daten laufen mit der Aufbewahrungsfrist ab oder werden jetzt gelöscht."
+
+msgid "Nobody in your scope was on this domain in this time range."
+msgstr "Niemand aus Ihrem Bereich war in diesem Zeitraum auf dieser Domain."
+
+msgid "Number of requests"
+msgstr "Anfragen"
+
+msgid "Only students of your classes and projects are shown."
+msgstr "Angezeigt werden nur Schülerinnen und Schüler Ihrer Klassen und Projekte."
+
+msgid "Proxy server not reachable, its data are missing:"
+msgstr "Proxy-Server nicht erreichbar, seine Daten fehlen:"
+
+msgid "Queried time range"
+msgstr "Abgefragter Zeitraum"
+
+msgid "Query type"
+msgstr "Abfrage"
+
+msgid "Read by"
+msgstr "Abgerufen von"
+
+msgid "Reload every 30 seconds"
+msgstr "Alle 30 Sekunden neu laden"
+
+msgid "Request failed"
+msgstr "Anfrage fehlgeschlagen"
+
+msgid "Retention (days)"
+msgstr "Aufbewahrung (Tage)"
+
+msgid "Retention saved"
+msgstr "Aufbewahrung gespeichert"
+
+msgid "Save retention"
+msgstr "Aufbewahrung speichern"
+
+msgid "School hours"
+msgstr "Unterrichtszeit"
+
+msgid "Search domain"
+msgstr "Suchen"
+
+msgid "Show entries"
+msgstr "Anzeigen"
+
+msgid "Some proxy servers were not reachable; their data are missing."
+msgstr "Einige Proxy-Server waren nicht erreichbar; ihre Daten fehlen."
+
+msgid "Stored data"
+msgstr "Gespeichert"
+
+msgid "Switch off"
+msgstr "Ausschalten"
+
+msgid "Switch on"
+msgstr "Einschalten"
+
+msgid "Switch the activity log off"
+msgstr "Internetprotokoll ausschalten"
+
+msgid "Switch the activity log on"
+msgstr "Internetprotokoll einschalten"
+
+msgid "The activity log is off for every instance until it is switched on here. Switching it on or off restarts the instance (a few seconds). The retention applies at once."
+msgstr "Das Internetprotokoll ist für jede Instanz aus, bis es hier eingeschaltet wird. Ein- und Ausschalten startet die Instanz neu (einige Sekunden). Die Aufbewahrung gilt sofort."
+
+msgid "The activity log stores per user, domain and minute which web sites were visited (no full addresses). These are personal data."
+msgstr "Das Internetprotokoll speichert je Benutzer, Domain und Minute, welche Webseiten aufgerufen wurden (keine vollständigen Adressen). Das sind personenbezogene Daten."
+
+msgid "This hour"
+msgstr "Diese Stunde"
+
+msgid "This notice is no legal advice."
+msgstr "Dieser Hinweis ist keine Rechtsberatung."
+
+msgid "Time of access"
+msgstr "Zeitpunkt"
+
+msgid "Today so far"
+msgstr "Heute"
+
+msgid "Top domains"
+msgstr "Top-Domains"
+
+msgid "Top domains in the chosen time range"
+msgstr "Top-Domains im gewählten Zeitraum"
+
+msgid "Users overview"
+msgstr "Übersicht"
+
+msgid "Who was on this domain?"
+msgstr "Wer war auf dieser Domain?"
+
+msgid "Whose data"
+msgstr "Wessen Daten"
+
+msgid "You are not a member of any class or project with students, so there is nothing to show."
+msgstr "Sie sind in keiner Klasse und keinem Projekt mit Schülerinnen und Schülern, daher gibt es nichts anzuzeigen."
+
+msgid "active in the last 5 minutes"
+msgstr "in den letzten 5 Minuten aktiv"
+
+msgid "all my students"
+msgstr "alle meine Schülerinnen und Schüler"
+
+msgid "all users"
+msgstr "alle Benutzer"
+
+msgid "days of data"
+msgstr "Tage"
+
+msgid "e.g. example.org (subdomains included)"
+msgstr "z. B. example.org (mit Subdomains)"
+
+msgid "of them blocked"
+msgstr "davon gesperrt"
+
+msgid "only this person"
+msgstr "nur diese Person"
+
+msgid "only with activity"
+msgstr "nur mit Aktivität"
+
+msgid "only with blocked attempts"
+msgstr "nur mit gesperrten Versuchen"
+
+msgid "requests in this hour"
+msgstr "Anfragen in dieser Stunde"
+
+msgid "Internet use"
+msgstr "Internetnutzung"
+
+msgid "(click a session for its domains)"
+msgstr "(eine Sitzung anklicken zeigt ihre Domains)"
+
+msgid "-- choose a school --"
+msgstr "-- Schule wählen --"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Active minutes"
+msgstr "Aktive Minuten"
+
+msgid "Blocked attempts of the class"
+msgstr "Gesperrte Versuche der Klasse"
+
+msgid "Choose a school to see its classes and students."
+msgstr "Bitte eine Schule wählen, um ihre Klassen und Schülerinnen und Schüler zu sehen."
+
+msgid "Class"
+msgstr "Klasse"
+
+msgid "Classes and projects"
+msgstr "Klassen und Projekte"
+
+msgid "Click a domain: when exactly it was used."
+msgstr "Eine Domain anklicken: wann genau sie genutzt wurde."
+
+msgid "Details"
+msgstr "Details"
+
+msgid "Domains of the session"
+msgstr "Domains der Sitzung"
+
+msgid "Every 30 seconds while the page is visible, for 15 minutes"
+msgstr "Alle 30 Sekunden, solange die Seite sichtbar ist, für 15 Minuten"
+
+msgid "Every view of the data is recorded."
+msgstr "Jeder Abruf wird protokolliert."
+
+msgid "Export refused: a proxy server cannot deliver its part."
+msgstr "Export abgelehnt: ein Proxy-Server kann seinen Teil nicht liefern."
+
+msgid "Export too large: choose a shorter range or one class."
+msgstr "Export zu groß: einen kürzeren Zeitraum oder eine Klasse wählen."
+
+msgid "Filter classes"
+msgstr "Klassen filtern"
+
+msgid "Find a student (name or login)"
+msgstr "Schülerin oder Schüler suchen (Name oder Anmeldename)"
+
+msgid "Further domains:"
+msgstr "Weitere Domains:"
+
+msgid "Join classes under \"Einschreiben\"."
+msgstr "Klassen treten Sie unter „Einschreiben“ bei."
+
+msgid "Last 7 days"
+msgstr "Letzte 7 Tage"
+
+msgid "Live update ended after 15 minutes."
+msgstr "Live-Aktualisierung nach 15 Minuten beendet."
+
+msgid "Most used domains"
+msgstr "Häufigste Domains"
+
+msgid "Most visited domains of the class"
+msgstr "Häufigste Domains der Klasse"
+
+msgid "My classes and projects"
+msgstr "Meine Klassen und Projekte"
+
+msgid "No blocked attempts in this time range."
+msgstr "Keine gesperrten Versuche in diesem Zeitraum."
+
+msgid "No internet use in this class in this time range yet."
+msgstr "In diesem Zeitraum noch keine Internetnutzung in dieser Klasse."
+
+msgid "No internet use on this day."
+msgstr "An diesem Tag keine Internetnutzung."
+
+msgid "Not in your classes and projects."
+msgstr "Nicht in Ihren Klassen und Projekten."
+
+msgid "Older data are deleted (retention)."
+msgstr "Ältere Daten sind gelöscht (Aufbewahrung)."
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "Project"
+msgstr "Projekt"
+
+msgid "Reload every 60 seconds while the page is visible"
+msgstr "Alle 60 Sekunden neu laden, solange die Seite sichtbar ist"
+
+msgid "Sessions"
+msgstr "Sitzungen"
+
+msgid "Show background services (ads, tracking, telemetry)"
+msgstr "Hintergrunddienste zeigen (Werbung, Tracking, Telemetrie)"
+
+msgid "Show teachers"
+msgstr "Lehrkräfte anzeigen"
+
+msgid "Students"
+msgstr "Schüler"
+
+msgid "Teacher"
+msgstr "Lehrkraft"
+
+msgid "This person does not belong to your classes."
+msgstr "Diese Person gehört nicht zu Ihren Klassen."
+
+msgid "Who else of the class was on this domain?"
+msgstr "Wer aus der Klasse war noch auf dieser Domain?"
+
+msgid "Who was on …?"
+msgstr "Wer war auf …?"
+
+msgid "Whole day"
+msgstr "Ganzer Tag"
+
+msgid "Yesterday"
+msgstr "Gestern"
+
+msgid "You are not in any class or project with students."
+msgstr "Sie sind in keiner Klasse und keinem Projekt mit Schülerinnen und Schülern."
+
+msgid "active minutes"
+msgstr "aktive Minuten"
+
+msgid "answer too large: choose a shorter range or one class"
+msgstr "Antwort zu groß: einen kürzeren Zeitraum oder eine Klasse wählen"
+
+msgid "blocked"
+msgstr "gesperrt"
+
+msgid "certificate does not match the stored fingerprint"
+msgstr "Zertifikat passt nicht zum gespeicherten Fingerabdruck"
+
+msgid "does not answer in time (5 s)"
+msgstr "antwortet nicht rechtzeitig (5 s)"
+
+msgid "error"
+msgstr "Fehler"
+
+msgid "proxy server(s) delivered no data for this view."
+msgstr "Proxy-Server lieferte(n) keine Daten für diese Ansicht."
+
+msgid "query too large: choose a shorter range or fewer people"
+msgstr "Abfrage zu groß: einen kürzeren Zeitraum oder weniger Personen wählen"
+
+msgid "refuses this server (tls_allowed_clients)"
+msgstr "lehnt diesen Server ab (tls_allowed_clients)"
+
+msgid "requests per hour, red border: blocked attempts; click an hour to open it"
+msgstr "Anfragen je Stunde, roter Rand: gesperrte Versuche; eine Stunde anklicken öffnet sie"
+
+msgid "show the whole range"
+msgstr "ganzen Zeitraum zeigen"
+
+msgid "time range too long"
+msgstr "Zeitraum zu lang"
+
+msgid "token refused"
+msgstr "Token abgelehnt"
+
+msgid "too many hits: choose a shorter range or a longer domain name"
+msgstr "zu viele Treffer: einen kürzeren Zeitraum oder einen längeren Domainnamen wählen"
+
+msgid "too many people at once"
+msgstr "zu viele Personen auf einmal"
+
+msgid "version too old for this function (update linuxmuster-squid)"
+msgstr "Version zu alt für diese Funktion (linuxmuster-squid aktualisieren)"
+
+msgid "Access log of the internet use"
+msgstr "Zugriffsprotokoll der Internetnutzung"
+
+msgid "Actions"
+msgstr "Aktionen"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Class list"
+msgstr "Klassenliste"
+
+msgid "Confirm the privacy notice first."
+msgstr "Bitte zuerst den Datenschutz-Hinweis bestätigen."
+
+msgid "Create keytab"
+msgstr "Keytab erzeugen"
+
+msgid "Data deleted"
+msgstr "Daten gelöscht"
+
+msgid "Discard"
+msgstr "Verwerfen"
+
+msgid "Discard the unsaved filter changes?"
+msgstr "Ungespeicherte Filteränderungen verwerfen?"
+
+msgid "Export"
+msgstr "Export"
+
+msgid "Heat map or minutes"
+msgstr "Heatmap oder Minuten"
+
+msgid "Internet use switched off"
+msgstr "Internetnutzung ausgeschaltet"
+
+msgid "Internet use switched on"
+msgstr "Internetnutzung eingeschaltet"
+
+msgid "Internet use: settings"
+msgstr "Internetnutzung: Einstellungen"
+
+msgid "Lists"
+msgstr "Listen"
+
+msgid "Most visited domains"
+msgstr "Häufigste Domains"
+
+msgid "No proxy instance on this server yet."
+msgstr "Noch keine Proxy-Instanz auf diesem Server."
+
+msgid "No proxy server connected yet."
+msgstr "Noch kein Proxy-Server verbunden."
+
+msgid "Open"
+msgstr "Öffnen"
+
+msgid "Open the internet use view"
+msgstr "Ansicht „Internetnutzung“ öffnen"
+
+msgid "Refused requests of the view and those without data are in the school server's system log:"
+msgstr "Abgelehnte Abrufe der Ansicht und solche ohne Daten stehen im Systemprotokoll des Schulservers:"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Servers and instances"
+msgstr "Server und Instanzen"
+
+msgid "Settings changed"
+msgstr "Einstellungen geändert"
+
+msgid "Student day"
+msgstr "Schülertag"
+
+msgid "Switch the internet use off"
+msgstr "Internetnutzung ausschalten"
+
+msgid "Switch the internet use on"
+msgstr "Internetnutzung einschalten"
+
+msgid "The internet use is recorded for no instance until it is switched on here. Switching it on or off restarts the instance (a few seconds). The retention applies at once."
+msgstr "Die Internetnutzung wird für keine Instanz erfasst, bis sie hier eingeschaltet wird. Ein- und Ausschalten startet die Instanz neu (einige Sekunden). Die Aufbewahrung gilt sofort."
+
+msgid "The internet use is stored per user, domain and minute (no full addresses). These are personal data."
+msgstr "Die Internetnutzung wird je Benutzer, Domain und Minute gespeichert (keine vollständigen Adressen). Das sind personenbezogene Daten."
+
+msgid "The internet use was not changed; the instance runs as before."
+msgstr "Die Internetnutzung wurde nicht geändert; die Instanz läuft wie vorher."
+
+msgid "Try again"
+msgstr "Erneut versuchen"
+
+msgid "all kinds"
+msgstr "alle Arten"
+
+msgid "days"
+msgstr "Tage"
+
+msgid "live"
+msgstr "live"
+
+msgid "The keytab of the instance is missing (create it with the keytab button of the server)."
+msgstr "Die Keytab der Instanz fehlt (mit dem Keytab-Knopf des Servers erzeugen)."
+
+msgid "The new container did not become healthy; the previous one runs on."
+msgstr "Der neue Container wurde nicht gesund; der bisherige läuft weiter."
+
+msgid "The service of the internet use on the school server does not answer (linuxmuster-squid-webui-activity)."
+msgstr "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht (linuxmuster-squid-webui-activity)."
+
+
+msgid "Too many requests in a short time; please wait a moment."
+msgstr "Zu viele Anfragen in kurzer Zeit; bitte einen Moment warten."
+
+msgid "Internal error of the service of the internet use; details in its journal (journalctl -u linuxmuster-squid-webui-activity)."
+msgstr "Interner Fehler des Dienstes der Internetnutzung; Einzelheiten im Journal (journalctl -u linuxmuster-squid-webui-activity)."
+
+msgid "The user directory (AD) could not be read; details in the journal (journalctl -u linuxmuster-squid-webui-activity)."
+msgstr "Das Benutzerverzeichnis (AD) konnte nicht gelesen werden; Einzelheiten im Journal (journalctl -u linuxmuster-squid-webui-activity)."
+
+msgid "spool file(s) in quarantine"
+msgstr "Spool-Datei(en) in Quarantäne"
+
+msgid "The collector gave up on these files of the proxy (journalctl -u linuxmuster-squid-activity on the proxy host); their requests are missing in the view."
+msgstr "Der Sammler hat diese Dateien des Proxys aufgegeben (journalctl -u linuxmuster-squid-activity auf dem Proxy-Host); ihre Anfragen fehlen in der Ansicht."
+
+msgid "They are in /var/spool/linuxmuster-squid/activity/.quarantine/ on the proxy host; move them back into the instance's spool to try again, or delete them."
+msgstr "Sie liegen auf dem Proxy-Host in /var/spool/linuxmuster-squid/activity/.quarantine/; zum erneuten Versuch zurück in den Spool der Instanz verschieben oder löschen."
+
+msgid "all visible people"
+msgstr "alle sichtbaren Personen"
+
+msgid "school"
+msgstr "Schule"
+
+msgid "class"
+msgstr "Klasse"
+
+msgid "project"
+msgstr "Projekt"
+
+msgid "person"
+msgstr "Person"
+
+msgid "domain"
+msgstr "Domain"
+
+msgid "Kept on their image (the maintained image is older or lacks the filter or the activity log they use):"
+msgstr "Auf ihrem Image belassen (das gepflegte Image ist älter oder hat den Filter bzw. die Internetnutzung nicht, die sie verwenden):"
+
+msgid "On, but the spool on the proxy host is missing or not writable: restart the instance, the control plane repairs it then."
+msgstr "An, aber der Spool auf dem Proxy-Host fehlt oder ist nicht beschreibbar: Instanz neu starten, die Control Plane repariert ihn dabei."
+
+msgid "On, but no data since it was switched on"
+msgstr "An, aber noch keine Daten seit dem Einschalten"
+
+msgid "On, but no data since"
+msgstr "An, aber keine Daten seit"

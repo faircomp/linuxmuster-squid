@@ -1,0 +1,45 @@
+<!--
+SPDX-FileCopyrightText: Kevin Stenzel
+SPDX-License-Identifier: GPL-3.0-or-later
+
+One instance row of the management page, used by the view by server and the view by school
+(ng-include with `row` = {conn, inst} in scope; `bySchool` true shows the server column).
+-->
+<td><a ng:click="openDetail(row.conn, row.inst, 'status')">{{row.inst.name}}</a></td>
+<td ng:show="!bySchool">{{row.inst.school}}</td>
+<td ng:show="bySchool">{{row.conn.display_name}}</td>
+<td>{{row.inst.role}}</td>
+<td>{{row.inst.http_port}}</td>
+<td>
+    <span class="label label-{{stateClass(row.inst)}}">{{stateText(row.inst)}}</span>
+    <a class="label label-danger" ng:show="row.inst.state.problem == 'keytab'" ng:click="openKeytab(row.conn)" translate>Create keytab</a>
+</td>
+<td>
+    <span ng:show="row.inst.state.filter.configured">{{row.inst.state.filter.categories}} <span translate>categories</span><span ng:show="safesearchOn(row.inst)"> · SafeSearch</span></span>
+    <span class="text-muted" ng:show="row.inst.state.filter && !row.inst.state.filter.configured" translate>not set up</span>
+    <span class="label label-warning" ng:show="row.inst.state.filter.problem" title="{{filterProblemText(row.inst.state.filter.problem)}}"><i class="fas fa-filter"></i> <span translate>filter problem</span></span>
+</td>
+<td>
+    <span ng:show="row.inst.activity.enabled" class="label label-success">{{'on' | translate}} · {{row.inst.activity.retention_days}} <span translate>days</span></span>
+    <span ng:show="row.inst.activity && !row.inst.activity.enabled" class="text-muted">{{'off' | translate}}</span>
+</td>
+<td class="text-right" style="white-space: nowrap;">
+    <i class="fas fa-spinner fa-spin" ng:show="row.inst.busy"></i>
+    <button type="button" class="btn btn-default btn-sm" ng:click="openDetail(row.conn, row.inst, 'filter')"><i class="fas fa-filter"></i> <span translate>Filter</span></button>
+    <div uib-dropdown class="btn-group">
+        <button uib-dropdown-toggle type="button" class="btn btn-default btn-sm" ng:disabled="row.inst.busy" title="{{'Actions' | translate}}"><i class="fas fa-ellipsis-h"></i> <span class="caret"></span></button>
+        <ul uib-dropdown-menu class="dropdown-menu-right">
+            <li><a ng:click="openDetail(row.conn, row.inst, 'status')"><i class="fas fa-folder-open"></i> <span translate>Open</span></a></li>
+            <li class="divider"></li>
+            <li><a ng:click="action(row.conn, row.inst, 'start')"><i class="fas fa-play"></i> <span translate>Start container</span></a></li>
+            <li><a ng:click="action(row.conn, row.inst, 'stop')"><i class="fas fa-stop"></i> <span translate>Stop container</span></a></li>
+            <li><a ng:click="action(row.conn, row.inst, 'restart')"><i class="fas fa-redo"></i> <span translate>Restart container</span></a></li>
+            <li class="divider"></li>
+            <li><a ng:click="action(row.conn, row.inst, 'update')" title="{{'Update to the maintained image; rolls back if it does not come up' | translate}}"><i class="fas fa-download"></i> <span translate>Update image</span></a></li>
+            <li><a ng:click="action(row.conn, row.inst, 'rollback')" title="{{'Back to the image before the last update' | translate}}"><i class="fas fa-undo"></i> <span translate>Roll back image</span></a></li>
+            <li class="divider"></li>
+            <li><a ng:click="editInstance(row.conn, row.inst)"><i class="fas fa-pen"></i> <span translate>Edit instance</span></a></li>
+            <li><a class="text-danger" ng:click="deleteInstance(row.conn, row.inst)"><i class="fas fa-trash"></i> <span translate>Delete instance</span></a></li>
+        </ul>
+    </div>
+</td>

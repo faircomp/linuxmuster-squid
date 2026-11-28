@@ -5,3 +5,6 @@
 # assembled by webui/build_plugin.py (debian/rules), the bundled control-plane .deb by
 # execute_before_dh_builddeb-indep.
 scripts/provision-keytab.sh	usr/share/linuxmuster-squid-webui/
+# The bridge of the internet use view (ADR-023 addendum 2): socket-activated, root.
+packaging/systemd/linuxmuster-squid-webui-activity.socket	lib/systemd/system/
+packaging/systemd/linuxmuster-squid-webui-activity.service	lib/systemd/system/

@@ -5,4 +5,10 @@ angular.module('lmn.squid').config(function ($routeProvider) {
         templateUrl: '/lmn_squid:resources/partial/index.html',
         controller: 'LMNSquidIndexController'
     });
+    $routeProvider.when('/view/lmn/squid-activity', {
+        templateUrl: '/lmn_squid:resources/partial/activity.html',
+        controller: 'LMNSquidActivityController',
+        // the page lives in the query string (?group=…, ?user=…&day=…): no reload on a change
+        reloadOnSearch: false
+    });
 });

@@ -774,7 +774,18 @@ def update_all() -> None:
         resp = c.post("/v1/update-all")
     _emit(resp)
     results = resp.json().get("results", [])
-    _fail_if([r["name"] for r in results if "error" in r or "rolled_back_to" in r], "update-all")
+    for r in results:
+        if r.get("kept"):
+            # never a silent downgrade: the package's postinst shows these lines in apt
+            typer.secho(
+                f"update-all: {r['name']} kept on its image {r.get('image')}: {r.get('reason')}",
+                fg=typer.colors.YELLOW,
+                err=True,
+            )
+    _fail_if(
+        [r["name"] for r in results if "error" in r or "rolled_back_to" in r or r.get("kept")],
+        "update-all",
+    )
 
 
 @app.command()
@@ -949,6 +960,294 @@ def tls_enable(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from None
     typer.echo(f"TLS listener set in {path}: systemctl restart linuxmuster-squid")
+
+
+# ------------------------------------------------------------------ activity log (ADR-023)
+activity_app = typer.Typer(
+    help="Activity log: who visited which domain, per minute (off by default, per instance).",
+    no_args_is_help=True,
+)
+app.add_typer(activity_app, name="activity")
+
+_RANGES = {"hour": 3600, "today": None, "7d": 7 * 86400, "30d": 30 * 86400}
+
+
+def _actor() -> str:
+    try:
+        import getpass
+
+        return f"cli:{getpass.getuser()}"
+    except Exception:  # noqa: BLE001 - no passwd entry in a container
+        return "cli"
+
+
+def activity_range(
+    range_: str, since: Optional[int], until: Optional[int], zone: str
+) -> tuple[int, int]:
+    """(since, until) from --since/--until (epoch seconds) or a named range in ``zone``."""
+    now = int(time.time())
+    if since is not None or until is not None:
+        end = until if until is not None else now + 1
+        start = since if since is not None else end - 86400
+        return start, end
+    if range_ == "today":
+        import datetime
+        from zoneinfo import ZoneInfo
+
+        local = datetime.datetime.now(ZoneInfo(zone))
+        return int(local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()), now + 1
+    if range_ not in _RANGES:
+        raise typer.BadParameter(f"range must be one of {', '.join(_RANGES)}")
+    return now - int(_RANGES[range_] or 0), now + 1
+
+
+def _query_body(
+    range_: str,
+    since: Optional[int],
+    until: Optional[int],
+    users: list[str],
+    instance: list[str],
+    scope: Optional[str],
+) -> dict[str, Any]:
+    zone = load_settings().filter_timezone
+    start, end = activity_range(range_, since, until, zone)
+    return {
+        "since": start,
+        "until": end,
+        "users": users or None,
+        "instances": instance or None,
+        "audit": {"actor": _actor(), "role": "cli", "scope": scope},
+    }
+
+
+_RANGE_OPT = typer.Option("today", "--range", help="hour | today | 7d | 30d")
+_SINCE_OPT = typer.Option(None, help="start, epoch seconds (instead of --range)")
+_UNTIL_OPT = typer.Option(None, help="end, epoch seconds (exclusive)")
+_USER_OPT = typer.Option([], "--user", help="restrict to this user; repeat")
+_INST_OPT = typer.Option([], "--instance", help="read only this instance; repeat")
+_SCOPE_OPT = typer.Option(None, help="what the query is for (written to the audit log)")
+
+
+@activity_app.command("status")
+def activity_status() -> None:
+    """Activity log settings and stored days of every instance."""
+    with _get_client() as c:
+        _emit(c.get("/v1/activity"))
+
+
+@activity_app.command("enable")
+def activity_enable(
+    name: str,
+    ack_by: str = typer.Option(
+        ...,
+        help="who confirmed the privacy notice (legal basis, informing the people concerned, "
+        "staff council for employees; docs/operations.md)",
+    ),
+    retention_days: Optional[int] = typer.Option(None, help="days to keep (1-365, default 7)"),
+) -> None:
+    """Switch the activity log of an instance on (replaces its container, health-gated)."""
+    body: dict[str, Any] = {"enabled": True, "ack_by": ack_by, "actor": _actor()}
+    if retention_days is not None:
+        body["retention_days"] = retention_days
+    with _get_client() as c:
+        _emit(c.put(f"/v1/instances/{quote(name, safe='')}/activity", json=body))
+
+
+@activity_app.command("disable")
+def activity_disable(
+    name: str,
+    delete_data: bool = typer.Option(False, help="delete the stored data at once"),
+) -> None:
+    """Switch the activity log of an instance off (replaces its container)."""
+    body = {"enabled": False, "delete_data": delete_data, "actor": _actor()}
+    with _get_client() as c:
+        _emit(c.put(f"/v1/instances/{quote(name, safe='')}/activity", json=body))
+
+
+@activity_app.command("retention")
+def activity_retention(name: str, days: int) -> None:
+    """Set the days the activity log of an instance is kept (1-365)."""
+    with _get_client() as c:
+        current = c.get(f"/v1/instances/{quote(name, safe='')}/activity")
+        if current.status_code >= 400:
+            _emit(current)
+        body = {"enabled": current.json()["enabled"], "retention_days": days, "actor": _actor()}
+        _emit(c.put(f"/v1/instances/{quote(name, safe='')}/activity", json=body))
+
+
+@activity_app.command("delete-data")
+def activity_delete_data(name: str) -> None:
+    """Delete the stored activity data of an instance now."""
+    with _get_client() as c:
+        _emit(
+            c.delete(
+                f"/v1/instances/{quote(name, safe='')}/activity/data", params={"actor": _actor()}
+            )
+        )
+
+
+@activity_app.command("users")
+def activity_users(
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    sort: str = typer.Option("requests", help="requests | blocked | last | name | bytes"),
+    limit: int = typer.Option(100),
+    offset: int = typer.Option(0),
+) -> None:
+    """Users active in the range: requests, blocked, domains, last seen."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    body.update({"sort": sort, "limit": limit, "offset": offset})
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/users", json=body))
+
+
+@activity_app.command("timeline")
+def activity_timeline(
+    name: str = typer.Argument(..., help="user (sAMAccountName)"),
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    minute: bool = typer.Option(False, help="per minute and domain (at most 2 days)"),
+    domain: Optional[str] = typer.Option(None, help="with --minute: only this domain"),
+    limit: int = typer.Option(1000),
+    offset: int = typer.Option(0),
+) -> None:
+    """One user's activity per hour, or per minute and domain."""
+    body = _query_body(range_, since, until, [], instance, scope)
+    body.update(
+        {
+            "user": name,
+            "resolution": "minute" if minute else "hour",
+            "limit": limit,
+            "offset": offset,
+            "domain": domain,
+        }
+    )
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/timeline", json=body))
+
+
+@activity_app.command("day")
+def activity_day(
+    name: str = typer.Argument(..., help="user (sAMAccountName)"),
+    date: Optional[str] = typer.Option(None, help="YYYY-MM-DD (default: today)"),
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+) -> None:
+    """One user's day: active minutes and the domains with the minutes they were used in."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    day = (
+        date or datetime.datetime.now(ZoneInfo(load_settings().filter_timezone)).date().isoformat()
+    )
+    body = {
+        "user": name,
+        "day": day,
+        "instances": instance or None,
+        "audit": {"actor": _actor(), "role": "cli", "scope": scope},
+    }
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/day", json=body))
+
+
+@activity_app.command("blocked")
+def activity_blocked(
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    limit: int = typer.Option(100),
+) -> None:
+    """Blocked attempts per domain: how often, by how many users, the category."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    body["limit"] = limit
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/blocked", json=body))
+
+
+@activity_app.command("domains")
+def activity_domains(
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    limit: int = typer.Option(50),
+) -> None:
+    """Top domains (of the given users, or of everyone)."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    body["limit"] = limit
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/domains", json=body))
+
+
+@activity_app.command("search")
+def activity_search(
+    domain: str,
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+    limit: int = typer.Option(200),
+) -> None:
+    """Who was on DOMAIN (or a subdomain of it)."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    body.update({"domain": domain, "limit": limit})
+    with _get_client() as c:
+        _emit(c.post("/v1/activity/search", json=body))
+
+
+@activity_app.command("export")
+def activity_export(
+    range_: str = _RANGE_OPT,
+    since: Optional[int] = _SINCE_OPT,
+    until: Optional[int] = _UNTIL_OPT,
+    user: list[str] = _USER_OPT,
+    instance: list[str] = _INST_OPT,
+    scope: Optional[str] = _SCOPE_OPT,
+) -> None:
+    """CSV per minute, user and domain to stdout (at most 31 days)."""
+    body = _query_body(range_, since, until, user, instance, scope)
+    with _get_client() as c:
+        with c.stream("POST", "/v1/activity/export", json=body) as resp:
+            if resp.status_code >= 400:
+                resp.read()
+                _emit(resp)
+            for chunk in resp.iter_text():
+                typer.echo(chunk, nl=False)
+
+
+@activity_app.command("audit")
+def activity_audit(
+    days: int = typer.Option(7, help="the last N days"),
+    actor: Optional[str] = typer.Option(None, help="only this person"),
+    limit: int = typer.Option(100),
+    offset: int = typer.Option(0),
+) -> None:
+    """Who read activity data (newest first)."""
+    now = int(time.time())
+    params: dict[str, Any] = {
+        "since": now - days * 86400,
+        "until": now + 1,
+        "limit": limit,
+        "offset": offset,
+    }
+    if actor:
+        params["actor"] = actor
+    with _get_client() as c:
+        _emit(c.get("/v1/activity/audit", params=params))
 
 
 def main() -> None:

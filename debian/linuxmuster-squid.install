@@ -7,6 +7,8 @@
 packaging/systemd/linuxmuster-squid.service	lib/systemd/system/
 packaging/systemd/linuxmuster-squid-catalog.service	lib/systemd/system/
 packaging/systemd/linuxmuster-squid-catalog.timer	lib/systemd/system/
+packaging/systemd/linuxmuster-squid-activity.service	lib/systemd/system/
+packaging/systemd/linuxmuster-squid-activity.timer	lib/systemd/system/
 # Admin scripts the docs refer to (run on the DC / from cron), so an admin with only the
 # .deb has them: docs/install.md, docs/keytab-and-dns.md, docs/operations.md.
 scripts/provision-keytab.sh	usr/share/linuxmuster-squid/scripts/

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The part of the AD's (Samba + sophomorix) schema linuxmusterTools reads for the activity view,
+# for an OpenLDAP stand-in in webui_bridge_systemd.sh. OIDs from OpenLDAP's experimental arc.
+attributetype ( 1.3.6.1.4.1.4203.666.11.1 NAME 'sAMAccountName'
+    EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch
+    SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.3.6.1.4.1.4203.666.11.2 NAME 'sophomorixRole'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.3.6.1.4.1.4203.666.11.3 NAME 'sophomorixSchoolname'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.3.6.1.4.1.4203.666.11.4 NAME 'memberOf'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )
+# distinguishedName: slapd's own (2.5.4.49, DN syntax)
+attributetype ( 1.3.6.1.4.1.4203.666.11.6 NAME 'displayName'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.3.6.1.4.1.4203.666.11.7 NAME 'sophomorixType'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.3.6.1.4.1.4203.666.11.8 NAME 'sophomorixMemberGroups'
+    EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )
+objectclass ( 1.3.6.1.4.1.4203.666.12.1 NAME 'user' SUP top STRUCTURAL MUST cn
+    MAY ( sAMAccountName $ sophomorixRole $ sophomorixSchoolname $ memberOf $
+          distinguishedName $ displayName $ givenName $ sn ) )
+objectclass ( 1.3.6.1.4.1.4203.666.12.2 NAME 'group' SUP top STRUCTURAL MUST cn
+    MAY ( sAMAccountName $ sophomorixType $ sophomorixSchoolname $ distinguishedName $
+          sophomorixMemberGroups $ member ) )

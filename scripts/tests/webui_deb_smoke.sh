@@ -6,7 +6,8 @@
 # the package is installed with --force-depends next to stand-ins of the two WebUI commands its
 # maintainer scripts call (merge-permissions.py, sophomorix-ui), which only record that they
 # ran and what they saw. Checks: the shipped file tree and modes, permissions.yml grants the
-# global administrator only, configure/remove/purge run the WebUI steps in the right state,
+# management to the global administrator only and the activity view (ADR-023) to global and school
+# administrators and teachers, configure/remove/purge run the WebUI steps in the right state,
 # the token directory is 0700, prerm removes the WebUI's __pycache__, purge removes the
 # configuration, and a configure without any WebUI piece present still succeeds.
 # What it cannot show (needs the lab): the WebUI loading the plugin, sophomorix-ui writing
@@ -48,7 +49,7 @@ if grep -v ' \./usr/share/doc/' <<< "$listing" | grep -v " $SHARE/provision-keyt
 fi
 ok "file tree: plugin files 0644 root:root, provision-keytab.sh 0755, bundled .deb with sha256"
 
-# --- permissions.yml: global administrators only ------------------------------------------
+# --- permissions.yml: management global administrators only, activity view ADR-023 ------------
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 dpkg-deb -x "$DEB" "$tmp/x"
@@ -57,19 +58,25 @@ awk '
     /^- / {
         value = ($0 ~ /: true.$/) ? "true" : (($0 ~ /: false.$/) ? "false" : "bad")
         if (value == "bad") { print "bad line: " $0; bad = 1 }
-        if ((role == "globaladministrator") != (value == "true")) { print role ": " $0; bad = 1 }
+        # the activity view (lm:squid:activity, its sidebar entry) is for global and school
+        # administrators and teachers; everything else (management) for global administrators
+        if ($0 ~ /squid-activity|squid:activity/)
+            allowed = (role == "globaladministrator" || role == "schooladministrator" || role == "teacher")
+        else
+            allowed = (role == "globaladministrator")
+        if (allowed != (value == "true")) { print role ": " $0; bad = 1 }
         n[role]++
     }
     END {
         split("globaladministrator schooladministrator teacher student parent staff", want, " ")
-        for (i in want) if (n[want[i]] != 3) { print "role " want[i] ": " n[want[i]] " entries"; bad = 1 }
+        for (i in want) if (n[want[i]] != 5) { print "role " want[i] ": " n[want[i]] " entries"; bad = 1 }
         exit bad
     }' "$tmp/x$PLUGIN/permissions.yml" || fail "permissions.yml"
 ( cd "$tmp/x/${SHARE#./}" && sha256sum -c --status ./*.deb.sha256 ) || fail "bundled .deb does not match its sha256"
 [ "$(dpkg-deb -f "$tmp/x/${bundled#./}" Package Version)" = "$(printf 'Package: linuxmuster-squid\nVersion: %s' "$(dpkg-deb -f "$DEB" Version)")" ] \
     || fail "bundled .deb is not linuxmuster-squid of the same version"
 ok "bundled control plane: same version, sha256 matches"
-ok "permissions.yml: lm:squid:list, lm:squid:change and the sidebar only for globaladministrator"
+ok "permissions.yml: management only for globaladministrator, activity view for global/school administrators and teachers"
 
 # --- configure without any WebUI piece ----------------------------------------------------
 rm -f "$MERGE" "$SOPHO"

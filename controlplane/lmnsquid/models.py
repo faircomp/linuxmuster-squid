@@ -13,7 +13,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from pydantic import BaseModel, computed_field, field_validator
+from pydantic import BaseModel, computed_field, field_validator, model_validator
 
 from .blocklist import normalize_domain, normalize_noauth_domain
 
@@ -47,6 +47,11 @@ DEFAULT_IMAGE = (
 KRB5_CLOCKSKEW_DEFAULT = 300
 KRB5_CLOCKSKEW_MAX = 7200
 
+# Activity log (ADR-023): off unless switched on with a confirmed privacy notice.
+ACTIVITY_RETENTION_DEFAULT = 7
+ACTIVITY_RETENTION_MAX = 365
+_ACK_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
+
 
 def _normalize_cidr_list(value: str) -> str:
     """Split on commas/whitespace, validate each part as a CIDR, and return the
@@ -79,6 +84,12 @@ class Instance(BaseModel):
     log_retention_days: int = 30
     access_log_enabled: bool = True
     krb5_clockskew_seconds: int = KRB5_CLOCKSKEW_DEFAULT
+    # Activity log (ADR-023). Changed only through PUT /v1/instances/{name}/activity (not in
+    # InstancePatch), which records who confirmed the privacy notice and when.
+    activity_log_enabled: bool = False
+    activity_retention_days: int = ACTIVITY_RETENTION_DEFAULT
+    activity_ack_by: str | None = None
+    activity_ack_at: str | None = None
 
     @field_validator("school", "role")
     @classmethod
@@ -168,6 +179,31 @@ class Instance(BaseModel):
                 f"and {KRB5_CLOCKSKEW_MAX}"
             )
         return v
+
+    @field_validator("activity_retention_days")
+    @classmethod
+    def _v_activity_retention(cls, v: int) -> int:
+        if not 1 <= v <= ACTIVITY_RETENTION_MAX:
+            raise ValueError(
+                f"activity_retention_days must be between 1 and {ACTIVITY_RETENTION_MAX}"
+            )
+        return v
+
+    @field_validator("activity_ack_by", "activity_ack_at")
+    @classmethod
+    def _v_ack(cls, v: str | None) -> str | None:
+        if v is not None and not _ACK_RE.match(v):
+            raise ValueError("must be 1-128 printable characters")
+        return v
+
+    @model_validator(mode="after")
+    def _v_activity_ack(self) -> "Instance":
+        if self.activity_log_enabled and not (self.activity_ack_by and self.activity_ack_at):
+            raise ValueError(
+                "activity_log_enabled needs a confirmed privacy notice (activity_ack_by/_at): "
+                "switch it on with PUT /v1/instances/{name}/activity"
+            )
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property

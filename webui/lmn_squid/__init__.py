@@ -3,6 +3,7 @@
 """linuxmuster-squid plugin for the linuxmuster.net WebUI (lmn73): manage the proxy servers."""
 
 from .main import ItemProvider, Permissions
+from .activity_views import ActivityHandler
 from .views import Handler
 
-__all__ = ["Handler", "ItemProvider", "Permissions"]
+__all__ = ["ActivityHandler", "Handler", "ItemProvider", "Permissions"]

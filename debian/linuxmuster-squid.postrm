@@ -13,10 +13,12 @@ if [ "$1" = "purge" ]; then
     # init-system-helpers, which is Essential.
     deb-systemd-helper purge linuxmuster-squid.service >/dev/null || true
     deb-systemd-helper purge linuxmuster-squid-catalog.timer >/dev/null || true
+    deb-systemd-helper purge linuxmuster-squid-activity.timer >/dev/null || true
     rm -rf /opt/linuxmuster-squid
     # /var/lib/linuxmuster-squid holds the instances' git log, the category catalog and its
-    # downloads (ADR-022).
-    rm -rf /etc/linuxmuster-squid /var/lib/linuxmuster-squid
+    # downloads (ADR-022), the activity log's day files and audit log (ADR-023); its spool is
+    # /var/spool/linuxmuster-squid.
+    rm -rf /etc/linuxmuster-squid /var/lib/linuxmuster-squid /var/spool/linuxmuster-squid
     # The safe.directory entry the postinst added for the instances repo.
     if command -v git >/dev/null 2>&1; then
         git config --system --unset-all safe.directory \

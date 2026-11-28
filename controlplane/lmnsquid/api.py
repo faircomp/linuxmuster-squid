@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from . import activity, activity_api, activity_query
 from . import catalog as catalog_mod
 from .blocklist import Blocklist, noauth_list
 from .config import Settings
@@ -505,6 +506,9 @@ def create_app(
         """
         _require(name)
         reconciler.remove(name, keep_logs=keep_logs)
+        # The activity log's day files and spool go with the instance, also with keep_logs
+        # (they are derived from the access log, which keep_logs is about; ADR-023).
+        activity.purge_instance(settings.activity_dir, settings.activity_spool_dir, name)
         audit.info("delete instance name=%s keep_logs=%s", name, keep_logs)
 
     # ---------------------------------------------------------------- blocklist
@@ -775,6 +779,10 @@ def create_app(
         audit.info("start instance name=%s", name)
         if not docker.status(name).get("exists"):
             return _ensure(inst)
+        if inst.activity_log_enabled:
+            # a missing or foreign spool is repaired before the container mounts it again
+            # (cold recheck N2)
+            activity.ensure_spool(settings.activity_spool_dir, name)
         return docker.start(name)
 
     @app.post("/v1/instances/{name}/stop", dependencies=auth)
@@ -789,6 +797,10 @@ def create_app(
         audit.info("restart instance name=%s", name)
         if not docker.status(name).get("exists"):
             return _ensure(inst)
+        if inst.activity_log_enabled:
+            # a missing or foreign spool is repaired before the container mounts it again
+            # (cold recheck N2)
+            activity.ensure_spool(settings.activity_spool_dir, name)
         return docker.restart(name)
 
     @app.get("/v1/instances/{name}/status", dependencies=auth)
@@ -836,4 +848,15 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    activity_api.register(
+        app,
+        settings,
+        store,
+        auth,
+        _require,
+        lambda inst: _ensure(inst),
+        lambda n: docker.status(n),
+        lambda inst: docker.is_current(inst),
+        activity_query.Categorizer(settings.catalog_dir, lambda: catalog_paths.config()),
+    )
     return app

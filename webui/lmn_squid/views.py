@@ -119,8 +119,9 @@ def check_same_origin(http_context: Any) -> None:
        without a CORS preflight, which aj does not answer.
     2. If the browser sends ``Origin`` (every current browser does for POST/PUT/PATCH/DELETE),
        it must be this WebUI (scheme, host and port of the request's ``Host``) or one of aj's
-       ``trusted_domains``; without ``Origin`` a ``Referer``, if present, must match the same
-       way. ``Origin: null`` (sandboxed frame, privacy redirect) is refused.
+       ``trusted_domains``; without ``Origin`` the ``Referer`` must match the same way.
+       ``Origin: null`` (sandboxed frame, privacy redirect) is refused, and so is a request
+       with neither header (cold check m4: the WebUI's own pages always send one).
     """
     env = getattr(http_context, "env", None) or {}
     ctype = str(env.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
@@ -146,6 +147,9 @@ def check_same_origin(http_context: Any) -> None:
                 {"error": "origin", "message": f"request from another site refused ({header[5:]})"},
             )
         return
+    raise EndpointReturn(
+        403, {"error": "origin", "message": "request without Origin and Referer refused"}
+    )
 
 
 def global_admin_only(fx: Callable[..., Any]) -> Callable[..., Any]:
@@ -876,6 +880,89 @@ class Handler(HttpPlugin):
             query={"days": days},
             timeouts=(SHORT[0], 60.0),
         )
+
+    # ------------------------------------------- activity log settings and audit (E1, ADR-023)
+    @get(PREFIX + "/" + CONN + r"/activity")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_activity(self, http_context: Any, conn: str = "") -> Any:
+        """Activity log settings of every instance of one server, with what is stored."""
+        return self._client(conn).request("GET", "/v1/activity")
+
+    @put(PREFIX + "/" + CONN + "/instances/" + NAME + r"/activity")
+    @authorize(PERM_CHANGE)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_activity_settings(self, http_context: Any, conn: str = "", name: str = "") -> Any:
+        """Switch the log of one instance on/off, set its retention. Switching on needs the
+        confirmed privacy notice; who confirmed it is the logged-in global administrator."""
+        from . import activity_views
+
+        body = _body(http_context)
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            raise EndpointReturn(422, {"error": "invalid", "field": "enabled", "message": "bool"})
+        identity = str(getattr(self.context, "identity", None) or "")
+        payload: dict[str, Any] = {"enabled": enabled, "actor": identity}
+        retention = _int_param_body(body, "retention_days")
+        if retention is not None:
+            payload["retention_days"] = retention
+        if enabled and body.get("privacy_confirmed") is True:
+            payload["ack_by"] = identity
+        if not enabled:
+            payload["delete_data"] = body.get("delete_data") is True
+        self._audit(
+            "activity settings",
+            connection=conn,
+            instance=name,
+            enabled=enabled,
+            retention=payload.get("retention_days"),
+            delete_data=payload.get("delete_data"),
+        )
+        try:
+            # switching on or off replaces the container (health-gated): the long timeout
+            return self._client(conn).request(
+                "PUT", instance_path(name, "activity"), payload, timeouts=LONG
+            )
+        finally:
+            activity_views.forget_instances(conn)
+
+    @get(PREFIX + "/" + CONN + r"/activity/audit")
+    @authorize(PERM_LIST)
+    @endpoint(api=True)
+    @global_admin_only
+    def handle_activity_audit(self, http_context: Any, conn: str = "") -> Any:
+        """Who read activity data on this server (newest first, 100 per page)."""
+        days = max(1, min(_int_param(http_context, "days", 7) or 7, 3650))
+        offset = max(0, _int_param(http_context, "offset", 0) or 0)
+        actor = str((http_context.query or {}).get("actor") or "").strip() or None
+        now = int(time.time())
+        return self._client(conn).request(
+            "GET",
+            "/v1/activity/audit",
+            query={
+                "since": now - days * 86400,
+                "until": now + 1,
+                "actor": actor,
+                "limit": 100,
+                "offset": offset,
+            },
+        )
+
+
+def _int_param_body(body: dict[str, Any], key: str) -> int | None:
+    value = body.get(key)
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise EndpointReturn(422, {"error": "invalid", "field": key, "message": f"{key}"})
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise EndpointReturn(
+            422, {"error": "invalid", "field": key, "message": f"{key} must be a number"}
+        ) from None
 
 
 def _filter_body(data: Any) -> dict[str, Any]:

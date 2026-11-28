@@ -20,6 +20,7 @@ from .docker_service import DockerService
 from .reconciler import Reconciler
 from .store import Store
 from .tls import ClientAllowlist, Network, TLSConfigError, check_tls_settings
+from .filters import FilterStore
 from .updater import Updater
 
 log = logging.getLogger("lmnsquid")
@@ -62,9 +63,18 @@ def main() -> None:
         settings.blocklists_dir,
         catalog_dir=settings.catalog_dir,
         filter_timezone=settings.filter_timezone,
+        activity_spool_dir=settings.activity_spool_dir,
     )
     reconciler = Reconciler(store, docker)
-    updater = Updater(store, docker, reconciler)
+    filters = FilterStore(settings.blocklists_dir, settings.filter_timezone)
+
+    def uses_filter(name: str) -> bool:
+        """Categories or SafeSearch on: the instance needs an image with the filter."""
+        data = filters.read(name) or {}
+        safesearch = data.get("safesearch") or {}
+        return bool(data.get("categories")) or any(v and v != "off" for v in safesearch.values())
+
+    updater = Updater(store, docker, reconciler, uses_filter=uses_filter)
     app = create_app(settings, store, reconciler, docker, updater)
     _warn_if_insecure_bind(settings.bind_host)
     if not settings.tls_bind_host:

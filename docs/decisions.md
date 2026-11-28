@@ -626,6 +626,316 @@ the image. HTTPS still shows no block page (ADR-002 unchanged).
 as for ADR-016. A catalog of the first test build (format 1) is reported as unusable until the
 next `lmnsquid catalog update`.
 
+### ADR-023 — Activity log: UDP receiver in the container, spool files, one SQLite file per day, scope by user list
+**Status:** Proposed (2026-11-25, Kevin: task `work/tasks/squid-aktivitaetsprotokoll.md`).
+**Decision:** per instance, off by default, an activity log of who visited which domain, per
+minute: one row per user, domain and minute with requests, bytes, blocked requests and the filter
+category of a blocked one. No URLs (also not for HTTP), no client address. Switching it on
+(`PUT /v1/instances/{name}/activity`, CLI `lmnsquid activity enable --ack-by`, WebUI settings)
+needs who confirmed the privacy notice; who and when are stored in the instance definition (and
+so in its git change log). Retention per instance, 1–365 days, default 7.
+**Capture:** squid writes the `lmnactivity` format (`%ts %un %>rd %>Hs %Ss %<st
+%{category}note`) to `udp://127.0.0.1:3130` with `buffer-size=0KB` (one datagram per line, sent
+at once); the receiver `lmn-activity-logd` (Python, in the image, started by the entrypoint as
+`proxy` in a restart loop) writes the lines into `.part-*` files in the instance's spool
+(`/var/spool/linuxmuster-squid/activity/<name>/` on the host, mounted only while the log is on)
+and renames a part to `act-*.log` at the latest after 30 s or 16 MiB. A finished file is never
+written again. The collector `lmnsquid-activity collect` (systemd timer every 30 s, as
+`lmnsquid`, `MemoryMax=256M`) reads the finished files one at a time, sums them per user, domain
+and minute, adds them to `/var/lib/linuxmuster-squid/activity/<name>/<YYYY-MM-DD>.sqlite` (local
+day of `filter_timezone`) and deletes them. The file's name is inserted into the day file's table
+`ingested` in the same transaction as its rows: a run that stops anywhere (before the commit,
+between the commit and the delete) neither loses a file nor counts it twice; a part left by a
+receiver that died is taken once nobody wrote to it for 5 minutes, under the ledger name of the
+finished file it would have become. Lines without a user (no ticket, noauth domains, the health
+check) are not stored; a line cut short or broken is counted and skipped.
+**Day file:** tables `act(u, m, h)` (per minute, primary key user+minute+domain, WITHOUT ROWID),
+`uh(u, hr)` (per user and hour: overview, heat map), `uhd(u, h)` (per user and domain for the
+day, with an index on the domain: top domains and "who was on X"), `users`/`hosts` dictionaries;
+WAL. Retention deletes whole day files (`retention_days` = 1 keeps today only), also before a
+query reads them; no DELETE over big tables.
+**Queries:** `POST /v1/activity/{users,timeline,domains,search,export}`, each with a time range,
+the instances and optionally `users`: the list of users the caller may see. Every SQL statement is
+restricted to that list (`json_each`), so the proxy never returns another user. Limits: range up
+to 366 days (minute timeline 2 days, export 31 days and 1 million rows), at most 10 000 users per
+request, page sizes, 20 s per query (SQLite progress handler, then 422 "query too large").
+**Audit:** every query (and every settings change) is written to
+`/var/lib/linuxmuster-squid/activity/_audit/<day>.jsonl` before anything is read (who, role, what
+for, time range, instances, the users list up to 200 names, the user of a timeline, the domain of a
+search); a query whose audit line cannot be written is refused (503). Own retention
+(`activity_audit_retention_days`, default 365). `GET /v1/activity/audit`; in the WebUI only for
+global administrators.
+**WebUI:** a second page (first "Internetprotokoll", now "Internetnutzung", see the addendum) with its own permission `lm:squid:activity` (true for
+globaladministrator, schooladministrator and teacher); the management keeps its global-admin-only
+permissions. The scope is computed on the school server from the AD on every request (cached
+10 s for the person, 60 s for the school's users), the way the official plugins read it
+(linuxmusterTools: `/users/<name>`, `/rawusers` of the school, `/projects/<cn>`): a global
+administrator sees everything (or one school), a school administrator every user of their school,
+a teacher only users with `sophomorixRole` student of their school who are in a class or project
+the teacher is in (sophomorix syncs members and admins of a group into its `member`, so the
+teacher's `memberOf` holds both; a project's member and admin groups count with their students;
+role groups such as `students` never count as a class). Other roles 403, also with the permission
+granted by hand, and the role comes from the AD, not from the session. Only that list goes to the
+proxies; a user or group outside it is 403 before any proxy is asked. Export (CSV) for school and
+global administrators only. Every proxy whose instances belong to the school is asked in
+parallel; one that does not answer is named and does not block the page.
+**Deviations from the task, and why:** (1) Capture by UDP to a receiver that writes finished files
+instead of reading the access log by offset and inode: squid's `daemon:` module ends squid when its
+log daemon dies (measured with squid 6.14, also with `on-error=drop`), the access log can be off
+(`access_log_enabled: false`) and holds full URLs and client addresses, and reading the Docker
+volume needs root or `docker exec`. With finished files the collector needs no offsets: rotation
+and restarts cannot double-count or skip, which is what offset + inode is for. Price: lines squid
+sends while the receiver restarts (1 s) are lost, and a burst larger than the socket buffer
+(`net.core.rmem_max`, 208 KiB by default ≈ 2500 lines) would be dropped; measured load is far
+below. (2) No separate index "domain + time" on the minute table: the day table `uhd` has the
+domain index and the first/last minute; a partial-day search refines the candidates through the
+primary key (user + minute). The minute table stays as small as possible. (3) The settings
+(switch, retention, confirmation) live in the new page's tab for global administrators, not in the
+management page, so the two pages stay independent.
+**Why per day files:** retention is a file deletion, a day file is written by one collector run at
+a time and read by any number of queries (WAL), a broken file costs one day, and the size per day
+is known. **Price:** a few minutes of the day can sit in the spool when the collector is stopped
+(the receiver stops accepting at 1 GiB waiting per instance); a multi-day query opens one file per
+day and instance.
+
+**Addendum (2026-11-25, Kevin: "improve all views, the menu etc. again, centre the view of the web
+sites on individual students, mind performance when viewing"; spec
+`work/linuxmuster-squid/ux-ueberarbeitung.md`, lab test `lab-activity-2026-11-25.md`):**
+- **E1:** the settings (switching on with the privacy notice, retention, switching off with
+  deletion) and the proxies' audit log moved into the management page *Squid proxy* (global
+  administrators): sections "Internet use: settings" and "Access log of the internet use", and
+  the instance's tab "Internet use". The activity page is a pure view (supersedes deviation 3).
+- **E2:** the menu entry is *Internetnutzung* (msgid "Internet use") under upstream's category
+  *Klassenzimmer* (`category:class`, weight 30, after *Einschreiben*); the management stays under
+  *Software*. Category, name and weight are kept in one place (`webui/lmn_squid/main.py`), since
+  upstream's category name cannot be changed by the plugin.
+- **E3:** for school and global administrators the teachers of a class are hidden unless "show
+  teachers" is chosen (amends deviation 4); a teacher never sees teachers.
+- **E4:** every query stays one audit line, also the live updates (no merging); live updates are
+  sparing instead: only the visible student (30 s, a delta of minutes) or class list (60 s),
+  paused while the tab is hidden, ended after 15 minutes.
+- **The view, centred on one student:** start page = find a student (from the AD, no proxy
+  request) and tiles of the person's classes and projects; no "all users" query any more by
+  default. Class = one cheap list from the hour table (no distinct-domain count) plus blocked
+  attempts, top domains and "who was on …" of the class, each on request. Student page = one
+  `POST /v1/activity/day` (the active minutes and the domains with their minutes, from the
+  primary key user + minute only; sessions are computed by the browser from the minutes, gaps up
+  to 4 minutes) plus one hourly timeline for the 7-day heat map; a domain's minutes on click
+  (timeline per minute with a domain). Categories also for allowed domains (catalog and own
+  lists, looked up for the shown domains only) with a background flag (catalog groups ads,
+  telemetry), labels from the catalog description.
+- **Performance:** the WebUI caches the computed scope (10 s), a project's member groups (300 s)
+  and every proxy's light overview (`GET /v1/activity?usage=false`, 60 s, dropped on a settings
+  change), never activity data; one request per proxy and view; all proxies in parallel from one
+  pool with an overall deadline of 5 s (2 s connect, 5 s read); a failure is typed (unreachable,
+  timeout, too old, token, certificate, limit with the proxy's code, error). Day and timeline
+  answers carry an ETag; a repeated request is audited and then answered 304 (the browser keeps
+  its copy). The domain search over a partial day is one statement instead of one per candidate.
+  Queries over 1 s are logged without names. Measured numbers: operations.md.
+- **Lab findings fixed:** (A1) the spool is 1733 without a set-group-id bit, the receiver's files
+  0644 behind the 0750 parent: the service's `RestrictSUIDSGID=yes` refused 3733 and switching on
+  ended in a 500; switching on or off now writes the definition only after the container matches
+  it (a failure changes nothing and says so), and switching on again applies a definition the
+  container lacks; switching off removes the empty spool. (A2) limits and errors of a proxy reach
+  the page with their reason; an export is refused as a whole when a proxy cannot deliver its
+  part. (A4) the WebUI writes every request of the view, refused ones and those that needed no
+  proxy included, to the system log (tag `lmn-squid-activity`, authpriv). One HTTPS visit is one
+  request: squid's `NONE_NONE` side line (SNI peek, error page of a refused CONNECT; logged by
+  squid 6.14 next to the CONNECT) goes with its CONNECT line and only marks it blocked. The
+  collector unit runs with `LogLevelMax=notice`, so idle runs (every 30 s) leave no journal lines.
+- **Not done (spec "Could"):** filter tab in two columns with a sticky save bar, filter per school
+  as a matrix tab, setup wizard in steps, own lists with generated ids, bulk dialog with selects,
+  TLS connection reuse, "active now" on the class tiles (it would read activity data on the start
+  page).
+
+**Addendum 2 (2026-11-25, lab recheck of the WebUI, `lab-activity-2026-11-25.md` section
+"Nachtest Runde 2"):** three blockers of the real WebUI that the plugin's unit tests could not see.
+- **A7, the activity bridge (new trust boundary):** the WebUI runs the workers of teachers (and
+  students) with the person's own UID (lmn_auth `get_isolation_uid`); administrators' workers run
+  as root. A teacher's worker cannot read `/etc/linuxmuster-squid-webui/config.yml` (0600 root,
+  the proxies' root-equivalent tokens, T18) and must not. Every request of the view, of every role,
+  now goes through one code path: the WebUI endpoint (`activity_views.py`, a thin forwarder that
+  checks the permission and the origin) sends `{"v": 1, identity, method, path, query, body}` over
+  the unix socket `/run/linuxmuster-squid-webui/activity.sock` to the bridge
+  `linuxmuster-squid-webui-activity.service` (root, socket-activated, `bridge.py`), which runs
+  the whole view logic (`activity_core.py`: scope from the AD, proxy requests with the tokens,
+  audit, merging). The bridge takes the caller from the kernel (`SO_PEERCRED`): a non-root
+  caller *is* the account of its UID (`getpwuid`, winbind domain prefix removed); a claimed
+  identity must be that one. Only root callers (administrators' workers, which can read the
+  tokens anyway) name the logged-in person. The scope is computed in the bridge from the AD; a
+  users list of the caller is never trusted. Limits: 256 KiB per request, 10 s to send it, one
+  request per connection, at most 32 at once, per UID 60 requests in 10 s (root 600), no shell,
+  no path from the caller. The socket is 0666: a local group cannot list the AD's teacher UIDs in
+  advance, and the authorisation is per request from the UID (a local process of a student or of
+  `nobody` gets 403). Considered and rejected: sudo for teacher workers (upstream gives teachers
+  `sudo ALL` through `webui-sudoers`, so it would work on today's servers, but it would tie the
+  view to a sudo rule upstream may narrow, and a sudo helper started per request is slower and
+  parses arguments from the caller); a token readable by a group (exposes the tokens to every
+  teacher process); a fixed per-teacher token on the proxy (the proxies would need the AD).
+- **A6:** the worker held a module-level `ThreadPoolExecutor`; aj forks the workers with gevent
+  (gipc), and the pool's threads did not survive: from the second request on "operation on
+  destroyed loop" (500). The worker now does only a cooperative socket call; the bridge, a normal
+  threaded process, fans out to the proxies (its pool is created lazily per process). A bridge
+  that is down or slow becomes a German message on the page (503/504), never an empty table.
+- **A5:** the entry under `category:class` broke the whole sidebar (500 "Attachment point not
+  found") whenever aj loaded the plugin before lmn_common, which defines the category. The plugin
+  now depends on lmn_common with a hard `!PluginDependency` like every upstream `lmn_*` plugin
+  (aj 2.2.16 orders an `!OptionalPluginDependency` unreliably: its "less strict" pass put
+  lmn_squid first in the integration test), and attaches to `category:class` only when
+  lmn_common was imported before it; otherwise under *Software* (lmn_common can fail at import
+  while its dependents still load).
+- **A8:** a proxy holding no instance of the requested school (its connection is tagged with
+  other schools) is not asked, and a proxy whose control plane predates the activity log
+  (`too_old`) holds no data; neither refuses an export any more. A proxy of the school that does
+  not answer still refuses it.
+- **Tests that would have caught them:** `scripts/tests/webui_ajenti_it.sh` (e2e tier) loads the
+  plugin into the real aj 2.2.16 with ajenti.plugin.core 0.116 and the real upstream lmn_common
+  and linuxmusterTools (lmn73), builds the sidebar for every role and calls the view in forked
+  gevent workers demoted to the teacher's and the student's UIDs, through the bridge, against a
+  real control plane; then talks to the bridge directly as those UIDs. Against 54448dc it fails
+  with exactly the lab's A5, A6 and A7 errors.
+
+**Addendum 3 (2026-11-25, lab round 3 against e77bf1e, `lab-activity-2026-11-25.md` section
+"Runde 3"):**
+- **B1, the bridge could not read the AD:** importing linuxmusterTools runs samba's
+  `net conf list`, which lists the network interfaces over netlink; the unit's
+  `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` refused that ("Could not determine network
+  interfaces"), every request ended in a 500 with the class name `CalledProcessError`. The unit
+  now allows `AF_NETLINK`. The rest of the sandbox was checked against what linuxmusterTools
+  needs as root: LDAPS to `localhost:636` (AF_INET), reading `/etc/linuxmuster/webui/config.yml`,
+  `/etc/linuxmuster/.secret/administrator`, `sophomorix.ini`, `devices.csv` and `smb.conf`, and
+  samba's registry and lock files under `/var/lib/samba` and `/run/samba`
+  (`ProtectSystem=full` keeps `/var` and `/run` writable). Errors of the bridge are German texts
+  on the page and details in its journal, never an exception class; every request, a failed
+  one included, is logged with UID and identity; the WebUI never passes a 500 on (Ajenti would
+  show its English "Server error occured" dialog), a bridge error is 502.
+- **B2, the management page did not start:** `stateText(detail.inst)` in the (hidden) instance
+  page threw on every digest while no instance was open; Ajenti turned each exception into an
+  error toast, the toast started the next digest: `$rootScope:infdig`, "Angular bootstrap has
+  failed". It was already in 54448dc, hidden behind A5. Every function a template evaluates now
+  answers on undefined arguments, and no template iterates a function that builds a new array per
+  digest (`schools()` became `schoolList`, kept with the groups).
+- **Packaging:** removing the plugin package left the enable symlink of the socket behind, and
+  replacing it by a build without the bridge (the lab's way back to an older build of the same
+  version) left the socket listening: dpkg deletes our unit files only after our `postrm
+  upgrade`, and the older build's scripts do not know them. `postrm remove`/`purge` now stop both
+  units and drop their enable state; `postrm upgrade` starts a transient job that waits until
+  dpkg is done with the package and, if the socket unit is gone, stops and forgets both units.
+  debhelper's own `dh_installsystemd` snippets would not cover that downgrade either.
+- **Tests:** `webui_ajenti_it.sh` now also runs the real ajenti-panel with headless Chromium
+  (every page, tab and dialog of the plugin for global admin, school admin, teacher and student;
+  any console error, page error, bootstrap failure, Ajenti error dialog, 5xx or unexpected 4xx
+  fails); `webui_bridge_systemd.sh` imports the real linuxmusterTools with samba's `net` under
+  exactly the unit's sandbox and checks remove, purge and the downgrade. Both are red against
+  e77bf1e.
+
+**Addendum 4 (2026-11-25, lab round 4 against 7045c2a, B3):** the bridge still read no AD:
+linuxmusterTools' YAML loader (`lmnfile.py`, `YAMLLoader.__enter__`) chmods every file it opens to
+0600 when it runs as root, also for reading, and creates it if it is missing. Under
+`ProtectSystem=full` `/etc` is read-only: `chmod /etc/linuxmuster/webui/config.yml` failed with
+EROFS before the LDAP bind. The same loader opens `/etc/linuxmuster/sophomorix/<school>/
+custom_fields.yml` on every LDAP read when the school has one (linuxmusterTools outside the
+WebUI: `WEBUI_IMPORT` is false in the bridge). **Decision: `ProtectSystem=true`** (`/usr` and
+`/boot` read-only, `/etc` writable). Considered:
+- `ReadWritePaths=/etc/linuxmuster/webui/config.yml` (one file): a bind mount of the inode; a
+  config.yml replaced by rename would stay stale in the running bridge, and custom_fields.yml
+  of a school would still fail.
+- `ReadWritePaths=/etc/linuxmuster/webui` (+ `/etc/linuxmuster/sophomorix`): works today, but the
+  list has to follow linuxmusterTools' internals (every YAML file it may open as root), and a
+  missed path is the next outage on one school only.
+- reading the AD without linuxmusterTools' loader (own LDAP code or patching it): diverges from
+  the official plugins and breaks with linuxmusterTools upgrades.
+- what `ProtectSystem=full` would add: protection of `/etc` against the bridge itself. The bridge
+  runs as root and reads the AD with the domain's Administrator password
+  (`/etc/linuxmuster/.secret/administrator`); a compromised bridge owns the domain whether or not
+  `/etc` is read-only, so the read-only `/etc` buys little against what it breaks. The other
+  protections stay (`NoNewPrivileges`, `ProtectHome`, private `/tmp`, kernel and control-group
+  protections, address families, `RestrictNamespaces`, `RestrictSUIDSGID`).
+The bridge process lives from the first request until the service is stopped (socket
+activation, no idle exit); it reads the plugin's connection file on every request and the WebUI's
+config.yml on every AD read, so a new connection, a rotated token or a changed LDAP setting
+needs no restart (tested: a connection added by rename is used by the running process). An export
+refused by the proxies' own size limit now reads "Export zu groß" (`export_too_large`) instead of
+"a proxy cannot deliver its part". **Test:** `webui_bridge_systemd.sh` runs real requests through
+the installed unit against an OpenLDAP stand-in of the AD (LDAPS, sophomorix attributes, a
+school with custom_fields.yml): linuxmusterTools opens config.yml with its own loader, binds and
+reads the scope and a class. Red against 7045c2a with the lab's EROFS, green at HEAD.
+
+**Addendum 5 (2026-11-25, cold check of 8a9e458, `kalte-pruefung-activity-2026-11-25.md`):**
+- **M1, the collector's memory:** it read a spool file whole and kept every parsed line: 209 MB
+  (cold check) to 285 MiB (here) for one 16-MiB file under `MemoryMax=256M`; a bigger file
+  killed every run and with it the collection of the other instances. It now streams: a file is
+  read line by line and stored in chunks of 20 000 lines, each chunk per day in one transaction
+  with the ledger name `<file>#<chunk>` (chunk boundaries depend only on the file's content, so
+  a run killed mid-file continues where it stopped and counts nothing twice; a ledger entry of a
+  whole file from the earlier collector is honoured). The pairing of HTTPS side lines with their
+  CONNECT line works across chunks: the CONNECT lines of the last seconds stay in a window (lines
+  up to 30 s out of order), a side line waits until no partner can follow, and marks a partner
+  stored with an earlier chunk blocked within the current chunk's transaction. Every count is the
+  same as reading the file whole; where a user had several categories on one domain in one minute
+  (or day), which of them is stored can depend on the chunking, as it already depended on the
+  file order. Peak RSS: 63 MiB for 16 MiB, 64 MiB for 24 MiB, 68 MiB for 100 MiB; a 200-MiB
+  file is collected under the unit's own limit (`scripts/tests/activity_memory.sh`).
+  Every file on its own: an attempt is counted before the file is read (so a run the file kills
+  counts too); a failing file does not stop the other files or instances; after 3 attempts it
+  goes to `<data>/<instance>/quarantine/` with an error line in the journal, and the WebUI shows
+  "N Spool-Datei(en) in Quarantäne" on the instance (removing the data removes the quarantine).
+  The receiver already rolls a file at 16 MiB and stops writing at 1 GiB waiting; no change in
+  the image.
+- **m1:** a request outside the caller's classes is answered 404 by the WebUI (the bridge keeps
+  403 `scope`): Ajenti adds a "Sicherheitsfehler" toast with English JSON to every 403; the page
+  shows its own German message as before. aj's own permission refusals stay 403.
+- **m3:** "whose data" of the access log is stored machine-readable (`class 5a`, `user s5a1`,
+  `all visible users (default-school)`) and shown in German.
+- **m4:** a state-changing request (every query of the view is a POST) without `Origin` and
+  without `Referer` is refused; browsers send at least one of them for these requests.
+
+**Addendum 6 (2026-11-25, cold recheck of cd05f65, section "Nachprüfung cd05f65"):**
+- **m1 (regression):** the page took only a 403 as "not in your classes"; with the WebUI's 404
+  it showed two toasts and an empty student page. It now recognises the refusal by its error
+  `scope` (404 or 403) and shows its inline message.
+- **N1, update-all never downgrades:** the package's postinst runs `update-all` onto
+  `DEFAULT_IMAGE`. While that pin still names an older image (the log rotation build, without
+  the filter and activity labels), every upgrade moved the instances onto it and turned the
+  category filter and the activity log off without a word. `update-all` now inspects the target
+  image first and keeps an instance on its image when the target is older (`Created`), has an
+  older capability label, lacks the category filter while the instance has categories or
+  SafeSearch on, or lacks the activity log while it is on; the result says so (`kept`, reason),
+  the audit log warns, `lmnsquid update-all` exits 1 and the postinst shows "kept on its image"
+  in the apt output, the WebUI warns. An explicit `lmnsquid update NAME IMAGE` is still applied
+  (the administrator's decision). The pin itself stays a release step (RELEASE.md): it comes
+  before the tag. `feat/filter-categories` has the same pin and the same postinst step, so a
+  build of that branch has the same problem; this branch fixes it in the updater.
+- **N2, switching on raced the collector:** the spool exists ~10 s before the definition says
+  "on" (the container is replaced first, ADR-023 addendum on A1); a collector run in between took
+  the definition's "off" and removed the empty spool, and Docker then created the missing mount
+  source as root (squid could not write, every collector run and every `update` failed). The
+  control plane now holds the collector's lock while it switches the log (a busy collector is
+  waited for up to 120 s, else 409 `busy`), so a run sees only confirmed states; the spool is
+  repaired on every start, restart, update and reconcile (a spool that is not the control
+  plane's is removed or put aside and created again; a running container is restarted so its
+  mount sees the new directory); the overview reports `spool_ok` and `last_data`, and the WebUI
+  says "An, aber keine Daten seit …" (nothing for 24 hours, or for an hour after switching on)
+  or that the spool is missing.
+- **N3/N4, quarantine:** under the unit, spool and data directory are separate mounts; moving
+  a file into the data directory's quarantine was a copy, which failed for a file the collector
+  cannot read (the counter started again), or left a copy behind when the source could not be
+  removed. The quarantine is beside the spools now (`<spool>/.quarantine/<instance>/`, same
+  filesystem, an atomic rename that needs no read access); a failed move keeps the counter; a
+  file stored completely is never a failed attempt, even when it cannot be removed (the ledger
+  skips it next time). Quarantined files of the earlier location are still listed and deleted.
+- **m5:** the action column of "Filter per school" stays in view (sticky) when the table
+  scrolls sideways.
+
+**Addendum 7 (2026-11-26, Kevin: scope "own classes" = a + b):** a teacher sees only the
+classes they are a member or admin of, **no projects** any more, also when they are in one: no
+project tile, a project's members answer like any group outside the scope (404 `scope` in the
+WebUI), and a student reached only through a project is outside the scope (day, timeline,
+search, users). School and global administrators keep their view, projects included. Every
+access stays audited as before; no further allowlist (decision a). Why: a project is often
+school-wide or voluntary and joined by any teacher; its members are not "the teacher's
+students" the way a class is. Supersedes the project rule of the scope paragraph above.
+
 ---
 
 ## Site facts to be verified (P0, enter with source/date)

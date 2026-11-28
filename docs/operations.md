@@ -666,6 +666,178 @@ logs; all request/cache logs live in the Docker volumes above.
 - **For centralized long-term analysis** instead hook the Docker `syslog` log driver into your
   existing syslog/SIEM — the control plane is **not** a log database.
 
+## Activity log (per instance, off by default)
+
+Who visited which domain, per minute (ADR-023): per user, domain and minute the number of
+requests, the bytes, the blocked requests and the filter category of a blocked one. No URLs (also
+not for HTTP), no client addresses. Users come from the Kerberos ticket (realm removed); requests
+without a user (no ticket, domains without authentication) are not recorded.
+
+**Switch on** (restarts the instance once, health-gated):
+
+```bash
+lmnsquid activity enable default-school-students --ack-by "Name of who confirmed" --retention-days 7
+lmnsquid activity status                 # settings, stored days and size, files waiting
+lmnsquid activity retention default-school-students 14
+lmnsquid activity disable default-school-students [--delete-data]
+lmnsquid activity delete-data default-school-students
+```
+
+or in the WebUI, page *Squid proxy* (Software), section *Internet use: settings*, or the tab
+*Internet use* of an instance (global administrators). A switch-on that fails (the container does
+not come up, the spool cannot be made) changes nothing and says why; switching on again applies
+a definition the running container lacks. Switching
+on needs the confirmation of the privacy notice (below); who confirmed it and when is stored in
+the instance definition (`activity_ack_by`, `activity_ack_at`, in its git change log). Needs a
+data-plane image built from 7.3.11 or later (`image_capable` in `GET /v1/instances/<name>/activity`).
+
+**Where the data are:** squid sends each line over UDP to a receiver in the container, which
+writes finished files into `/var/spool/linuxmuster-squid/activity/<name>/` (at the latest every
+30 s; the directory is 1733, the files 0644, behind `/var/spool/linuxmuster-squid` 0750
+lmnsquid; no set-group-id bit, which the service's `RestrictSUIDSGID=yes` refuses);
+`linuxmuster-squid-activity.timer` runs `lmnsquid-activity collect` every 30 s as `lmnsquid`,
+which sums them into `/var/lib/linuxmuster-squid/activity/<name>/<YYYY-MM-DD>.sqlite` (local day
+of `filter_timezone`) and deletes them. Data appear in queries about 30–70 s after the request.
+`journalctl -u linuxmuster-squid-activity` shows only runs with work (files, lines, used, without
+user, side lines, broken, too old) and errors; idle runs leave nothing, also not systemd's
+"Starting/Finished" lines (`LogLevelMax=notice`). An HTTPS visit is one request: squid's
+`NONE_NONE` side line (the SNI peek, the error page of a refused CONNECT) goes with its CONNECT
+line. If the collector stops, the receiver keeps at most 1 GiB per instance waiting and then
+drops new lines (logged in the container log). The spool of an instance whose log is off is
+removed once empty.
+
+**Retention:** 1–365 days per instance (default 7; 1 = today only). Whole day files are deleted
+by the collector; a query never reads a file older than the retention, even before it is
+deleted. Switching off keeps the data until they expire, unless deleted at once. `lmnsquid rm`
+deletes the instance's activity data (also with `--keep-logs`); `apt-get purge` deletes all.
+
+**Queries** (API, CLI, WebUI), always with a time range: users active in the range
+(`lmnsquid activity users --range today|hour|7d|30d [--user …]`), one user's day with active
+minutes and domains (`day <user> [--date YYYY-MM-DD]`), one user's timeline per hour or per minute
+(`timeline <user> [--minute [--domain d]]`), top domains (`domains`), blocked attempts per domain
+(`blocked`), who was on a domain or a subdomain of it (`search <domain>`), CSV per minute
+(`export`, at most 31 days). Domains carry the catalog's categories (also when allowed) and a
+background flag (ads, trackers, telemetry). "School hours" of the view: `activity_lesson_hours`
+in config.yml (default `07:45-16:00`, local time of `filter_timezone`). Limits: 366 days
+per query (minute timeline 2 days), 10 000 users per request, 1 million export rows, 20 s per
+query ("query too large": choose a shorter range or fewer users).
+
+**Audit log:** every query and every settings change is written to
+`/var/lib/linuxmuster-squid/activity/_audit/<day>.jsonl` before anything is read: time, person
+(the WebUI user, or `cli:<user>`), role, what for (class, project, user), time range, instances,
+the users (up to 200 names), the domain of a search. A query whose audit line cannot be written is
+refused. Kept `activity_audit_retention_days` days (config.yml, default 365, 1–3650).
+`lmnsquid activity audit [--days 30] [--actor …]`; in the WebUI page *Squid proxy*, section
+*Access log of the internet use* (global administrators only). The WebUI writes its own line for
+every request of the view, also for refused ones and for those that needed no proxy (an empty
+scope), to the school server's system log: `journalctl -t lmn-squid-activity` (facility
+authpriv).
+
+**The view in the WebUI:** *Internetnutzung* under *Klassenzimmer* (teachers, school and global
+administrators). Start: find a student, or a tile per class or project; a class lists its
+students (last seen, requests, blocked attempts), with the blocked attempts, the most used
+domains and "who was on …" of the class on request; a student's page shows one day (date
+navigation down to the oldest stored day; whole day, school hours, this hour) as sessions with
+blocked minutes, the domains with their active minutes and category, a domain's minutes, and a
+heat map of 7 days. Live updates (class 60 s, student 30 s as a delta) pause while the tab is
+hidden and end after 15 minutes.
+
+**Who sees what in the WebUI** (decided on the school server from the AD on every request, never
+in the browser): global administrators everything (one school at a time); school administrators
+every user of their school (teachers of a class only with "Lehrkräfte anzeigen"); teachers only
+users with the role student of their own school who are in a class the teacher is a member or
+admin of; no projects, also not when the teacher is in one (a project's page answers like any
+group outside the scope, a student reached only through a project is outside it); never other
+teachers; students and
+every other role nothing. Export only for school and global administrators; it is refused as a
+whole when a proxy cannot deliver its part. Only the proxies whose instances belong to the school
+are asked, all at once with a deadline of 5 s; one that does not answer in time, refuses or
+reports a limit is named with the reason. With several proxy servers the domain counts per user
+are added up per server. The WebUI caches the scope (10 s) and the proxies' instance lists (60 s),
+never activity data: every read is audited on the proxy.
+
+**Load (measured locally, `scripts/tests/activity_load.py`):** 1000 students, 8 school hours a day, about
+2.5 million requests per day (5 days a week in practice; measured with 7 days in a row),
+Xeon E5-2609 v3 1.9 GHz, one core, SSD, 2026-11-25:
+
+| What | Measured |
+|---|---|
+| collector, one 30-second file (≈ 2 600 lines, what the timer sees at peak) | 0.05 s (+ ≈ 0.3 s Python start) |
+| collector, a whole day as a backlog (960 files, 2.5 million lines) | 66 s, RSS 44 MiB (69 s since HTTPS side lines are paired, 2026-11-25) |
+| collector, one spool file of 16 / 24 / 100 MiB (240 000 / 350 000 / 1.46 million lines) | peak RSS 63 / 64 / 68 MiB (streamed in chunks of 20 000 lines; before: 285 / 409 MiB) |
+| collector, one spool file of 200 MiB (2.9 million lines) under the unit's `MemoryMax=256M`, no swap | collected, no OOM kill (`scripts/tests/activity_memory.sh`) |
+| day file | 28.7 MiB (957 000 minute rows, 91 500 user-domain rows, 17 600 domains) |
+| overview of a class (30 students), today / 90 minutes / 7 days | 0.007 / 0.013 / 0.055 s |
+| one student: 7 days per hour (heat map) / one hour per minute / one day per minute | 0.006 / 0.001 / 0.005 s |
+| top domains of a class, today / 90 minutes | 0.016 / 0.024 s |
+| who of a class was on a domain, 7 days | 0.067 s |
+| all 1000 users today / 7 days (with distinct domains; 7 days without them 0.06 s) | 0.21 / 1.49 s |
+| top domains of everyone today / who of everyone was on a domain today | 0.35 / 0.012 s |
+| CSV of a class for a day (28 500 rows) | 0.28 s |
+| **student page:** one day / school hours / live delta (answer 24.5 KiB) | 0.004 / 0.004 / 0.004 s |
+| **student page:** one domain's minutes of a day | 0.002 s |
+| **class list** without domain counts (30 students, today) | 0.002 s |
+| blocked attempts of a class today / "who was on" in 90 minutes (one statement) | 0.007 / 0.012 s |
+| through the API incl. the audit line: class list / day / heat map 7 days / blocked | 0.012 / 0.014 / 0.015 / 0.017 s |
+
+The WebUI adds its TLS round trip per proxy and the AD scope (cached; a school of 1000 users,
+40 classes, 20 projects: `/scope` < 50 ms warm, < 20 KB, `webui/tests/test_activity_views.py`);
+the lab measures the end-to-end times.
+
+**Disk:** about 29 MiB per school day per 1000 active students at this rate, i.e. with 190
+school days a year about 5.5 GiB per 1000 students at 365 days' retention (10.5 GiB if every
+day of the year were a school day), 0.2 GiB at the default 7 days. Scale linearly with users and
+requests; plan the space of `/var/lib/linuxmuster-squid` accordingly.
+
+**Quarantine:** a spool file the collector could not take three times (an error, or a run that
+ended with it) is moved to `/var/spool/linuxmuster-squid/activity/.quarantine/<instance>/` (beside the spools, a rename on the same filesystem) and named
+in the journal (`journalctl -u linuxmuster-squid-activity`); the other files and instances go on.
+The WebUI shows "Spool-Datei(en) in Quarantäne" on the instance. Its requests are missing in the
+view: move the file back into the instance's spool to try again (after fixing the cause), or
+delete it. Removing the instance's data (switching off with deletion) removes the quarantine.
+
+### The bridge of the view on the school server
+
+The page *Internetnutzung* reaches the proxies through a local service of the plugin package
+(ADR-023 addendum 2): `linuxmuster-squid-webui-activity.socket` listens on
+`/run/linuxmuster-squid-webui/activity.sock` and starts `linuxmuster-squid-webui-activity.service`
+(root) on the first request. It reads the connection list with the tokens and the AD; the WebUI's
+workers (teachers run with their own UID) only talk to the socket. The package enables and starts
+the socket; an upgrade restarts the service.
+
+```bash
+systemctl status linuxmuster-squid-webui-activity.socket linuxmuster-squid-webui-activity.service
+journalctl -u linuxmuster-squid-webui-activity.service    # one line per request: uid, identity, path, status
+journalctl -t lmn-squid-activity                          # the audit lines of the view (who looked at whom)
+```
+
+The page says "Der Dienst der Internetnutzung auf dem Schulserver antwortet nicht" when the
+socket is stopped, "Interner Fehler des Dienstes der Internetnutzung" or "Das Benutzerverzeichnis
+(AD) konnte nicht gelesen werden" with the reason in `journalctl -u
+linuxmuster-squid-webui-activity` (e.g. samba's `net conf list` failing when linuxmusterTools is
+imported); when the service fails: `systemctl restart linuxmuster-squid-webui-activity.socket`.
+"Zu viele Anfragen" = more than 60 requests of one person in 10 s (the page's live updates stay far
+below). Overhead of the bridge on top of the proxies: about 1 ms per request (local measurement,
+`/scope` from a fixed directory, median 0.95 ms). The bridge process runs from the first request until
+the service is stopped. It reads the connection list on every request and the WebUI's
+config.yml on every AD read: a new connection, a rotated token or a changed LDAP setting needs no
+restart. Its cache of the proxies' overviews lasts 60 s, a change in the management page drops
+it.
+
+**Removing or going back to an older build:** removing the package stops the socket and the
+service and drops their enable state. Replacing it by a build without the bridge (an older build
+of the same version) is cleaned up by a short job after dpkg has finished
+(`linuxmuster-squid-webui-bridge-check-*`). A build of 2026-11-25 up to e77bf1e did not do that;
+after going back from one of those, clean up by hand:
+
+```bash
+systemctl stop linuxmuster-squid-webui-activity.socket linuxmuster-squid-webui-activity.service
+rm -f /etc/systemd/system/sockets.target.wants/linuxmuster-squid-webui-activity.socket \
+      /var/lib/systemd/deb-systemd-helper-enabled/sockets.target.wants/linuxmuster-squid-webui-activity.socket \
+      /var/lib/systemd/deb-systemd-helper-enabled/linuxmuster-squid-webui-activity.socket.dsh-also
+systemctl daemon-reload
+```
+
 ### ⚠️ Data protection (GDPR)
 
 Access logs show **who visited/was blocked from which site** = personal data
@@ -679,6 +851,16 @@ Access logs show **who visited/was blocked from which site** = personal data
   written when the access log is off (nothing in it identifies a person).
 - **`lmnsquid rm` deletes the log volume** with the instance (the deletion path); pass
   `--keep-logs` only when a retention obligation requires it.
+- **Activity log (ADR-023)** is off by default. Before switching it on for an instance, clarify
+  (this is no legal advice, but these points are required in practice): the **legal basis**
+  (school law of the state, the school's terms of use for the network, consent where required,
+  for employees a service agreement); **inform the people concerned** (students, parents,
+  staff) about purpose, content, retention and who can see it; for **employees involve the staff
+  council** (Personalrat), monitoring of staff is subject to co-determination; record it in the
+  **record of processing activities** and check whether a **data protection impact assessment**
+  is needed. Keep the retention as short as the purpose allows. Who confirmed this and when is
+  stored when switching on. Teachers see only their own students; every access is in the audit
+  log, which only global administrators can read.
 
 ## Backup
 

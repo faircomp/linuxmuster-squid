@@ -137,6 +137,8 @@ services:
       SCHOOL_SUBNETS: "10.228.0.30/32"
       KEYTAB: "/shared/squid.keytab"
       CACHE_SIZE_MB: "200"
+      # activity log (ADR-023) into a spool made like the control plane makes it (mode 1733)
+      ACTIVITY_LOG_ENABLED: "1"
     dns: ["10.228.0.2"]
     networks:
       e2e:
@@ -145,6 +147,7 @@ services:
       - shared:/shared:ro
       - ${LMNSQUID_E2E_FILTER_DIR:-./filter-not-prepared}/lists:/etc/squid/lists:ro
       - ${LMNSQUID_E2E_FILTER_DIR:-./filter-not-prepared}/catalog:/etc/squid/catalog:ro
+      - ${LMNSQUID_E2E_FILTER_DIR:-./filter-not-prepared}/activity:/var/log/lmnsquid-activity
     read_only: true
     tmpfs: ["/run", "/tmp", "/var/log/squid", "/var/spool/squid"]
     cap_drop: ["ALL"]

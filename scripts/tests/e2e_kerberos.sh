@@ -41,6 +41,9 @@ printf '.secure2.example.internal\n.a.secure.example.internal\n' > "$FILTER_DIR/
 : > "$FILTER_DIR/lists/blocked.domains"
 chmod 644 "$FILTER_DIR/lists/"*.domains
 filter_json '"categories": ["porn", "ai", "ads", "own_e2e"], "fail_closed": ["porn"]'
+# Activity log spool of squid-filter (ADR-023), made as the control plane makes it.
+mkdir -p "$FILTER_DIR/activity"
+chmod 1733 "$FILTER_DIR/activity"
 
 # squid-old: the data-plane image 7.3.7 pins, the last one without ADR-016 (lists-sync.sh,
 # noauth). A constant on purpose, not DEFAULT_IMAGE: it stands for what installed instances run
@@ -312,6 +315,59 @@ if printf '%s\n' "$stats" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} (porn|ai|ads|o
   echo "  [PASS] filter.log: $(printf '%s\n' "$stats" | awk '{print $2}' | sort | uniq -c | tr -s ' \n' ' ')"
 else
   echo "  [FAIL] filter.log: $(printf '%s' "$stats" | head -5)"; rc=$((rc + 1))
+fi
+
+log "activity log: spool of squid-filter, collected like the control plane does"
+# the receiver finishes a file at the latest 30 s after its first line
+for _ in $(seq 1 45); do
+  ls "$FILTER_DIR/activity"/act-*.log >/dev/null 2>&1 && break
+  sleep 1
+done
+spooled=$(cat "$FILTER_DIR/activity"/act-*.log 2>/dev/null)
+if printf '%s\n' "$spooled" | grep -Eq '^[0-9]+ teacher1@EXAMPLE.INTERNAL origin.example.internal 403 TCP_DENIED [0-9]+ porn$'; then
+  echo "  [PASS] spool: teacher1, domain, 403, category porn"
+else
+  echo "  [FAIL] spool without the blocked request: $(printf '%s' "$spooled" | head -5)"; rc=$((rc + 1))
+fi
+if printf '%s' "$spooled" | grep -Eq 'http://|10\.228\.'; then
+  echo "  [FAIL] spool holds a URL or a client address"; rc=$((rc + 1))
+else
+  echo "  [PASS] spool: no URL, no client address"
+fi
+if "$PY" -I - "$FILTER_DIR" <<'PYEOF'
+import sys, sqlite3, time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from lmnsquid import activity
+from lmnsquid.models import Instance
+base = Path(sys.argv[1])
+# the spool as <root>/<instance>
+root = base / "spoolroot"
+root.mkdir(exist_ok=True)
+(root / "e2e-filter").symlink_to(base / "activity")
+inst = Instance(school="e2e", role="filter", ad_group="teachers", realm="EXAMPLE.INTERNAL",
+                visible_hostname="squid7.example.internal", keytab_secret="k",
+                image="linuxmuster-squid:dev", activity_log_enabled=True,
+                activity_ack_by="e2e", activity_ack_at="now")
+c = activity.collect_instance(inst, str(base / "data"), str(root), ZoneInfo("Europe/Berlin"))
+assert c.files and c.used, c
+day = next((base / "data" / "e2e-filter").glob("*.sqlite"))
+db = sqlite3.connect(day)
+rows = db.execute("SELECT us.name, ho.name, sum(n), sum(x), max(c) FROM act JOIN users us ON us.id = u "
+                  "JOIN hosts ho ON ho.id = h GROUP BY 1, 2").fetchall()
+print("  collected:", rows)
+assert ("teacher1", "origin.example.internal") in {(r[0], r[1]) for r in rows}, rows
+assert any(r[4] == "porn" and r[3] > 0 for r in rows), rows
+# one HTTPS attempt is one request: squid logs the refused CONNECT and the error page inside TLS
+# (NONE_NONE/403) for it, the collector pairs them (squid 6.14)
+by = {(r[0], r[1]): r[2:] for r in rows}
+assert by[("teacher1", "secure.example.internal")] == (1, 1, "porn"), by
+assert not list((base / "activity").glob("act-*")), "spool not emptied"
+PYEOF
+then
+  echo "  [PASS] collector: day file with teacher1, blocked porn, spool emptied"
+else
+  echo "  [FAIL] collector on the e2e spool"; rc=$((rc + 1))
 fi
 
 log "squid-noauth access.log (excerpt)"

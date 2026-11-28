@@ -491,3 +491,59 @@ def test_log_rotation_error_reported(tmp_path: Path) -> None:
         )
     finally:
         svc.remove(inst.name)
+
+
+def test_update_all_keeps_instances_on_a_newer_real_image(tmp_path: Path) -> None:
+    """A package upgrade with an older default pin (cold recheck N1), with real images: the
+    instance's image carries the filter and activity labels, the 'default' is older and has
+    neither; update-all reads both from Docker and keeps the instance where it is."""
+    import docker as docker_sdk
+
+    from lmnsquid.docker_service import DockerService
+    from lmnsquid.models import Instance
+    from lmnsquid.reconciler import Reconciler
+    from lmnsquid.store import Store
+    from lmnsquid.updater import Updater
+
+    client = docker_sdk.from_env()
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    old_ref, new_ref = "lmnsquid-it-n1:old", "lmnsquid-it-n1:new"
+    (ctx / "Dockerfile").write_text("FROM busybox:1.36\nLABEL org.example.n1=old\n")
+    client.images.build(path=str(ctx), tag=old_ref, rm=True)
+    time.sleep(1.1)  # Created has second resolution in the comparison
+    (ctx / "Dockerfile").write_text(
+        "FROM busybox:1.36\n"
+        'LABEL org.faircomp.linuxmuster-squid.filter="2" org.faircomp.linuxmuster-squid.activity="1"\n'
+    )
+    client.images.build(path=str(ctx), tag=new_ref, rm=True, nocache=True)
+    try:
+        ds = DockerService(
+            None, str(tmp_path / "secrets"), "127.0.0.1", "1m", 1, str(tmp_path / "bl")
+        )
+        store = Store(str(tmp_path / "instances"))
+        inst = Instance(
+            school="s",
+            role="teachers",
+            ad_group="teachers",
+            realm="EX.LAN",
+            visible_hostname="proxy.example.lan",
+            keytab_secret="proxy.keytab",
+            image=new_ref,
+            activity_log_enabled=True,
+            activity_ack_by="admin",
+            activity_ack_at="2026-11-25T09:00:00+00:00",
+        )
+        store.put(inst)
+        up = Updater(store, ds, Reconciler(store, ds), uses_filter=lambda n: True)
+        [res] = up.update_all(old_ref)
+        assert res.get("kept") is True, res
+        assert store.get(inst.name).image == new_ref  # type: ignore[union-attr]
+        info = ds.image_info(new_ref, pull=False)
+        assert info and info["labels"].get("org.faircomp.linuxmuster-squid.activity") == "1"
+    finally:
+        for ref in (old_ref, new_ref):
+            try:
+                client.images.remove(ref, force=True)
+            except docker_sdk.errors.APIError:
+                pass

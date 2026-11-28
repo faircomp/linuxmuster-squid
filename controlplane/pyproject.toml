@@ -44,6 +44,7 @@ dev = [
 lmnsquid-api = "lmnsquid.main:main"
 lmnsquid = "lmnsquid.cli:main"
 lmnsquid-catalog = "lmnsquid.catalog:main"
+lmnsquid-activity = "lmnsquid.activity:main"
 
 [tool.setuptools.packages.find]
 include = ["lmnsquid*"]

@@ -2,29 +2,44 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Merged into default-ui-permissions.ini by the WebUI's merge-permissions.py (postinst),
-# then written to every user's LDAP entry by sophomorix-ui. Global administrators only;
-# every other role is denied explicitly. views.py checks the role again on every request.
+# then written to every user's LDAP entry by sophomorix-ui. The management (lm:squid:list,
+# lm:squid:change): global administrators only; every other role is denied explicitly, views.py
+# checks the role again on every request. The activity log view "Internetprotokoll"
+# (lm:squid:activity, ADR-023): global and school administrators and teachers; what each of
+# them sees is decided on the server from the AD (activity_scope.py), students get nothing.
 globaladministrator:
 - 'lm:squid:change: true'
 - 'lm:squid:list: true'
 - 'sidebar:view:/view/lmn/squid: true'
+- 'lm:squid:activity: true'
+- 'sidebar:view:/view/lmn/squid-activity: true'
 schooladministrator:
 - 'lm:squid:change: false'
 - 'lm:squid:list: false'
 - 'sidebar:view:/view/lmn/squid: false'
+- 'lm:squid:activity: true'
+- 'sidebar:view:/view/lmn/squid-activity: true'
 teacher:
 - 'lm:squid:change: false'
 - 'lm:squid:list: false'
 - 'sidebar:view:/view/lmn/squid: false'
+- 'lm:squid:activity: true'
+- 'sidebar:view:/view/lmn/squid-activity: true'
 student:
 - 'lm:squid:change: false'
 - 'lm:squid:list: false'
 - 'sidebar:view:/view/lmn/squid: false'
+- 'lm:squid:activity: false'
+- 'sidebar:view:/view/lmn/squid-activity: false'
 parent:
 - 'lm:squid:change: false'
 - 'lm:squid:list: false'
 - 'sidebar:view:/view/lmn/squid: false'
+- 'lm:squid:activity: false'
+- 'sidebar:view:/view/lmn/squid-activity: false'
 staff:
 - 'lm:squid:change: false'
 - 'lm:squid:list: false'
 - 'sidebar:view:/view/lmn/squid: false'
+- 'lm:squid:activity: false'
+- 'sidebar:view:/view/lmn/squid-activity: false'

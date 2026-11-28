@@ -31,7 +31,7 @@ RemoveIPC=yes
 ProtectClock=yes
 ProtectHostname=yes
 SystemCallArchitectures=native
-ReadWritePaths=/etc/linuxmuster-squid /var/lib/linuxmuster-squid
+ReadWritePaths=/etc/linuxmuster-squid /var/lib/linuxmuster-squid -/var/spool/linuxmuster-squid
 
 [Install]
 WantedBy=multi-user.target

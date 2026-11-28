@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Kevin Stenzel
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=linuxmuster-squid: collect the activity log of the instances into day files
+Documentation=https://github.com/faircomp/linuxmuster-squid
+
+[Service]
+Type=oneshot
+User=lmnsquid
+# Does nothing while no instance has the activity log on (ADR-023); applies the retention.
+ExecStart=/opt/linuxmuster-squid/venv/bin/lmnsquid-activity collect
+Environment=LMNSQUID_CONFIG=/etc/linuxmuster-squid/config.yml
+# One spool file at a time (at most 16 MiB of lines): measured RSS in docs/operations.md.
+MemoryMax=256M
+Nice=5
+TimeoutStartSec=15min
+# Every 30 s: no journal lines for idle runs, also not systemd's own "Starting/Finished" (info);
+# the collector writes the runs with work as notice and errors as err.
+LogLevelMax=notice
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/linuxmuster-squid -/var/spool/linuxmuster-squid

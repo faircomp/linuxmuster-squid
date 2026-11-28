@@ -109,6 +109,10 @@ Status document. Keep it up to date with every substantive change (see
   exceptions → protected list → categories with their chosen variant and schedules; fail-closed for youth protection.
   HTTP block page `ERR_LMN_BLOCKED`; SafeSearch via `hosts_file` (`/etc/hosts` +
   `safesearch.hosts`); anonymous statistics in `filter.log` (day + category).
+- **Activity log (ADR-023, off by default):** with `ACTIVITY_LOG_ENABLED=1` squid sends one
+  `lmnactivity` line per request (second, user, domain, status, size, category) over UDP to
+  `lmn-activity-logd` in the same container, which writes finished files into the host spool
+  mounted at `/var/log/lmnsquid-activity` while the log is on.
 
 ## 4. Control Plane
 
@@ -131,6 +135,11 @@ Status document. Keep it up to date with every substantive change (see
   streaming (sort on disk), checked and switched atomically; `GET|PUT …/filter`, `…/catalog/custom…`,
   `…/allowlist`, `…/filter/lookup`, `…/filter/stats` write the instance's files and reconfigure
   the running squid. `filterdecision.py` is shared byte for byte with the image's helper.
+- **Activity log (ADR-023):** `lmnsquid-activity collect` (timer every 30 s) sums the spool
+  files into one SQLite file per instance and local day (per minute, per hour, per day and
+  domain), retention by whole files; `GET|PUT …/activity`, `POST /v1/activity/{users,timeline,
+  domains,search,export}` restricted to the caller's users list and audited before reading,
+  `GET /v1/activity/audit`.
 - **Reconciler:** declarative, git-versioned state (`instances/*.yaml`) →
   renders config, reconciles actual against desired state (docker-py).
 - **Updater:** pull-by-**digest** (`image@sha256:`), health-gated, **auto-rollback**

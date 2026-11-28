@@ -144,6 +144,67 @@ directories `deploy/e2e/lists-noauth/`, `deploy/e2e/lists-legacy/` for the noaut
 403) is proven against a real domain in the lab (7.3.1 campaign fix) and is part of the
 acceptance list in `deployment-gpo.md`.
 
+## Heavy tier — the WebUI plugin in the real WebUI core (Docker)
+
+`scripts/tests/webui_ajenti_it.sh` (in `run.sh e2e`/`all` when the hub's upstream checkouts are
+there; image `scripts/tests/webui_ajenti_it/Dockerfile`): aj 2.2.16 and ajenti.plugin.core 0.116
+(the lab's versions) in a venv like `/opt/linuxmuster`, the real upstream `lmn_common` and
+`linuxmusterTools` exported from `upstream/linuxmuster-webui7` and `upstream/linuxmuster-tools`
+at `lmn73` (`sophomorix.ini` from sophomorix4), a test authentication provider that demotes
+workers like lmn_auth (administrators root, teacher and student with their own UIDs), the bridge
+(root, fixed directory), a real control plane with activity data, the connection file 0600 root.
+Checks: load order (lmn_common before lmn_squid); `GET /api/core/sidebar` for global admin,
+school admin, teacher and student (200; *Internetnutzung* under *Klassenzimmer*, not for the
+student); the view's endpoints in the forked gevent workers, three times in a row; teacher scope
+(own class yes, other class 403, export 403, management 403); school admin lists and export;
+student 403; then the bridge directly from processes running as the teacher, the student,
+`nobody` and root (`SO_PEERCRED`: claiming another identity 403, students and unknown accounts
+403). `webui_ajenti_it.sh broken` makes lmn_common fail at import: the sidebar still builds, the
+entry goes under *Software*. Against 54448dc the test fails with the lab's A5 (sidebar 500), A6
+("operation on destroyed loop" from the second request on) and A7 (teacher 409, config not
+readable) — evidence in the hub, `work/linuxmuster-squid/lab-activity-2026-11-25/runde3-it/`.
+Then the same container runs the real `ajenti-panel` (the flags of linuxmuster-webui, the real
+core, lmn_common and plugin bundles) and `browser.py` drives headless Chromium (Playwright)
+through every page of the plugin as global admin, school admin, teacher and student: the
+management page (servers, both internet-use sections, the instance page with all eight tabs and
+all thirteen dialogs, opened through the controller's own functions, nothing confirmed), the
+internet use page (start, class with its blocked attempts, domains, "who was on", teachers on,
+the student's day, school hours, a domain, the previous day, another class's student) and the
+refusals. A step fails on a console error, an uncaught page error, an Angular bootstrap failure
+or digest loop, Ajenti's "Server error occured" dialog, any 5xx and any 4xx the role does not
+expect; some steps also need their data on the page. `LMNSQUID_IT_OUT=<dir>` keeps screenshots of
+failed steps. Against e77bf1e it fails with the lab's B2 (digest loop on the management page). It also opens a person
+outside the scope for every role and requires the page's own message without a toast (cold
+recheck m1), and checks that the row buttons of "Filter per school" stay inside the visible area
+with a long server name (m5).
+Not covered: real AD/LDAP (fixed directory in the bridge); the lab recheck does that.
+`scripts/tests/webui_bridge_systemd.sh <linuxmuster-squid-webui .deb>` (by hand after `make deb`)
+installs the built package in a container with systemd as PID 1, with the real linuxmusterTools
+(lmn73), samba's `net` and an OpenLDAP stand-in of the AD (`webui_bridge_systemd/`: LDAPS on
+localhost:636 with a trusted certificate, the bind DN and password linuxmusterTools uses, a
+sophomorix-like tree, a school with custom_fields.yml). Real requests go through the installed
+unit: linuxmusterTools opens the WebUI's config.yml with its own loader (which chmods it, lab B3)
+and reads the scope of a school admin and of a teacher (by UID) and a class; a connection added
+to the plugin's config.yml by rename is used by the running bridge (same PID); with the AD
+stopped, a German 503 logged with UID and identity. Also: linuxmusterTools is imported by `systemd-run` with exactly the
+`[Service]` sandbox options of the shipped unit (lab B1: `net conf list` needs netlink), a bridge
+request reaches the LDAP step (503 "directory" in German, logged with UID and identity); the socket enabled and active
+(0666), the service started by the first connection (socket activation, root), `SO_PEERCRED`
+through the systemd-passed socket (a local user claiming another identity: 403), no traceback
+reinstall keeps it working; remove, purge and a downgrade to a build without the bridge leave
+nothing listening, no dangling symlink and no enable state. Against e77bf1e: red (B1 and the
+leftovers of the lab's rollback).
+
+## Collector memory (systemd user manager)
+
+`scripts/tests/activity_memory.sh [MiB]` (default 200): one spool file of that size (2000 users,
+3000 domains, 6 hours) is collected by `systemd-run --user` with the `MemoryMax` of
+`linuxmuster-squid-activity.service` and no swap, in a directory on disk (a tmpfs would charge the
+day files to the unit's memory); it must finish and count every line. The fast tier has
+`controlplane/tests/test_activity_stream.py`: chunks give what the whole file gives (side lines
+across chunk boundaries), a run cut short counts nothing twice, a failing file stops neither the
+other files nor the other instance and goes to quarantine, peak RSS of a 24-MiB file under 96 MiB.
+
 ## Negative/security catalog (grows per phase; part of the DoD)
 
 - **P1:** no ticket→407; student→403; SPN mismatch/FQDN-as-IP → no 200.
@@ -236,6 +297,47 @@ acceptance list in `deployment-gpo.md`.
   systemctl): an upgrade starts the catalog unit without blocking, not with the timer disabled,
   not on a new installation, and a failed start does not fail the configure.
   Lab plan: `work/tasks/squid-filterkategorien.md`.
+- **Activity log (ADR-023):** `controlplane/tests/test_activity.py` (line parser: realm stripped,
+  `%40`, blocked by 403/TCP_DENIED/category, no user; broken and cut lines counted; collector:
+  per-minute sums, a file collected twice counted once, restart between files, stale parts taken
+  once under the finished file's name, split at local midnight, future lines, retention by whole
+  day files and dropped old lines, spool mode 1733 never with a set-id bit (mocked, and run by
+  `systemd-run --user` with the service's own restrictions incl. `RestrictSUIDSGID=yes`, which
+  refuses the old 3733), purge, lock, one HTTPS visit = one request (squid 6.14's side lines),
+  the empty spool of a disabled instance removed, day/blocked/drill-down queries, categories of
+  allowed domains and the background flag; the image's UDP receiver as a
+  process: finished files on time and on SIGTERM, mode 0644, lines dropped while 1 GiB waits,
+  survives a missing directory; queries: scope by user list, partial and whole days, active now,
+  hour and minute timeline, top domains with users and category, subdomain search with literal
+  LIKE characters, CSV, limits, time budget, retention also before deletion),
+  `test_activity_api.py` (off by default and no container change, old definitions load, switching
+  on needs the confirmation, retention without replacement, switching off deletes on request,
+  every query audited with person/scope/users before reading, unwritable audit log → 503, input
+  checks, 401/403, the instance's deletion removes its activity data, PATCH cannot switch it on,
+  spool mounted only while on and the fingerprint independent of retention), `test_cli.py`
+  (`lmnsquid activity …`), `test_activity_api.py` round 2 (a failed switch-on changes nothing and
+  names the cause, switching on again applies a missing log, the empty spool goes on switching
+  off, the light overview, day query audited and 304 after the audit, blocked and drill-down,
+  limit codes), webui `test_activity_views.py` (real control plane, fake AD shaped like
+  linuxmusterTools: teacher sees only students of own classes, never a project (not in the
+  overview, its members and a student reached only through it 404 scope, also for a teacher in
+  the project), never a teacher of the same class, never another school, role groups ignored;
+  out-of-scope group/user/school 403 before any proxy is asked; school administrator the whole
+  school, export allowed, audit not; students/staff 403 also with the permission granted by hand;
+  role from the AD not the session; global settings with the confirmation; a proxy that does not
+  answer is named; CSRF; round 2: people search only in the scope and without proxy request,
+  teachers of a class only on request for administrators, the day merged and revalidated, limits
+  named as limits, export refused when a proxy cannot deliver, refused and empty-scope requests in
+  the system log, a hanging proxy costs at most the deadline, `/scope` of 1000 users < 50 ms and
+  < 20 KB), `test_permissions.py` (`lm:squid:activity` for the three roles only,
+  management unchanged), node `webui/tests/js/activity_check.js` (the page from the query string and the requests each
+  page makes, ranges in the proxies' zone from a browser in another zone, sessions, heat map,
+  live delta, German numbers and times), `controller_check.js` (settings and audit in the
+  management, the instance page and the unsaved-changes guard). **E2E** (`squid-filter` with `ACTIVITY_LOG_ENABLED=1`): the spool holds
+  the Kerberos user, the domain, 403 and the category of a blocked request, no URL and no client
+  address; the production collector turns it into a day file and empties the spool. Measured
+  locally with squid 6.14: a killed receiver does not stop squid (the `daemon:` module did).
+  Load: `scripts/tests/activity_load.py` (numbers in operations.md).
 - **Lists squid 6 refuses** (`FATAL: Bungled`: a name covered by a listed parent before it,
   or the bare apex next to it), both lists: unit (`uncovered`, `add` keeps the parent and
   drops what it covers, a hand-edited file is cleaned on the next write), blocklist smoke

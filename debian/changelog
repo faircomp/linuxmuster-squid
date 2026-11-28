@@ -158,6 +158,78 @@ linuxmuster-squid (7.3.11) lmn73; urgency=medium
     "apply to other instances" and the container log scroll on their own,
     sized to the window so they fit into the dialog (no scroll area inside
     a scrolling one at 125 % zoom).
+  * Activity log per instance (off by default; docs/operations.md,
+    "Activity log"): who visited which domain, per minute (requests,
+    bytes, blocked, filter category; no URLs, no client addresses), kept
+    1-365 days (default 7) as one file per day. Switching it on needs who
+    confirmed the privacy notice; switching it off can delete the data at
+    once; deleting an instance deletes its activity data, purge deletes
+    all of it. The collector runs every 30 s (linuxmuster-squid-activity
+    .timer) and does nothing while no instance has the log on. Queries
+    through the API and "lmnsquid activity ..." are limited and written
+    to an audit log first (kept 365 days, activity_audit_retention_days).
+    Takes effect with a data-plane image built from this release; an
+    instance is restarted once when the log is switched on or off (a
+    failure changes nothing). The collector logs only runs that stored
+    something.
+  * WebUI plugin: new page "Internetnutzung" under Klassenzimmer
+    (permission lm:squid:activity) for teachers, school and global
+    administrators, centred on one student: find a student or open a
+    class; a class lists its students (last seen, requests, blocked
+    attempts) with its blocked attempts, most used domains and "who was
+    on ..." on request; a student's page shows one day as sessions with
+    blocked minutes, the domains with their minutes and category, a 7-day
+    heat map and date navigation; live updates pause while the tab is
+    hidden. CSV export for administrators. Teachers see only students of
+    their own classes (no projects), school administrators their school
+    (teachers of a class on request); the server decides this from the AD
+    on every request, and logs every request of the page to the system log
+    (journalctl -t lmn-squid-activity). Log out and in again after the
+    upgrade (new permission).
+  * WebUI plugin, page "Squid proxy": sections for the internet use
+    settings (switching on with the privacy notice, retention, switching
+    off with deletion) and its access log; one actions menu per instance;
+    the instance opens as a page with Overview, Filter, Lists, Logs and
+    Internet use (no more dialog with seven tabs); unsaved filter changes
+    are no longer lost silently; list changes apply at once.
+  * WebUI plugin: the page "Internetnutzung" reaches the proxies through a
+    local service, linuxmuster-squid-webui-activity (socket-activated,
+    root, /run/linuxmuster-squid-webui/activity.sock): teachers' WebUI
+    sessions run with their own user id and cannot read the proxies'
+    tokens. The service takes the caller from the kernel, computes what
+    the person may see from the AD itself and answers only that; the
+    package enables and starts the socket. The plugin now depends on
+    lmn_common (like every lmn_* plugin), so its menu entry can no longer
+    break the whole WebUI menu; proxies of other schools and proxies
+    without the activity log no longer block an export.
+  * WebUI plugin: the service of "Internetnutzung" can read the AD under
+    its systemd sandbox (samba's "net conf list" needs netlink); its
+    errors are German messages with the details in its journal. The page
+    "Squid-Proxy" starts again (it ended in an endless update loop).
+    Removing the package, or going back to a build without the service,
+    stops it and leaves no unit enabled.
+  * WebUI plugin: the service of "Internetnutzung" can read the AD again
+    (linuxmusterTools changes the mode of the files it reads under /etc,
+    which its sandbox refused). An export too large for a proxy reads
+    "Export zu groß" instead of "a proxy cannot deliver its part".
+  * Activity collector: reads a spool file in chunks, so its memory no
+    longer grows with the file (a big file was killed by the unit's
+    memory limit and stopped the collection of every instance). A file
+    that fails three times is moved to the instance's quarantine folder,
+    named in the journal and shown in the WebUI; the others go on.
+  * WebUI plugin: a person outside one's classes no longer adds an English
+    "Security error" toast; the access log names whose data in German;
+    a request without Origin and Referer is refused.
+  * update-all (run by every package upgrade) never moves an instance onto
+    an older image, or onto one without the category filter or the
+    activity log it uses: the instance stays, the reason is printed (also
+    in the apt output) and logged.
+  * Switching the activity log on can no longer race the collector (which
+    removed the fresh spool); a missing or foreign spool is repaired on
+    start, restart and update; the WebUI says when an instance with the
+    log on receives no data. Quarantined spool files are moved beside the
+    spool (also unreadable ones); a file collected completely is never
+    quarantined.
 
  -- Kevin Stenzel <mail@kevin-stenzel.de>  Sat, 28 Nov 2026 03:59:40 +0100
 linuxmuster-squid (7.3.10) lmn73; urgency=medium

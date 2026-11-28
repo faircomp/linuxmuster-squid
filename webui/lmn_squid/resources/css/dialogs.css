@@ -61,3 +61,12 @@ dialog.lmn-squid-dialog .lmn-squid-scroll-log {
     max-height: max(140px, calc(100vh - 330px));
     overflow: auto;
 }
+
+/* The actions of a table row that scrolls sideways inside a dialog stay in view (cold check m5:
+ * "Filter per school" at 1366 px). */
+dialog.lmn-squid-dialog .lmn-squid-sticky-action {
+    position: sticky;
+    right: 0;
+    background: #fff;
+    box-shadow: -6px 0 6px -6px rgba(0, 0, 0, 0.3);
+}

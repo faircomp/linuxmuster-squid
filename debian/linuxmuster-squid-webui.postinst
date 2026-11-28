@@ -61,6 +61,23 @@ case "$1" in
                 [ "$(stat -c '%u %a %F' /run/lmn_squid)" != "0 700 directory" ]; }; then
             rm -rf /run/lmn_squid
         fi
+        # The bridge of the internet use view (ADR-023 addendum 2), by Debian's rules: enabled on
+        # a new installation, the admin's decision kept afterwards; restarted on an upgrade so
+        # it runs this package's code.
+        SOCKET=linuxmuster-squid-webui-activity.socket
+        deb-systemd-helper unmask "$SOCKET" >/dev/null || true
+        if deb-systemd-helper --quiet was-enabled "$SOCKET"; then
+            deb-systemd-helper enable "$SOCKET" >/dev/null || true
+        else
+            deb-systemd-helper update-state "$SOCKET" >/dev/null || true
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+            if [ "$(systemctl is-enabled "$SOCKET" 2>/dev/null)" = enabled ]; then
+                deb-systemd-invoke start "$SOCKET" || true
+                deb-systemd-invoke try-restart linuxmuster-squid-webui-activity.service || true
+            fi
+        fi
         refresh_webui
         echo "linuxmuster-squid-webui: log out of the WebUI and in again to see 'Squid proxy'"
         ;;
