@@ -573,7 +573,7 @@ its own connections to the proxies and needs nothing new on the school server.
 **Install** (as root on the edulution host):
 
 ```bash
-docker load -i linuxmuster-squid-edulution-image.tar.gz   # the image of the same build
+docker load -i linuxmuster-squid-edulution-image_<version>.tar.gz   # same release as the .deb
 apt install ./linuxmuster-squid-edulution_<version>_all.deb   # postinst runs `up`
 linuxmuster-squid-edulution register --user global-admin   # the two app tiles (asks the password)
 linuxmuster-squid-edulution doctor --user global-admin     # everything OK?

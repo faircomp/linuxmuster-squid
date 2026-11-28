@@ -1068,8 +1068,10 @@ trademark terms under section 7(e), is a legal question, not answered here).
 `doctor` checks the edulution version (warns outside `tested-versions`), the middleware's
 version line, the route file, container, health, network, that no port is published, the route
 (401 without login, 200 with), and the tiles.
-**Packaging:** the image is not in the .deb (built locally with `edulution/build-image.sh`,
-loaded with `docker load` in the lab, later a registry); the package's postinst runs `up` when
+**Packaging:** the image is not in the .deb (built with `edulution/build-image.sh` from the
+linuxmuster-squid .deb of the same build; a release attaches it as
+`linuxmuster-squid-edulution-image_<version>.tar.gz` next to the three packages, built and smoked
+by the install-smoke job of `ci.yml`/`release.yml`; loaded with `docker load`, later a registry); the package's postinst runs `up` when
 the image is there (else it says what to do), prerm `remove` runs `down` (container and route),
 postrm `purge` deletes the volume, the project directory and the command's configuration. The
 tiles need a login and are removed with `unregister` before removing the package (the prerm

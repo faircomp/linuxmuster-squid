@@ -163,9 +163,11 @@ jobs:
           # dpkg-buildpackage writes one level above the source tree.
           mkdir -p output && mv ../*.deb ../*.changes ../*.buildinfo ../*.dsc ../*.tar.xz output/
           # DEBIAN/md5sums must cover every shipped regular file, or `dpkg --verify` is a no-op.
-          # Two binary packages: linuxmuster-squid (amd64) and linuxmuster-squid-webui (all).
-          test "$(ls output/*.deb | wc -l)" = 2
-          for deb in output/linuxmuster-squid_*_amd64.deb output/linuxmuster-squid-webui_*_all.deb; do
+          # Three binary packages: linuxmuster-squid (amd64), linuxmuster-squid-webui (all) and
+          # linuxmuster-squid-edulution (all).
+          test "$(ls output/*.deb | wc -l)" = 3
+          for deb in output/linuxmuster-squid_*_amd64.deb output/linuxmuster-squid-webui_*_all.deb \
+                     output/linuxmuster-squid-edulution_*_all.deb; do
             dpkg-deb -I "$deb"
             dpkg-deb --ctrl-tarfile "$deb" | tar -tf - | grep -qx './md5sums'
             test "$(dpkg-deb -c "$deb" | grep -c '^-')" = "$(dpkg-deb --ctrl-tarfile "$deb" | tar -xOf - ./md5sums | wc -l)"
@@ -374,6 +376,20 @@ jobs:
       # tested in the lab.
       - name: WebUI plugin package (without linuxmuster-webui7)
         run: sudo bash scripts/tests/webui_deb_smoke.sh packages/linuxmuster-squid-webui_*_all.deb
+      # The edulution plugin's image is built from the linuxmuster-squid .deb of this build
+      # (edulution/build-image.sh, like the lab) and saved as the tarball admins load
+      # (docs/operations.md); the package is installed next to an edulution stand-in: the
+      # container comes up healthy behind no published port, remove/purge clean up. edulution
+      # itself (login, forwardAuth, the pages) is scripts/tests/edulution_it.sh and the lab.
+      - name: edulution plugin package and image (without edulution)
+        run: |
+          set -eux
+          ver="$(dpkg-deb -f packages/linuxmuster-squid-edulution_*_all.deb Version)"
+          bash edulution/build-image.sh packages "linuxmuster-squid-edulution:$ver"
+          mkdir -p edulution-image
+          docker save "linuxmuster-squid-edulution:$ver" | gzip -n > "edulution-image/linuxmuster-squid-edulution-image_${ver}.tar.gz"
+          sudo bash scripts/tests/edulution_deb_smoke.sh packages/linuxmuster-squid-edulution_*_all.deb \
+            "edulution-image/linuxmuster-squid-edulution-image_${ver}.tar.gz"
 
   # Kevin's rule: a release must still install cleanly ON TOP OF the version that is
   # already running on a school server. This job installs the newest published release

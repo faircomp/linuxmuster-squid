@@ -226,6 +226,15 @@ explicit allowlist: XML namespaces, React's error-decoder text, the source link,
 placeholder; an injected `fetch('https://evil.example/…')` turns it red), the third-party licence file with the ui-kit's AGPL entry and
 `build-info.json`.
 
+Package and image, `scripts/tests/edulution_deb_smoke.sh` (CI and release install-smoke, after
+the image is built from the job's linuxmuster-squid .deb and saved as the release's tarball):
+installed without edulution (the postinst succeeds and names the missing installation, nothing
+starts), then next to an edulution stand-in (its directory with a compose file, the middleware
+file, the network `edulution-ui_default`): `up` brings the container to healthy, read-only, all
+capabilities dropped, no published port, on that network, with the route file verbatim; a
+reinstall keeps it running; remove takes container and route and keeps the volume; purge removes
+volume, image, configuration and project directory and leaves edulution's files alone.
+
 Heavy tier, `scripts/tests/edulution_it.sh` (in `run.sh e2e`; Docker, `traefik:v3.7.19` and the
 WebUI IT image): Traefik with the package's route file verbatim and the middleware as edulution
 2.3.117 writes it, an edu-api stand-in for `auth/verify`, the plugin image built from the tree
